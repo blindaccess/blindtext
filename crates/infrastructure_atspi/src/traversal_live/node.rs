@@ -39,9 +39,9 @@ pub fn read_node(
     operation_mode: ModeToken,
 ) -> Result<Reading, ErrorSession> {
     let startup_state = Instant::now();
-    let file_path = node.file_path.as_bytes();
-    let mut requests = [request(node, file_path, Query::Role); REQUESTS_OF_NODE];
-    let quantity = fill_requests(node, file_path, operation_mode, &mut requests);
+    let path = node.path.as_bytes();
+    let mut requests = [request(node, path, Query::Role); REQUESTS_OF_NODE];
+    let quantity = fill_requests(node, path, operation_mode, &mut requests);
     let mut index_card = TokenLive::default();
     let summary = session.call_batch(
         &requests[..quantity],
@@ -66,8 +66,7 @@ pub fn read_node(
     index_card.with_error |= summary.failed_items > 0;
     if accessible_mirror::can_request_children(index_card.states) {
         let remaining = deadline.saturating_sub(startup_state.elapsed());
-        if remaining.is_zero()
-            || !query_children(session, node, file_path, remaining, &mut index_card)?
+        if remaining.is_zero() || !query_children(session, node, path, remaining, &mut index_card)?
         {
             return Ok(Reading::WithoutResponse);
         }
@@ -78,11 +77,11 @@ pub fn read_node(
 fn query_children(
     session: &mut SessionBus,
     node: &ReferenceLive,
-    file_path: &[u8],
+    path: &[u8],
     deadline: Duration,
     index_card: &mut TokenLive,
 ) -> Result<bool, ErrorSession> {
-    let requests = [request_children(node, file_path)];
+    let requests = [request_children(node, path)];
     let summary = session.call_batch(&requests, deadline, |_, end_point, correspondence| {
         let fetched_value = match (end_point, correspondence) {
             (EndRequest::Response, Ok(correspondence)) => {
@@ -101,7 +100,7 @@ fn query_children(
 /// how many there are.
 fn fill_requests<'a>(
     node: &'a ReferenceLive,
-    file_path: &'a [u8],
+    path: &'a [u8],
     operation_mode: ModeToken,
     destination: &mut [RequestBatch<'a>; REQUESTS_OF_NODE],
 ) -> usize {
@@ -110,7 +109,7 @@ fn fill_requests<'a>(
     let mut placed = 0;
     for search_query in &queries[..quantity] {
         if let Some(gap) = destination.get_mut(placed) {
-            *gap = request(node, file_path, *search_query);
+            *gap = request(node, path, *search_query);
             placed += 1;
         }
     }
@@ -118,24 +117,20 @@ fn fill_requests<'a>(
 }
 
 /// the children request, which is not a query of the plan.
-fn request_children<'a>(node: &'a ReferenceLive, file_path: &'a [u8]) -> RequestBatch<'a> {
+fn request_children<'a>(node: &'a ReferenceLive, path: &'a [u8]) -> RequestBatch<'a> {
     RequestBatch {
         destination: Some(node.bus.as_str()),
-        file_path,
+        path,
         interface: INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE,
         member: METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_CHILDREN,
         call_arguments: ArgumentsBatch::NothingSelected,
     }
 }
 
-fn request<'a>(
-    node: &'a ReferenceLive,
-    file_path: &'a [u8],
-    search_query: Query,
-) -> RequestBatch<'a> {
+fn request<'a>(node: &'a ReferenceLive, path: &'a [u8], search_query: Query) -> RequestBatch<'a> {
     RequestBatch {
         destination: Some(node.bus.as_str()),
-        file_path,
+        path,
         interface: search_query.interface(),
         member: search_query.member(),
         call_arguments: search_query.call_arguments(),
@@ -194,7 +189,7 @@ fn read_references(correspondence: &MessageText<'_>, index_card: &mut TokenLive)
                 .into_iter()
                 .map(|child| ReferenceLive {
                     bus: child.sender,
-                    file_path: child.file_path,
+                    path: child.path,
                 })
                 .collect(),
         );
@@ -207,30 +202,29 @@ fn read_token(
     correspondence: &MessageText<'_>,
     index_card: &mut TokenLive,
 ) -> Result<(), ErrorCable> {
-    let Some(input_value) = correspondence.input_values().next() else {
-        return Err(ErrorCable::TypeUnexpected {
-            anticipated: b'a',
-            source_code: b'?',
-        });
+    let signature = correspondence.masthead().data_fields.signature_body();
+    let mut input_values = correspondence.input_values();
+    // a dictionary of other values, or with something after it, is not a card
+    let (Some(value), None, b"a{sv}") =
+        (input_values.next(), input_values.next(), signature.bytes())
+    else {
+        return Err(mistyped(b'a'));
     };
-    let Amount::Dictionary(entries) = input_value? else {
-        return Err(ErrorCable::TypeUnexpected {
-            anticipated: b'a',
-            source_code: b'?',
-        });
+    let Amount::Dictionary(entries) = value? else {
+        return Err(mistyped(b'a'));
     };
     let mut outcome = Ok(());
     for input_entry in entries {
         let (Amount::StringValue(keycode), Amount::Alternative(variant)) = input_entry? else {
-            continue;
+            return Err(mistyped(b'v'));
         };
-        let what = match keycode.spoken_text()? {
+        let what = match keycode.text()? {
             "Name" => PROPERTY_NAME,
             "ChildCount" => PROPERTY_CHILD_COUNT,
             _ => continue,
         };
         // a mistyped property is an error, and the others are still read
-        outcome = outcome.and(store_property(what, variant.input_value()?, index_card));
+        outcome = outcome.and(store_property(what, variant.value()?, index_card));
     }
     outcome
 }
@@ -242,8 +236,8 @@ fn store_property(
     index_card: &mut TokenLive,
 ) -> Result<(), ErrorCable> {
     match (what, value) {
-        (PROPERTY_NAME, Amount::StringValue(spoken_text)) => {
-            index_card.object_name = Some(spoken_text.spoken_text()?.to_owned());
+        (PROPERTY_NAME, Amount::StringValue(name)) => {
+            index_card.object_name = Some(name.text()?.to_owned());
         }
         (PROPERTY_CHILD_COUNT, Amount::I32(quantity)) => {
             index_card.children_declared = Some(quantity);
@@ -269,34 +263,34 @@ fn read_property(
     correspondence: &MessageText<'_>,
     index_card: &mut TokenLive,
 ) -> Result<(), ErrorCable> {
-    let Some(input_value) = correspondence.input_values().next() else {
+    let Some(value) = correspondence.input_values().next() else {
         return Err(ErrorCable::TypeUnexpected {
             anticipated: b'v',
             source_code: b'?',
         });
     };
-    let Amount::Alternative(variant) = input_value? else {
+    let Amount::Alternative(variant) = value? else {
         return Err(ErrorCable::TypeUnexpected {
             anticipated: b'v',
             source_code: b'?',
         });
     };
-    store_property(what, variant.input_value()?, index_card)
+    store_property(what, variant.value()?, index_card)
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
     use infrastructure_dbus::{
-        DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, WriterMessage,
+        DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, Writer,
+        WriterMessage,
     };
 
     use super::*;
 
-    // The reply of `Get` of the name, or of `GetAll` with only the name.
-    fn reply(all: bool, number: bool) -> Vec<u8> {
+    // A reply with this signature and this body.
+    fn returned(signature: &[u8], write: impl FnOnce(&mut Writer<'_>)) -> Vec<u8> {
         let mut bytes = [0u8; 256];
-        let signature: &[u8] = if all { b"a{sv}" } else { b"v" };
         let data_fields = DataFields {
             serial_response: Some(1),
             signature: Some(MethodSignature::new(signature).unwrap()),
@@ -305,27 +299,34 @@ mod test_suite {
         let kind = (TypeMessage::ReturnMethod, Flags::default());
         let mut writer =
             WriterMessage::new(&mut bytes, OrderBytes::Small, kind, 1, &data_fields).unwrap();
-        let body = writer.message_body();
-        let listing = all.then(|| {
-            let listing = body.open_list(TypeUnique::new(b"(sv)").unwrap()).unwrap();
-            body.open_structure().unwrap();
-            body.write_string("Name").unwrap();
-            listing
-        });
-        let value_type: &[u8] = if number { b"i" } else { b"s" };
-        body.open_variant(TypeUnique::new(value_type).unwrap())
-            .unwrap();
-        if number {
-            body.write_i32(7).unwrap();
-        } else {
-            body.write_string("").unwrap();
-        }
-        body.close_variant();
-        if let Some(listing) = listing {
-            body.close_structure();
-            body.close_list(listing).unwrap();
-        }
+        write(writer.message_body());
         writer.complete().unwrap().to_vec()
+    }
+
+    // The reply of `Get` of the name, or of `GetAll` with only the name.
+    fn reply(all: bool, number: bool) -> Vec<u8> {
+        let signature: &[u8] = if all { b"a{sv}" } else { b"v" };
+        returned(signature, |body| {
+            let listing = all.then(|| {
+                let listing = body.open_list(TypeUnique::new(b"(sv)").unwrap()).unwrap();
+                body.open_structure().unwrap();
+                body.write_string("Name").unwrap();
+                listing
+            });
+            let value_type: &[u8] = if number { b"i" } else { b"s" };
+            body.open_variant(TypeUnique::new(value_type).unwrap())
+                .unwrap();
+            if number {
+                body.write_i32(7).unwrap();
+            } else {
+                body.write_string("").unwrap();
+            }
+            body.close_variant();
+            if let Some(listing) = listing {
+                body.close_structure();
+                body.close_list(listing).unwrap();
+            }
+        })
     }
 
     // A name that is a number is an error; an empty name is not.
@@ -340,6 +341,41 @@ mod test_suite {
                 let read = apply(0, &message, &mut index_card, operation_mode);
                 assert_eq!(read, !number, "{operation_mode:?} {number}");
                 assert_eq!(index_card.object_name.is_some(), !number);
+            }
+        }
+    }
+
+    // A dictionary of texts has the same names, and its values are not the ones of a card.
+    #[test]
+    fn a_card_of_another_type_marks_the_node() {
+        for (signature, entry) in [("a{ss}", "(ss)"), ("a{sv}", "(sv)")] {
+            for is_followed in [false, true] {
+                let bytes = returned(signature.as_bytes(), |body| {
+                    let listing = body
+                        .open_list(TypeUnique::new(entry.as_bytes()).unwrap())
+                        .unwrap();
+                    body.open_structure().unwrap();
+                    body.write_string("Name").unwrap();
+                    if entry == "(sv)" {
+                        body.open_variant(TypeUnique::new(b"s").unwrap()).unwrap();
+                        body.write_string("").unwrap();
+                        body.close_variant();
+                    } else {
+                        body.write_string("Mail").unwrap();
+                    }
+                    body.close_structure();
+                    body.close_list(listing).unwrap();
+                    if is_followed {
+                        body.write_byte(1).unwrap();
+                    }
+                });
+                let message = MessageText::decode_message(&bytes).unwrap();
+                let read = apply(0, &message, &mut TokenLive::default(), ModeToken::GetAll);
+                assert_eq!(
+                    read,
+                    entry == "(sv)" && !is_followed,
+                    "{signature} {is_followed}"
+                );
             }
         }
     }

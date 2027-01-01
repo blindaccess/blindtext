@@ -27,8 +27,8 @@ fn presentation_traversal_does_not_reserve() {
     let details = "descripción larga con tildes y eñes ".repeat(4);
     let id = ObjectId::new(1).unwrap();
     let mut states = StateSet::default();
-    for input_value in 0..64 {
-        if let Some(current_status) = State::from_value(input_value) {
+    for number in 0..64 {
+        if let Some(current_status) = State::from_value(number) {
             states.insert_item(current_status);
         }
     }

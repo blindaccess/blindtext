@@ -5,7 +5,7 @@
 mod common;
 
 use common::{EventValue, PATH_OBJECT, SENDER, signal_event};
-use infrastructure_atspi::input_event::{ErrorEvent, decode_event};
+use infrastructure_atspi::atspi_event::{ErrorEvent, decode_event};
 use infrastructure_dbus::{
     Amount, DataFields, DirectoryPath, MessageText, MethodSignature, OrderBytes, StringValue,
     WriterMessage,
@@ -18,33 +18,30 @@ fn decodes_focus_event_properties_in_both_orders() {
     for order in COMMANDS {
         let bytes = signal_event(order, &EventValue::default());
         let correspondence = MessageText::decode_message(&bytes).unwrap();
-        let input_event = decode_event(&correspondence).unwrap();
-        assert_eq!(input_event.class_kind, "Object");
-        assert_eq!(input_event.value_type, "StateChanged");
-        assert_eq!(input_event.detail, "focused");
-        assert!(!input_event.operating_system);
-        assert_eq!((input_event.data1, input_event.data2), (1, 0));
-        assert!(matches!(
-            input_event.input_value.input_value().unwrap(),
-            Amount::I32(7)
-        ));
-        let object_name = input_event.property("Name").unwrap();
+        let event = decode_event(&correspondence).unwrap();
+        assert_eq!(event.class_kind, "Object");
+        assert_eq!(event.value_type, "StateChanged");
+        assert_eq!(event.detail, "focused");
+        assert!(!event.operating_system);
+        assert_eq!((event.data1, event.data2), (1, 0));
+        assert!(matches!(event.value.value().unwrap(), Amount::I32(7)));
+        let object_name = event.property("Name").unwrap();
         assert!(matches!(object_name, Some(Amount::StringValue(c)) if c.bytes() == b"Aceptar"));
-        assert!(input_event.property("accessible-role").unwrap().is_none());
+        assert!(event.property("accessible-role").unwrap().is_none());
     }
 }
 
 #[test]
 fn reference_combines_sender_and_path_without_queries() {
     let bytes = signal_event(OrderBytes::Small, &EventValue::default());
-    let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
-    assert_eq!(input_event.accessible_object.sender, SENDER);
+    let event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
+    assert_eq!(event.accessible_object.sender, SENDER);
     assert_eq!(
-        input_event.accessible_object.path,
+        event.accessible_object.path,
         "/org/a11y/atspi/accessible/17"
     );
     assert_eq!(
-        input_event.accessible_object.to_string(),
+        event.accessible_object.to_string(),
         ":1.42/org/a11y/atspi/accessible/17"
     );
 }
@@ -56,9 +53,9 @@ fn gecko_system_suffix_is_removed_from_detail() {
         ..EventValue::default()
     };
     let bytes = signal_event(OrderBytes::Small, &event_gecko);
-    let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
-    assert_eq!(input_event.detail, "focused");
-    assert!(input_event.operating_system);
+    let event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
+    assert_eq!(event.detail, "focused");
+    assert!(event.operating_system);
 }
 
 #[test]
@@ -68,9 +65,9 @@ fn event_without_properties_leaves_them_empty_without_failing() {
         ..EventValue::default()
     };
     let bytes = signal_event(OrderBytes::Small, &without_properties);
-    let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
-    assert_eq!(input_event.properties().count(), 0);
-    assert!(input_event.property("Name").unwrap().is_none());
+    let event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
+    assert_eq!(event.properties().count(), 0);
+    assert!(event.property("Name").unwrap().is_none());
 }
 
 // The Debian registry uses the previous name for Modifiers.
@@ -142,6 +139,6 @@ fn truncated_property_value_fails_on_request_not_during_decode() {
     let long_text = bytes.len() - 12;
     bytes[long_text..long_text + 4].copy_from_slice(&0xFFFF_u32.to_le_bytes());
     let correspondence = MessageText::decode_message(&bytes).unwrap();
-    let input_event = decode_event(&correspondence).unwrap();
-    assert!(input_event.property("Name").is_err());
+    let event = decode_event(&correspondence).unwrap();
+    assert!(event.property("Name").is_err());
 }

@@ -28,9 +28,9 @@ mod selected_parts;
 mod speech_rate;
 mod speed_daniela;
 mod spelling;
-mod spoken_text;
 mod stream_reader;
 mod text_fixed;
+mod text_position;
 mod tone_daniela;
 
 pub use accessible_event::{
@@ -76,11 +76,11 @@ pub use speed_daniela::DanielaSpeed;
 pub use spelling::{
     AlphabetPhonetic, ErrorAlphabetPhonetic, MAX_NAME_PHONETIC_BYTES, NamePhonetic, SpellingMode,
 };
-pub use spoken_text::{
-    ChangeSelectionText, EditionConfirmed, ErrorPositionText, PositionCursor, RangeText, UnitText,
-};
 pub use stream_reader::{DirectionStream, TraversalStream};
 pub use text_fixed::{TextFixed, say_if_cut, whole_words};
+pub use text_position::{
+    ChangeSelectionText, EditionConfirmed, ErrorPositionText, PositionCursor, RangeText, UnitText,
+};
 pub use tone_daniela::DanielaPitch;
 pub use web_container::{Landmark, WebContainer};
 pub use web_metadata::{AriaCurrent, AriaInvalid, AriaPopup, WebMetadata};

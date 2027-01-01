@@ -41,8 +41,8 @@ impl GuardCapture {
             }
             let new_item = currently
                 .checked_add(TIMEOUT_CAPTURE.as_nanos())
-                .and_then(|input_value| u64::try_from(input_value).ok())
-                .filter(|input_value| *input_value < CAPTURE_EXPIRED)
+                .and_then(|deadline| u64::try_from(deadline).ok())
+                .filter(|deadline| *deadline < CAPTURE_EXPIRED)
                 .ok_or(ErrorMonitorKeyboard::Deadline)?;
             if self
                 .deadline

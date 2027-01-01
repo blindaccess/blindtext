@@ -136,7 +136,7 @@ impl Probe {
         let processed = common::without_reserving("teclado.virtual_procesar_reservo", || {
             modifiers.execute_processing(event)
         })??;
-        let is_same = processed.input_event == event && processed.modifiers_virtual == held;
+        let is_same = processed.key == event && processed.modifiers_virtual == held;
         Ok(common::require(is_same, "teclado.virtual_evento_alterado")?)
     }
 }

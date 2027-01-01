@@ -35,7 +35,7 @@ pub enum ErrorOwner {
 fn is_change_owner(masthead: &Header<'_>) -> bool {
     let data_fields = &masthead.data_fields;
     masthead.fixed.value_type == TypeMessage::Signal
-        && data_fields.file_path.map(DirectoryPath::bytes) == Some(PATH_BUS)
+        && data_fields.path.map(DirectoryPath::bytes) == Some(PATH_BUS)
         && data_fields.interface.map(StringValue::bytes) == Some(INTERFACE_BUS)
         && data_fields.member.map(StringValue::bytes) == Some(MEMBER_CHANGE_OWNER)
         && data_fields.sender.map(StringValue::bytes) == Some(SENDER_BUS)
@@ -61,9 +61,9 @@ pub fn decode_change_owner<'a>(
     }
 
     let mut message_body = correspondence.message_body();
-    let object_name = message_body.read_string()?.spoken_text()?;
-    let owner_previous = message_body.read_string()?.spoken_text()?;
-    let owner_new = message_body.read_string()?.spoken_text()?;
+    let object_name = message_body.read_string()?.text()?;
+    let owner_previous = message_body.read_string()?.text()?;
+    let owner_new = message_body.read_string()?.text()?;
     let remaining_excess = message_body.remaining();
     if remaining_excess > 0 {
         return Err(ErrorOwner::DataLeftovers { remaining_excess });

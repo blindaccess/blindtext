@@ -108,7 +108,7 @@ const CONTROL_PRESSED: KeyEvent = KeyEvent {
 fn check_cutoff_shared(voice: &mut Espeak, destination: &mut [f32]) {
     let control_speech = voice.control();
     let (control_audio, mut producer, mut processor) = create_stream_audio::<4>(2).unwrap();
-    let mark_previous = control_audio.current_item().unwrap();
+    let mark_previous = control_audio.current().unwrap();
     producer.prepare_generation(&mark_previous).unwrap();
     producer.author(&[0.5, 0.25]).unwrap();
     voice
@@ -122,7 +122,7 @@ fn check_cutoff_shared(voice: &mut Espeak, destination: &mut [f32]) {
         reservations, 0,
         "el corte compartido de teclado reservo memoria"
     );
-    assert_eq!(delivered.input_event, CONTROL_PRESSED);
+    assert_eq!(delivered.key, CONTROL_PRESSED);
     assert_eq!(delivered.result_cutoff, Some(Ok(())));
     let obsolete = Err(ErrorStreamAudio::GenerationObsolete);
     assert_eq!(producer.author(&[1.0]).map(drop), obsolete);

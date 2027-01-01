@@ -71,10 +71,10 @@ impl RelationsSpoken {
     pub(super) fn clean_up(&mut self) {
         self.origin_state = None;
         self.deadline = None;
-        self.object_name.spoken_text.clear();
+        self.object_name.text.clear();
         self.row_name.clear();
-        self.details.spoken_text.clear();
-        self.error.spoken_text.clear();
+        self.details.text.clear();
+        self.error.text.clear();
         self.item_position = None;
         self.tier.clean_up();
         self.typo.clear();
@@ -203,7 +203,7 @@ impl RelationsSpoken {
 
     pub(super) fn tier(&self, accessible_object: ObjectId) -> Option<usize> {
         self.tier
-            .input_value()
+            .value()
             .filter(|_| self.origin_state == Some(accessible_object))
     }
 
@@ -226,10 +226,10 @@ impl RelationsSpoken {
     // How long is each text that came from another object.
     fn text_lengths(&self) -> [usize; 5] {
         [
-            self.object_name.spoken_text(),
+            self.object_name.text(),
             self.row_name.text(),
-            self.details.spoken_text(),
-            self.error.spoken_text(),
+            self.details.text(),
+            self.error.text(),
             self.typo.word(),
         ]
         .map(|text| text.map_or(0, str::len))
@@ -242,7 +242,7 @@ impl RelationsSpoken {
 
     // Return the name that the relations gave to this object.
     pub(super) fn name_of(&self, accessible_object: ObjectId) -> Option<&str> {
-        let label = || self.object_name.spoken_text();
+        let label = || self.object_name.text();
         let name = self.row_name.text().or_else(label);
         name.filter(|_| self.origin_state == Some(accessible_object))
     }
@@ -270,25 +270,24 @@ impl RelationsSpoken {
             accessible_object.size_of_group = Some(item_position.total());
         }
         // the text of a row takes the place of the name of its cell, and a label only fills a gap
-        let label = self.object_name.spoken_text();
+        let label = self.object_name.text();
         let label = label.filter(|_| without_text(accessible_object.object_name));
         if let Some(name) = self.row_name.text().or(label) {
             accessible_object.object_name = Some(name);
         }
         if without_text(accessible_object.details)
-            && let Some(spoken_text) = self
+            && let Some(text) = self
                 .details
-                .spoken_text()
-                .filter(|spoken_text| Some(*spoken_text) != accessible_object.object_name)
+                .text()
+                .filter(|text| Some(*text) != accessible_object.object_name)
         {
-            accessible_object.details = Some(spoken_text);
+            accessible_object.details = Some(text);
         }
         if !accessible_object.states.includes(State::InputInvalidates) {
             return None;
         }
-        self.error.spoken_text().filter(|spoken_text| {
-            Some(*spoken_text) != accessible_object.object_name
-                && Some(*spoken_text) != accessible_object.details
+        self.error.text().filter(|text| {
+            Some(*text) != accessible_object.object_name && Some(*text) != accessible_object.details
         })
     }
 }
@@ -303,11 +302,11 @@ fn destinations_in_focus<'a>(
     relations: impl Iterator<Item = Relation<'a>>,
     accessible_object: AccessibleObject<'_>,
     bus: &str,
-    file_path: &str,
+    path: &str,
     only_error: bool,
 ) -> SourcesSpoken<ObjectAddress> {
     let source_items = sources_spoken_iter(relations.filter_map(|relation| {
-        if relation.bus == bus && relation.path == file_path {
+        if relation.bus == bus && relation.path == path {
             return None;
         }
         relation
@@ -330,6 +329,6 @@ fn destinations_in_focus<'a>(
     }
 }
 
-fn without_text(spoken_text: Option<&str>) -> bool {
-    spoken_text.is_none_or(|spoken_text| spoken_text.trim().is_empty())
+fn without_text(text: Option<&str>) -> bool {
+    text.is_none_or(|text| text.trim().is_empty())
 }

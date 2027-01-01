@@ -152,42 +152,36 @@ mod tests {
         let pipe = folder.join("pipe");
         let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
         assert!(made.success());
-        let refusals: [fn(&Path) -> bool; 2] = [
-            |path| read_regular(path, 5).is_err(),
-            |path| open_private(path).is_err(),
+        let openings: [fn(&Path) -> io::Result<()>; 2] = [
+            |path| read_regular(path, 5).map(drop),
+            |path| open_private(path).map(drop),
         ];
-        for is_refused in refusals {
+        let [read, write] = openings.map(|open| {
             let (answer, answered) = std::sync::mpsc::channel();
             let path = pipe.clone();
-            std::thread::spawn(move || answer.send(is_refused(&path)));
-            assert_eq!(answered.recv_timeout(Duration::from_secs(2)), Ok(true));
-        }
+            std::thread::spawn(move || answer.send(open(&path).map_err(|error| error.kind())));
+            answered.recv_timeout(Duration::from_secs(2)).unwrap()
+        });
+        assert_eq!(read, Err(io::ErrorKind::InvalidInput));
+        assert!(write.is_err());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    // A pipe that nobody writes is refused, and a long file is never read whole.
+    // A long file is never read whole. The pipes are in the other test, where a wait has a limit.
     #[test]
     fn only_a_regular_file_within_the_limit_is_read() {
         let folder = std::env::temp_dir().join(format!("regular-file-{}", std::process::id()));
         std::fs::create_dir(&folder).unwrap();
-        let (file, pipe) = (folder.join("file"), folder.join("pipe"));
+        let file = folder.join("file");
         std::fs::write(&file, b"12345").unwrap();
-        assert!(
-            Command::new("mkfifo")
-                .arg(&pipe)
-                .status()
-                .unwrap()
-                .success()
-        );
         let kind = |path: &Path, limit| read_regular(path, limit).map_err(|error| error.kind());
         assert_eq!(kind(&file, 5), Ok(b"12345".to_vec()));
         assert_eq!(kind(&file, 4), Err(io::ErrorKind::FileTooLarge));
-        assert_eq!(kind(&pipe, 5), Err(io::ErrorKind::InvalidInput));
         assert_eq!(kind(&folder, 5), Err(io::ErrorKind::InvalidInput));
-        // nor is a pipe that nobody reads written, or the file that a link hides
+        // the file that a link hides is not written
         let link = folder.join("link");
         std::os::unix::fs::symlink(&file, &link).unwrap();
-        for refused in [&pipe, &link, &folder] {
+        for refused in [&link, &folder] {
             assert!(open_private(refused).is_err());
         }
         assert!(open_private(&file).is_ok() && open_private(&folder.join("new")).is_ok());

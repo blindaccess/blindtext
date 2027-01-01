@@ -131,12 +131,12 @@ pub(super) fn encode_policy(policy: PolicyCallback) -> u64 {
 
 /// recovers the stored policy; `None` while the callback has not run.
 #[must_use]
-pub(super) fn decode_policy(input_value: u64) -> Option<PolicyCallback> {
-    if input_value & POLICY_LIST == 0 {
+pub(super) fn decode_policy(packed: u64) -> Option<PolicyCallback> {
+    if packed & POLICY_LIST == 0 {
         return None;
     }
-    let scheduling = (input_value >> DISPLACEMENT_SCHEDULING) & MASK_SCHEDULING;
-    let precedence = u32::try_from(input_value >> DISPLACEMENT_PRIORITY).ok()?;
+    let scheduling = (packed >> DISPLACEMENT_SCHEDULING) & MASK_SCHEDULING;
+    let precedence = u32::try_from(packed >> DISPLACEMENT_PRIORITY).ok()?;
     Some(PolicyCallback {
         scheduling: Scheduling::from_number(scheduling)?,
         precedence: i32::from_ne_bytes(precedence.to_ne_bytes()),
@@ -209,7 +209,7 @@ mod test_suite {
 
     #[test]
     fn out_of_range_scheduling_value_is_not_decoded() {
-        let input_value = POLICY_LIST | (6 << DISPLACEMENT_SCHEDULING);
-        assert_eq!(decode_policy(input_value), None);
+        let packed = POLICY_LIST | (6 << DISPLACEMENT_SCHEDULING);
+        assert_eq!(decode_policy(packed), None);
     }
 }

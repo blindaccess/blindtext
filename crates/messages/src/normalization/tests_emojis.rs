@@ -1,7 +1,7 @@
 use super::*;
 use crate::{DictionaryEntry, PronunciationDictionary};
 
-fn spoken_text(input_entry: &str, options: NormalizationOptions<'_>) -> String {
+fn normalized(input_entry: &str, options: NormalizationOptions<'_>) -> String {
     let mut output_result = String::new();
     normalize(input_entry, options, &mut output_result).unwrap();
     output_result
@@ -16,7 +16,7 @@ fn names_complete_sequences_and_preserves_boundaries() {
         ("1️⃣🇦🇷", "tecla: 1 Bandera: Argentina"),
         ("👍🏽", "pulgar hacia arriba: tono de piel medio"),
     ] {
-        assert_eq!(spoken_text(input_entry, options), anticipated);
+        assert_eq!(normalized(input_entry, options), anticipated);
     }
 }
 
@@ -24,11 +24,11 @@ fn names_complete_sequences_and_preserves_boundaries() {
 fn preserves_unknown_joins_and_splits_independent_emoji() {
     let options = NormalizationOptions::default();
     for input_entry in ["👩‍🇦🇷", "x‍😀", "😀‍\u{301}🇦🇷", "😀\u{fe0e}"] {
-        assert_eq!(spoken_text(input_entry, options), input_entry);
+        assert_eq!(normalized(input_entry, options), input_entry);
     }
-    assert_eq!(spoken_text("👩‍🇦🇷🚀", options), "👩‍🇦🇷 cohete");
+    assert_eq!(normalized("👩‍🇦🇷🚀", options), "👩‍🇦🇷 cohete");
     assert_eq!(
-        spoken_text("👩‍👩‍👦🚀", options),
+        normalized("👩‍👩‍👦🚀", options),
         "familia: mujer, mujer, niño cohete"
     );
 }
@@ -44,9 +44,9 @@ fn prioritizes_dictionary_and_isolates_context_per_segment() {
         dictionary_application: &dictionary,
         ..NormalizationOptions::default()
     };
-    assert_eq!(spoken_text("hola😀 casa", options), " casa");
-    assert_eq!(spoken_text("1😀 casa", options), "uno cara sonriendo casa");
-    assert_eq!(spoken_text("1 casa", options), "una casa");
+    assert_eq!(normalized("hola😀 casa", options), " casa");
+    assert_eq!(normalized("1😀 casa", options), "uno cara sonriendo casa");
+    assert_eq!(normalized("1 casa", options), "una casa");
 }
 
 #[test]
@@ -56,18 +56,15 @@ fn repetition_uses_only_threshold_and_full_sequences() {
         ..NormalizationOptions::default()
     };
     assert_eq!(
-        spoken_text("😀😀😀", options),
+        normalized("😀😀😀", options),
         "cara sonriendo repetido tres veces"
     );
     assert_eq!(
-        spoken_text("👩‍🚀👩‍🚀👩‍🚀", options),
+        normalized("👩‍🚀👩‍🚀👩‍🚀", options),
         "astronauta mujer repetido tres veces"
     );
-    assert_eq!(
-        spoken_text("😀😀", options),
-        "cara sonriendo cara sonriendo"
-    );
-    assert_eq!(spoken_text("👩‍🇦🇷👩‍🇦🇷", options), "👩‍🇦🇷👩‍🇦🇷");
+    assert_eq!(normalized("😀😀", options), "cara sonriendo cara sonriendo");
+    assert_eq!(normalized("👩‍🇦🇷👩‍🇦🇷", options), "👩‍🇦🇷👩‍🇦🇷");
 }
 
 #[test]
@@ -89,7 +86,7 @@ fn special_contexts_preserve_previous_output() {
             ContentKind::TextContent => unreachable!(),
         }
         .unwrap();
-        assert_eq!(spoken_text("a😀b", options), anticipated);
+        assert_eq!(normalized("a😀b", options), anticipated);
     }
 }
 
@@ -113,10 +110,10 @@ fn addresses_in_text_keep_previous_handling() {
         "/ruta/😀",
         "c:\\ruta\\😀",
     ] {
-        assert_eq!(spoken_text(input_entry, options), input_entry);
+        assert_eq!(normalized(input_entry, options), input_entry);
     }
-    assert_eq!(spoken_text("1️⃣", options), "tecla: 1");
-    assert_eq!(spoken_text("1😀 casa", options), "uno cara sonriendo casa");
+    assert_eq!(normalized("1️⃣", options), "tecla: 1");
+    assert_eq!(normalized("1😀 casa", options), "uno cara sonriendo casa");
 }
 
 #[test]
@@ -126,9 +123,9 @@ fn unknown_components_are_not_summarized_or_hide_next_emoji() {
         ..NormalizationOptions::default()
     };
     for input_entry in ["😀🏻🏻🏻", "🇦🇦🇦🇦", "\u{600}\u{301}😀"] {
-        assert_eq!(spoken_text(input_entry, options), input_entry);
+        assert_eq!(normalized(input_entry, options), input_entry);
         assert_eq!(
-            spoken_text(&format!("{input_entry}🙂"), options),
+            normalized(&format!("{input_entry}🙂"), options),
             format!("{input_entry} cara sonriendo ligeramente")
         );
     }

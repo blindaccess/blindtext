@@ -17,7 +17,7 @@ impl Mirror {
     }
 
     /// The record of a transient object is confirmed when it gets focus again.
-    pub fn invalidate_token_transient(&mut self, bus: &str, file_path: &str) {
+    pub fn invalidate_token_transient(&mut self, bus: &str, path: &str) {
         let Some((table, _)) = self
             .application_layer(bus)
             .and_then(|id| self.table_and_shared(id))
@@ -25,7 +25,7 @@ impl Mirror {
             return;
         };
         let Some(slot_index) = table
-            .look_up(file_path)
+            .look_up(path)
             .and_then(|item_position| table.slot_mut(item_position))
         else {
             return;

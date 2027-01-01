@@ -39,21 +39,21 @@ enum ValueInput<'project_data> {
 /// }
 /// ```
 pub struct TensorInputOnnx<'project_data> {
-    input_value: ValueInput<'project_data>,
+    value: ValueInput<'project_data>,
     runtime: &'project_data RuntimeOnnx,
     _data: PhantomData<&'project_data mut ()>,
 }
 
 /// Result of an inference of an output where data may be shared with the inputs.
 pub struct OutputTensorOnnx<'project_data, const N: usize> {
-    input_value: Resource<'project_data, OrtValue>,
+    value: Resource<'project_data, OrtValue>,
     _entries: [TensorInputOnnx<'project_data>; N],
     runtime: &'project_data RuntimeOnnx,
 }
 
 impl TensorInputOnnx<'_> {
     fn pointer(&self) -> *const OrtValue {
-        match &self.input_value {
+        match &self.value {
             ValueInput::Own(runtime_resource) => runtime_resource.pointer(),
             ValueInput::Lent(runtime_resource) => runtime_resource.pointer(),
         }
@@ -117,7 +117,7 @@ impl SessionOnnx<'_> {
         let runtime = self.environment.runtime;
         let api = runtime.api();
         let memory = self.environment.memory_cpu.pointer();
-        let input_value = api.acquire(
+        let value = api.acquire(
             "CreateTensorWithDataAsOrtValue",
             api.release_value,
             |output_result| {
@@ -137,7 +137,7 @@ impl SessionOnnx<'_> {
             },
         )?;
         Ok(TensorInputOnnx {
-            input_value: ValueInput::Own(input_value),
+            value: ValueInput::Own(value),
             runtime,
             _data: PhantomData,
         })
@@ -195,9 +195,9 @@ impl SessionOnnx<'_> {
         let output_result = NonNull::new(output_result)
             .map(|pointer| Resource::new(pointer, api.release_value, api));
         api.verify_project("Run", current_status)?;
-        let input_value = output_result.ok_or(ErrorOnnx::ResultNull("Run"))?;
+        let value = output_result.ok_or(ErrorOnnx::ResultNull("Run"))?;
         Ok(OutputTensorOnnx {
-            input_value,
+            value,
             _entries: entries.map(|(_, input_entry)| input_entry),
             runtime,
         })
@@ -209,7 +209,7 @@ impl<const N: usize> OutputTensorOnnx<'_, N> {
     #[must_use]
     pub fn as_input(&self) -> TensorInputOnnx<'_> {
         TensorInputOnnx {
-            input_value: ValueInput::Lent(&self.input_value),
+            value: ValueInput::Lent(&self.value),
             runtime: self.runtime,
             _data: PhantomData,
         }

@@ -27,16 +27,16 @@ pub fn write_edition(
     text: EditedText<'_>,
     language: SessionLanguage,
 ) -> fmt::Result {
-    let spoken_text = sayable(text, language);
-    let accessible_label = label_of(revision_edit, spoken_text.is_empty(), language);
+    let said = sayable(text, language);
+    let accessible_label = label_of(revision_edit, said.is_empty(), language);
     destination.write_str(accessible_label)?;
-    if spoken_text.is_empty() {
+    if said.is_empty() {
         return Ok(());
     }
     if !accessible_label.is_empty() {
         destination.write_str(", ")?;
     }
-    emit_text(destination, spoken_text, language)?;
+    emit_text(destination, said, language)?;
     if text.shortened {
         destination.write_str(text_shortened(language))?;
     }
@@ -80,19 +80,15 @@ fn is_mute(text: &str, language: SessionLanguage) -> bool {
     !text.trim().is_empty() && text.chars().all(has_no_letter)
 }
 
-fn emit_text(
-    destination: &mut impl Write,
-    spoken_text: &str,
-    language: SessionLanguage,
-) -> fmt::Result {
-    let mut characters = spoken_text.chars();
+fn emit_text(destination: &mut impl Write, text: &str, language: SessionLanguage) -> fmt::Result {
+    let mut characters = text.chars();
     if let (Some(first_element), None) = (characters.next(), characters.next()) {
         return write_character_in(destination, first_element, language);
     }
-    if spoken_text.trim().is_empty() {
-        return write_blanks(destination, spoken_text, language);
+    if text.trim().is_empty() {
+        return write_blanks(destination, text, language);
     }
-    for character in spoken_text.chars() {
+    for character in text.chars() {
         destination.write_char(if character.is_control() {
             ' '
         } else {

@@ -23,7 +23,7 @@ use domain::{State, StateSet};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ReferenceLive {
     pub bus: String,
-    pub file_path: String,
+    pub path: String,
 }
 
 /// traversal limits.
@@ -288,7 +288,7 @@ mod linux {
         }
         let root = ReferenceLive {
             bus: bus.to_owned(),
-            file_path: PATH_ROOT.to_owned(),
+            path: PATH_ROOT.to_owned(),
         };
         let mut replied = false;
         let mut closed_item = false;
@@ -333,7 +333,7 @@ mod test_suite {
     fn ref_(path: &str) -> ReferenceLive {
         ReferenceLive {
             bus: ":1.1".to_owned(),
-            file_path: path.to_owned(),
+            path: path.to_owned(),
         }
     }
 
@@ -357,7 +357,7 @@ mod test_suite {
             })
             .collect();
         move |node| {
-            let children = mapping.get(&node.file_path).cloned().unwrap_or_default();
+            let children = mapping.get(&node.path).cloned().unwrap_or_default();
             Reading::EntryRecord(TokenLive {
                 children_declared: i32::try_from(children.len()).ok(),
                 children: Some(children.iter().map(|h| ref_(h)).collect()),
@@ -370,7 +370,7 @@ mod test_suite {
         traversal
             .nodes
             .iter()
-            .map(|n| (n.tier, n.reference.file_path.as_str()))
+            .map(|n| (n.tier, n.reference.path.as_str()))
             .collect()
     }
 
@@ -421,7 +421,7 @@ mod test_suite {
         let mut calls = 0;
         let r = traverse(ref_("/a"), limits(10, 100), |node| {
             calls += 1;
-            if node.file_path == "/b" {
+            if node.path == "/b" {
                 return Reading::WithoutResponse;
             }
             Reading::EntryRecord(TokenLive {
@@ -440,9 +440,9 @@ mod test_suite {
             let reader = move |node: &ReferenceLive| {
                 let other = ReferenceLive {
                     bus: ":1.2".to_owned(),
-                    file_path: "/other".to_owned(),
+                    path: "/other".to_owned(),
                 };
-                let is_root = node.file_path == "/a";
+                let is_root = node.path == "/a";
                 Reading::EntryRecord(TokenLive {
                     children: is_root.then(|| vec![ref_("/b"), other]),
                     children_declared: (!is_root).then_some(0),

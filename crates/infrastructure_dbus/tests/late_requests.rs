@@ -55,7 +55,7 @@ mod linux {
         let destination = format!("org.blindtext.{}", "Largo".repeat(40));
         let object = ObjectDiagnostic {
             destination: Some(&destination),
-            file_path: DirectoryPath::new(b"/org/blindtext")?,
+            path: DirectoryPath::new(b"/org/blindtext")?,
         };
         object
             .ping(buffer, OrderBytes::Small, serial)

@@ -12,8 +12,8 @@ macro_rules! writes_numeric {
         ///
         /// # Errors
         /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-        pub fn $object_name(&mut self, input_value: $value_type) -> Result<(), ErrorCable> {
-            self.write_number(input_value)
+        pub fn $object_name(&mut self, value: $value_type) -> Result<(), ErrorCable> {
+            self.write_number(value)
         }
     )*};
 }
@@ -23,8 +23,8 @@ impl Writer<'_> {
     ///
     /// # Errors
     /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-    pub fn write_byte(&mut self, input_value: u8) -> Result<(), ErrorCable> {
-        self.book(1)?.fill(input_value);
+    pub fn write_byte(&mut self, byte: u8) -> Result<(), ErrorCable> {
+        self.book(1)?.fill(byte);
         Ok(())
     }
 
@@ -50,27 +50,27 @@ impl Writer<'_> {
     ///
     /// # Errors
     /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-    pub fn write_boolean(&mut self, input_value: bool) -> Result<(), ErrorCable> {
-        self.write_number(u32::from(input_value))
+    pub fn write_boolean(&mut self, is_true: bool) -> Result<(), ErrorCable> {
+        self.write_number(u32::from(is_true))
     }
 
     /// Writes a `STRING`. The text is already valid UTF-8, but it cannot contain a NUL inside.
     ///
     /// # Errors
     /// [`ErrorCable::NulInString`] o [`ErrorCable::BufferInsufficient`].
-    pub fn write_string(&mut self, spoken_text: &str) -> Result<(), ErrorCable> {
-        if spoken_text.as_bytes().contains(&0) {
+    pub fn write_string(&mut self, text: &str) -> Result<(), ErrorCable> {
+        if text.as_bytes().contains(&0) {
             return Err(ErrorCable::NulInString);
         }
-        self.write_text_with_long_u32(spoken_text.as_bytes())
+        self.write_text_with_long_u32(text.as_bytes())
     }
 
     /// Writes an `OBJECT_PATH`.
     ///
     /// # Errors
     /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-    pub fn write_path(&mut self, file_path: DirectoryPath<'_>) -> Result<(), ErrorCable> {
-        self.write_text_with_long_u32(file_path.bytes())
+    pub fn write_path(&mut self, path: DirectoryPath<'_>) -> Result<(), ErrorCable> {
+        self.write_text_with_long_u32(path.bytes())
     }
 
     /// Writes a `SIGNATURE`.

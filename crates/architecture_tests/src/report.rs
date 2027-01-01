@@ -93,16 +93,16 @@ mod test_suite {
         let anticipated = "\
 el crate sin_capa no tiene capa asignada: agregalo a la tabla de capas de pruebas_arquitectura y decidí su capa antes de usarlo
 sobra la dependencia de compilación ffi_linux en application_layer: la capa aplicacion no puede depender de la capa ffi
-sobra la dependencia infrastructure_audio en infrastructure_speech: la capa infraestructura no puede depender de otra infraestructura, salvo infraestructura_atspi e infraestructura_wayland sobre infraestructura_dbus
+sobra la dependencia infrastructure_audio en infrastructure_speech: la capa infraestructura no puede depender de otra infraestructura, salvo los pares de EXCEPTIONS_BETWEEN_INFRASTRUCTURES
 sobra la dependencia tokio en application_layer: la capa aplicacion no puede depender de tokio, que está en la lista prohibida (camino: application_layer -> domain -> tokio)
 sobra la dependencia tokio en domain: la capa dominio no puede depender de tokio, que está en la lista prohibida
 sobra la dependencia smol en infrastructure_audio: ningún crate de producción puede depender de smol, un runtime asíncrono (decisión d02)
 sobra la dependencia smol en infrastructure_speech: ningún crate de producción puede depender de smol, un runtime asíncrono (decisión d02) (camino: infrastructure_speech -> infrastructure_audio -> smol)
 sobra la dependencia tokio en infrastructure_speech: ningún crate de producción puede depender de tokio, un runtime asíncrono (decisión d02) (camino: infrastructure_speech -> application_layer -> domain -> tokio)";
-        let spoken_text = format_output(&verify_graph(&object_graph));
-        assert_eq!(spoken_text, anticipated);
-        assert_eq!(spoken_text.lines().count(), 8);
-        assert_eq!(spoken_text, format_output(&verify_graph(&object_graph)));
+        let report = format_output(&verify_graph(&object_graph));
+        assert_eq!(report, anticipated);
+        assert_eq!(report.lines().count(), 8);
+        assert_eq!(report, format_output(&verify_graph(&object_graph)));
     }
 
     fn root(contents_value: &str) -> FileSource {
@@ -122,9 +122,9 @@ sobra la dependencia tokio en infrastructure_speech: ningún crate de producció
     #[test]
     fn code_reports_every_failure() {
         let files = [root("use messages::A;\nfn f() { unsafe {} }\n")];
-        let spoken_text = format_output(&verify_code("domain", &["domain", "messages"], &files));
+        let report = format_output(&verify_code("domain", &["domain", "messages"], &files));
         assert_eq!(
-            spoken_text,
+            report,
             "sobra la dependencia messages en domain: la capa dominio no puede depender de la capa mensajes (nombrado en crates/domain/src/lib.rs:1)
 sobra la palabra unsafe en domain (crates/domain/src/lib.rs:2): solo concurrencia y los crates ffi_* pueden contener código unsafe
 falta #![forbid(unsafe_code)] en crates/domain/src/lib.rs: el crate domain no puede tener código unsafe"

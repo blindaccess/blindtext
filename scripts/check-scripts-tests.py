@@ -16,7 +16,7 @@ case "$1" in check|format) report=$1 ;; *) report=shell ;; esac
 [ ! -f "$REPORTS/killed" ] || [ "$report" != shell ] || { echo '[]'; kill -TERM $$; }
 # A finding of one file is only given if the tool was asked to read that file.
 case "$report $*" in "check "*" tool"*) [ ! -f "$REPORTS/bare.json" ] || report=bare ;; esac
-[ ! -f "$REPORTS/broken" ] || { echo "no puede leer la configuración" >&2; exit 2; }
+[ ! -f "$REPORTS/broken" ] || { echo "cannot read the configuration" >&2; exit 2; }
 cat "$REPORTS/$report.json"
 """
 
@@ -73,7 +73,7 @@ class CheckScripts(unittest.TestCase):
     def test_a_clean_tree_passes_and_the_evidence_is_not_counted(self) -> None:
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("2 de shell y 1 de Python; 0 avisos", result.stdout)
+        self.assertIn("2 of shell and 1 of Python; 0 frozen findings", result.stdout)
 
     def test_something_new_fails_and_says_where(self) -> None:
         self.report(shells=1, python=1, unformatted=1)
@@ -82,7 +82,7 @@ class CheckScripts(unittest.TestCase):
         for line in (
             "a.sh:3: SC2086 quote",
             "año.py:7: S602 shell",
-            "año.py:1: format falta ruff format",
+            "año.py:1: format needs ruff format",
         ):
             self.assertIn(line, result.stdout)
 
@@ -93,7 +93,7 @@ class CheckScripts(unittest.TestCase):
         self.report(shells=3, python=1)
         result = self.run_check()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("SC2086 tenía 2 y ahora tiene 3", result.stdout)
+        self.assertIn("SC2086 had 2 and now has 3", result.stdout)
         self.assertNotIn("S602", result.stdout)
         self.assertEqual(self.run_check("--achicar").returncode, 1)
         self.assertIn("SC2086 | a.sh | 2 |", self.frozen.read_text(encoding="utf-8"))
@@ -125,20 +125,20 @@ class CheckScripts(unittest.TestCase):
         git_only.mkdir()
         result = self.run_check(tools=str(git_only))
         self.assertEqual(result.returncode, 2)
-        self.assertIn("falta shellcheck y ruff", result.stdout)
+        self.assertIn("missing: shellcheck and ruff", result.stdout)
 
     def test_a_tool_that_breaks_is_not_a_pass(self) -> None:
         (self.base / "broken").touch()
         result = self.run_check()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("no puede leer la configuración", result.stderr)
+        self.assertIn("cannot read the configuration", result.stderr)
 
     # A report that was written before the tool was killed is not a whole one.
     def test_a_tool_that_a_signal_ends_is_not_a_pass(self) -> None:
         (self.base / "killed").touch()
         result = self.run_check()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("shellcheck terminó con -15", result.stderr)
+        self.assertIn("shellcheck ended with -15", result.stderr)
 
     # A program of Python without extension is read too.
     def test_a_python_program_without_extension_is_checked(self) -> None:
@@ -153,7 +153,7 @@ class CheckScripts(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("tool:2: F821 undefined name", result.stdout)
-        self.assertIn("2 de shell y 2 de Python", result.stdout)
+        self.assertIn("2 of shell and 2 of Python", result.stdout)
 
 
 if __name__ == "__main__":

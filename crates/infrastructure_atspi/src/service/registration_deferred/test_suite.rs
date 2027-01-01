@@ -34,11 +34,11 @@ fn refusing_registry(server: &UnixListener) -> usize {
 #[test]
 fn lists_applications_after_subscription_error() {
     let folder = tempfile::tempdir().unwrap();
-    let file_path = folder.path().join("registry.sock");
-    let server = UnixListener::bind(&file_path).unwrap();
+    let socket_path = folder.path().join("registry.sock");
+    let server = UnixListener::bind(&socket_path).unwrap();
     let registry = std::thread::spawn(move || refusing_registry(&server));
     let deadline = Duration::from_secs(2);
-    let address = format!("unix:path={}", file_path.display());
+    let address = crate::tests_common::address::unix_path_address(&socket_path);
     let options = OptionsSession::straight();
     let mut session = SessionBus::open_with(&address, deadline, options, |_| {}).unwrap();
     let mut registration = RecordDeferred::new();

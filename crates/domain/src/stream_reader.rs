@@ -28,7 +28,7 @@ impl DirectionStream {
 /// Objects of a reading whose links arrive one at a time. Its length has no limit.
 pub struct TraversalStream<I, const N: usize> {
     starting: I,
-    current_item: I,
+    place: I,
     recent: [Option<I>; N],
     oldest: usize,
     /// An object left behind to find a circle of any length: the next one is left twice as far.
@@ -43,7 +43,7 @@ impl<I: Copy + Eq, const N: usize> TraversalStream<I, N> {
     pub const fn new(starting: I) -> Self {
         Self {
             starting,
-            current_item: starting,
+            place: starting,
             recent: [None; N],
             oldest: 0,
             checkpoint: starting,
@@ -54,8 +54,8 @@ impl<I: Copy + Eq, const N: usize> TraversalStream<I, N> {
 
     /// Return the object where the reading goes on.
     #[must_use]
-    pub const fn current_item(&self) -> &I {
-        &self.current_item
+    pub const fn place(&self) -> &I {
+        &self.place
     }
 
     /// Go on to another object, unless the reading started there or has just been there.
@@ -76,7 +76,7 @@ impl<I: Copy + Eq, const N: usize> TraversalStream<I, N> {
             *space = Some(following);
         }
         self.oldest = (self.oldest + 1) % N.max(1);
-        self.current_item = following;
+        self.place = following;
         true
     }
 }
@@ -89,7 +89,7 @@ mod test_suite {
     fn traverse(next: impl Fn(u32) -> Option<u32>) -> (u32, bool) {
         let mut reading = TraversalStream::<u32, 4>::new(1);
         for count in 1..=5_000 {
-            let Some(following) = next(*reading.current_item()) else {
+            let Some(following) = next(*reading.place()) else {
                 return (count, false);
             };
             if !reading.approve(following) {

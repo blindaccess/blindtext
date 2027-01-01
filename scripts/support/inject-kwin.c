@@ -71,7 +71,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat,
         ctx->keyboard = wl_seat_get_keyboard(seat);
         if (!ctx->keyboard || wl_keyboard_add_listener(ctx->keyboard,
                                                        &listener_keyboard, ctx) < 0) {
-            fprintf(stderr, "no se pudo registrar el teclado wayland\n");
+            fprintf(stderr, "the wayland keyboard could not be registered\n");
         }
     }
 }
@@ -158,7 +158,7 @@ int main(int argc, char **argv) {
     char text_line[128];
     int outcome = 1;
     if (argc != 2 || validate_environment(argv[1]) < 0) {
-        fprintf(stderr, "uso: inyectar_kwin /runtime/blindtext-kwin\n");
+        fprintf(stderr, "usage: inject_kwin /runtime/blindtext-kwin\n");
         return 2;
     }
     display = wl_display_connect(argv[1]);
@@ -168,7 +168,7 @@ int main(int argc, char **argv) {
                                                    &listener_record, &ctx) < 0 ||
         wl_display_roundtrip(display) < 0) goto end_point;
     if (!ctx.name_input || ctx.version_input < 4 || !ctx.name_seat) {
-        fprintf(stderr, "faltan globals fake input o seat compatibles\n");
+        fprintf(stderr, "the globals fake input or seat are missing or not compatible\n");
         goto end_point;
     }
     uint32_t version = ctx.version_input < 5 ? ctx.version_input : 5;
@@ -181,7 +181,7 @@ int main(int argc, char **argv) {
     org_kde_kwin_fake_input_authenticate(ctx.input_entry, "blindtext", "prueba privada");
     if (wl_display_roundtrip(display) < 0 || !ctx.keyboard ||
         wl_display_roundtrip(display) < 0 || !ctx.repetition_received) {
-        fprintf(stderr, "autenticacion o informacion de repeticion incompleta\n");
+        fprintf(stderr, "the authentication or the repeat information is not complete\n");
         goto end_point;
     }
     printf("preparado retardo %d tasa %d\n", ctx.delay_repetition,
@@ -194,15 +194,15 @@ int main(int argc, char **argv) {
         }
         size_t read_values = strlen(text_line);
         if (read_values == 0 || text_line[read_values - 1] != '\n') {
-            fprintf(stderr, "comando sin fin de linea\n"); goto end_point;
+            fprintf(stderr, "command without an end of line\n"); goto end_point;
         }
         uint32_t source_code, current_status;
         if (read_command(text_line, &source_code, &current_status) < 0) {
-            fprintf(stderr, "comando invalido\n"); goto end_point;
+            fprintf(stderr, "invalid command\n"); goto end_point;
         }
         org_kde_kwin_fake_input_keyboard_key(ctx.input_entry, source_code, current_status);
         if (wl_display_roundtrip(display) < 0) {
-            fprintf(stderr, "fallo al confirmar evento wayland\n"); goto end_point;
+            fprintf(stderr, "the wayland event could not be confirmed\n"); goto end_point;
         }
         printf("inyectado %u %u\n", source_code, current_status);
         fflush(stdout);

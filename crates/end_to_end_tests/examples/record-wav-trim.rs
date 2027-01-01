@@ -139,15 +139,15 @@ mod recording {
         let per_second = usize::try_from(frequency)?;
         let pause = per_second * usize::try_from(SILENCE_HYPHEN_MS)? / 1000;
         for (first_entry, continuation) in HYPHEN {
-            for spoken_text in [first_entry, continuation] {
-                let phrase = receive_phrase(engine, spoken_text)?;
+            for phrase_text in [first_entry, continuation] {
+                let phrase = receive_phrase(engine, phrase_text)?;
                 let end_point = phrase.samples.len() - phrase.silence_final;
                 let run_instances: Vec<usize> =
                     runs_of_zeros(&phrase.samples[phrase.silence_initial..end_point])
                         .iter()
                         .map(|samples| samples * 1000 / per_second)
                         .collect();
-                println!("orden={spoken_text:?} corridas_interiores_ms={run_instances:?}");
+                println!("orden={phrase_text:?} corridas_interiores_ms={run_instances:?}");
                 all.extend(phrase.samples.iter().copied());
             }
             all.extend(std::iter::repeat_n(0_i16, pause));
@@ -163,16 +163,16 @@ mod recording {
     /// the length of each run of exact zeros of 10 samples or more.
     fn runs_of_zeros(samples: &[i16]) -> Vec<usize> {
         let mut run_instances = Vec::new();
-        let mut current_item = 0;
+        let mut zeros = 0;
         for demonstration in samples {
             if *demonstration == 0 {
-                current_item += 1;
+                zeros += 1;
                 continue;
             }
-            if current_item >= 10 {
-                run_instances.push(current_item);
+            if zeros >= 10 {
+                run_instances.push(zeros);
             }
-            current_item = 0;
+            zeros = 0;
         }
         run_instances
     }
@@ -182,10 +182,10 @@ mod recording {
         call_arguments: &mut impl Iterator<Item = String>,
         object_name: &str,
     ) -> Result<u64, Box<dyn Error>> {
-        let input_value = call_arguments
+        let number = call_arguments
             .next()
             .ok_or_else(|| format!("falta el valor de {object_name}"))?;
-        Ok(input_value.parse()?)
+        Ok(number.parse()?)
     }
 
     /// stores in `options` the pause of the `object_name` option, with the value that comes after it.
@@ -194,11 +194,11 @@ mod recording {
         object_name: &str,
         call_arguments: &mut impl Iterator<Item = String>,
     ) -> Result<(), Box<dyn Error>> {
-        let input_value = value_of(call_arguments, object_name)?;
+        let pause_ms = value_of(call_arguments, object_name)?;
         if object_name == "--maximum-pause-ms" {
-            options.pause_maximum_ms = Some(input_value);
+            options.pause_maximum_ms = Some(pause_ms);
         } else {
-            options.pause_final_ms = input_value;
+            options.pause_final_ms = pause_ms;
         }
         Ok(())
     }
@@ -257,13 +257,13 @@ mod recording {
     }
 
     /// requests the phrase and gathers all the pcm until the end of synthesis.
-    fn receive_phrase<E>(engine: &mut E, spoken_text: &str) -> Result<Phrase, Box<dyn Error>>
+    fn receive_phrase<E>(engine: &mut E, text: &str) -> Result<Phrase, Box<dyn Error>>
     where
         E: SpeechEngine,
         E::Error: Error + 'static,
     {
         let startup_state = Instant::now();
-        engine.launch(spoken_text, Priority::Removal)?;
+        engine.launch(text, Priority::Removal)?;
         let mut destination = [0.0_f32; SAMPLES_PER_CHUNK];
         let mut samples = Vec::new();
         let mut startup_layer = None;
@@ -288,7 +288,7 @@ mod recording {
             }
         }
         if samples.iter().all(|sample| *sample == 0) {
-            return Err(format!("la frase no tuvo sonido: {spoken_text:?}").into());
+            return Err(format!("la frase no tuvo sonido: {text:?}").into());
         }
         let silence_initial = samples.iter().take_while(|m| **m == 0).count();
         let silence_final = samples.iter().rev().take_while(|m| **m == 0).count();

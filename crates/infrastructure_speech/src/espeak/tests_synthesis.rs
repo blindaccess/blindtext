@@ -8,12 +8,12 @@ use domain::{AlphabetPhonetic, NamePhonetic};
 use super::*;
 use crate::espeak::{MessageText, SIZE_BLOCK};
 
-fn scenario(spoken_text: &str, operation_mode: SpellingMode) -> (OrderText, Shared) {
+fn scenario(text: &str, operation_mode: SpellingMode) -> (OrderText, Shared) {
     let shared_value = Shared::capacity_limited(32).unwrap();
     let order = OrderText::new(
         17,
-        spoken_text,
-        shared_value.epoch.current_item(),
+        text,
+        shared_value.epoch.current(),
         ModeSynthesis::Spelling(operation_mode),
     )
     .unwrap();
@@ -46,12 +46,12 @@ fn preserves_scalars_and_partials_between_chars_with_single_end() {
     );
     let mut names = Vec::new();
     let outcome = execute_synthesis(
-        order.spoken_text.cstr().unwrap(),
+        order.text.cstr().unwrap(),
         &order,
         output_result,
-        |value_type, spoken_text, output_result| {
+        |value_type, text, output_result| {
             assert_eq!(value_type, TypeFragment::Key);
-            names.push(spoken_text.to_str().unwrap().to_owned());
+            names.push(text.to_str().unwrap().to_owned());
             assert!(output_result.receive(&[16384; 100]));
             Ok(ResultSynthesis::Finished)
         },
@@ -95,11 +95,11 @@ fn phonetic_mode_emits_words_and_original_fallback_unchanged() {
     );
     let mut fragments = Vec::new();
     execute_synthesis(
-        order.spoken_text.cstr().unwrap(),
+        order.text.cstr().unwrap(),
         &order,
         output_result,
-        |value_type, spoken_text, _output| {
-            fragments.push((value_type, spoken_text.to_str().unwrap().to_owned()));
+        |value_type, text, _output| {
+            fragments.push((value_type, text.to_str().unwrap().to_owned()));
             Ok(ResultSynthesis::Finished)
         },
     )
@@ -129,7 +129,7 @@ fn cutoff_between_characters_emits_no_suffix_or_end() {
     );
     let mut calls = 0;
     let outcome = execute_synthesis(
-        order.spoken_text.cstr().unwrap(),
+        order.text.cstr().unwrap(),
         &order,
         output_result,
         |_type, _text, output_result| {
@@ -158,7 +158,7 @@ fn intermediate_failure_preserves_error_and_does_not_publish_end() {
     );
     let mut calls = 0;
     let outcome = execute_synthesis(
-        order.spoken_text.cstr().unwrap(),
+        order.text.cstr().unwrap(),
         &order,
         output_result,
         |_type, _text, output_result| {
@@ -192,7 +192,7 @@ fn stopped_receiver_does_not_process_more_characters() {
     );
     let mut calls = 0;
     let outcome = execute_synthesis(
-        order.spoken_text.cstr().unwrap(),
+        order.text.cstr().unwrap(),
         &order,
         output_result,
         |_type, _text, _output| {
@@ -218,7 +218,7 @@ fn empty_input_publishes_only_end_and_final_cutoff_suppresses_it() {
         None,
     );
     execute_synthesis(
-        order.spoken_text.cstr().unwrap(),
+        order.text.cstr().unwrap(),
         &order,
         output_result,
         |_, _, _| panic!("vacio no sintetiza"),
@@ -234,7 +234,7 @@ fn empty_input_publishes_only_end_and_final_cutoff_suppresses_it() {
         None,
     );
     execute_synthesis(
-        order.spoken_text.cstr().unwrap(),
+        order.text.cstr().unwrap(),
         &order,
         output_result,
         |_, _, _| {

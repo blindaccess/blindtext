@@ -46,9 +46,9 @@ impl fmt::Display for ErrorCargoMetadata {
             Self::JsonInvalid(cause) => {
                 write!(f, "la salida de cargo metadata no es json válido: {cause}")
             }
-            Self::FieldInvalid(data_field) => write!(
+            Self::FieldInvalid(field) => write!(
                 f,
-                "la salida de cargo metadata no tiene el campo `{data_field}` o tiene un tipo inesperado"
+                "la salida de cargo metadata no tiene el campo `{field}` o tiene un tipo inesperado"
             ),
             Self::Unresolved => write!(
                 f,
@@ -103,31 +103,27 @@ pub fn read_graph(cargo: &OsStr, root: &Path) -> Result<GraphCrates, ErrorCargoM
     decode_metadata(&execute_cargo_metadata(cargo, root)?)
 }
 
-fn field_invalid(file_path: &str) -> ErrorCargoMetadata {
-    ErrorCargoMetadata::FieldInvalid(file_path.to_owned())
+fn field_invalid(json_path: &str) -> ErrorCargoMetadata {
+    ErrorCargoMetadata::FieldInvalid(json_path.to_owned())
 }
 
-fn spoken_text<'a>(
-    input_value: &'a Value,
-    data_field: &str,
-    file_path: &str,
-) -> Result<&'a str, ErrorCargoMetadata> {
-    input_value
-        .get(data_field)
+fn text<'a>(value: &'a Value, field: &str, json_path: &str) -> Result<&'a str, ErrorCargoMetadata> {
+    value
+        .get(field)
         .and_then(Value::as_str)
-        .ok_or_else(|| field_invalid(&format!("{file_path}{data_field}")))
+        .ok_or_else(|| field_invalid(&format!("{json_path}{field}")))
 }
 
 fn listing<'a>(
-    input_value: &'a Value,
-    data_field: &str,
-    file_path: &str,
+    value: &'a Value,
+    field: &str,
+    json_path: &str,
 ) -> Result<&'a [Value], ErrorCargoMetadata> {
-    input_value
-        .get(data_field)
+    value
+        .get(field)
         .and_then(Value::as_array)
         .map(Vec::as_slice)
-        .ok_or_else(|| field_invalid(&format!("{file_path}{data_field}")))
+        .ok_or_else(|| field_invalid(&format!("{json_path}{field}")))
 }
 
 /// package kinds that count as roots of own code: libraries and binaries.
@@ -146,13 +142,13 @@ fn is_goal_of_code(goal: &Value) -> bool {
 
 fn type_of_dependency(
     class_kind: &Value,
-    file_path: &str,
+    json_path: &str,
 ) -> Result<TypeDependency, ErrorCargoMetadata> {
     match class_kind.get("kind") {
         Some(Value::Null) => Ok(TypeDependency::Normal),
         Some(Value::String(value_type)) if value_type == "dev" => Ok(TypeDependency::Development),
         Some(Value::String(value_type)) if value_type == "build" => Ok(TypeDependency::Compilation),
-        _ => Err(field_invalid(&format!("{file_path}kind"))),
+        _ => Err(field_invalid(&format!("{json_path}kind"))),
     }
 }
 
@@ -188,14 +184,14 @@ fn read_packages<'a>(
 ) -> Result<BTreeMap<&'a str, &'a str>, ErrorCargoMetadata> {
     let mut names_per_id = BTreeMap::new();
     for (item_index, bundle) in listing(root, "packages", "")?.iter().enumerate() {
-        let file_path = format!("packages[{item_index}].");
-        let id = spoken_text(bundle, "id", &file_path)?;
-        let object_name = spoken_text(bundle, "name", &file_path)?;
+        let json_path = format!("packages[{item_index}].");
+        let id = text(bundle, "id", &json_path)?;
+        let object_name = text(bundle, "name", &json_path)?;
         names_per_id.insert(id, object_name);
         let own = participants.contains(id);
         let node = object_graph.add_crate(object_name, own);
         if own {
-            read_targets(bundle, &file_path, node)?;
+            read_targets(bundle, &json_path, node)?;
         }
     }
     Ok(names_per_id)
@@ -204,13 +200,13 @@ fn read_packages<'a>(
 /// notes the folder of an own crate and the root file of each of its targets.
 fn read_targets(
     bundle: &Value,
-    file_path: &str,
+    json_path: &str,
     node: &mut NodeCrate,
 ) -> Result<(), ErrorCargoMetadata> {
-    let manifest = PathBuf::from(spoken_text(bundle, "manifest_path", file_path)?);
+    let manifest = PathBuf::from(text(bundle, "manifest_path", json_path)?);
     node.directory = manifest.parent().map(Path::to_path_buf);
-    for goal in listing(bundle, "targets", file_path)? {
-        let source = PathBuf::from(spoken_text(goal, "src_path", file_path)?);
+    for goal in listing(bundle, "targets", json_path)? {
+        let source = PathBuf::from(text(goal, "src_path", json_path)?);
         if is_goal_of_code(goal) {
             node.roots.push(source);
         } else {
@@ -231,10 +227,10 @@ fn read_resolved(
         .filter(|resolve| !resolve.is_null())
         .ok_or(ErrorCargoMetadata::Unresolved)?;
     for (item_index, node) in listing(resolve, "nodes", "resolve.")?.iter().enumerate() {
-        let file_path = format!("resolve.nodes[{item_index}].");
-        let origin_state = name_of(names_per_id, node, "id", &file_path)?;
-        for dependency in listing(node, "deps", &file_path)? {
-            let path_types = format!("{file_path}deps[].");
+        let json_path = format!("resolve.nodes[{item_index}].");
+        let origin_state = name_of(names_per_id, node, "id", &json_path)?;
+        for dependency in listing(node, "deps", &json_path)? {
+            let path_types = format!("{json_path}deps[].");
             let destination = name_of(names_per_id, dependency, "pkg", &path_types)?;
             for value_type in kinds_of(dependency, &path_types)? {
                 object_graph.add_dependency(origin_state, destination, value_type);
@@ -247,11 +243,11 @@ fn read_resolved(
 /// the name of the package whose id is in a field.
 fn name_of<'a>(
     names_per_id: &BTreeMap<&str, &'a str>,
-    input_value: &Value,
-    data_field: &str,
-    file_path: &str,
+    value: &Value,
+    field: &str,
+    json_path: &str,
 ) -> Result<&'a str, ErrorCargoMetadata> {
-    let id = spoken_text(input_value, data_field, file_path)?;
+    let id = text(value, field, json_path)?;
     names_per_id
         .get(id)
         .copied()
@@ -261,16 +257,16 @@ fn name_of<'a>(
 /// the kinds of a resolved dependency, which has at least one.
 fn kinds_of(
     dependency: &Value,
-    file_path: &str,
+    json_path: &str,
 ) -> Result<Vec<TypeDependency>, ErrorCargoMetadata> {
-    let classes = listing(dependency, "dep_kinds", file_path)?;
+    let classes = listing(dependency, "dep_kinds", json_path)?;
     if classes.is_empty() {
-        return Err(field_invalid(&format!("{file_path}dep_kinds")));
+        return Err(field_invalid(&format!("{json_path}dep_kinds")));
     }
-    let file_path = format!("{file_path}dep_kinds[].");
+    let json_path = format!("{json_path}dep_kinds[].");
     classes
         .iter()
-        .map(|class_kind| type_of_dependency(class_kind, &file_path))
+        .map(|class_kind| type_of_dependency(class_kind, &json_path))
         .collect()
 }
 
@@ -282,12 +278,12 @@ fn read_declared(
     object_graph: &mut GraphCrates,
 ) -> Result<(), ErrorCargoMetadata> {
     for (item_index, bundle) in listing(root, "packages", "")?.iter().enumerate() {
-        let file_path = format!("packages[{item_index}].");
-        let is_own = participants.contains(spoken_text(bundle, "id", &file_path)?);
+        let json_path = format!("packages[{item_index}].");
+        let is_own = participants.contains(text(bundle, "id", &json_path)?);
         if !is_own || bundle.get("dependencies").is_none() {
             continue;
         }
-        read_manifest(bundle, &file_path, object_graph)?;
+        read_manifest(bundle, &json_path, object_graph)?;
     }
     Ok(())
 }
@@ -295,13 +291,13 @@ fn read_declared(
 /// adds the arrows that one manifest declares.
 fn read_manifest(
     bundle: &Value,
-    file_path: &str,
+    json_path: &str,
     object_graph: &mut GraphCrates,
 ) -> Result<(), ErrorCargoMetadata> {
-    let origin_state = spoken_text(bundle, "name", file_path)?;
-    let path_types = format!("{file_path}dependencies[].");
-    for dependency in listing(bundle, "dependencies", file_path)? {
-        let destination = spoken_text(dependency, "name", &path_types)?;
+    let origin_state = text(bundle, "name", json_path)?;
+    let path_types = format!("{json_path}dependencies[].");
+    for dependency in listing(bundle, "dependencies", json_path)? {
+        let destination = text(dependency, "name", &path_types)?;
         let value_type = type_of_dependency(dependency, &path_types)?;
         object_graph.add_dependency(origin_state, destination, value_type);
     }

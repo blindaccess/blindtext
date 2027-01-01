@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::generators::{Data, author, data_record, signature_of, value_type};
+use common::generators::{Data, Kind, Simple, author, data_record, signature_of, value_type};
 use infrastructure_dbus::{
     Amount, DataFields, DirectoryPath, MessageText, MethodSignature, OrderBytes, TypeMessage,
     WriterMessage,
@@ -62,8 +62,11 @@ fn sorted_entries(rendered: &mut [String]) -> String {
 fn ours(value: Amount<'_>, text: &mut String) {
     match value {
         Amount::Alternative(v) => {
+            // the type of an empty list is only in the signature
             text.push('<');
-            ours(v.input_value().unwrap(), text);
+            text.push_str(std::str::from_utf8(v.value_type().bytes()).unwrap());
+            text.push('|');
+            ours(v.value().unwrap(), text);
             text.push('>');
         }
         Amount::List(items) => ours_sequence('[', items.map(Result::unwrap), ']', text),
@@ -96,9 +99,9 @@ fn ours_scalar(value: &Amount<'_>) -> String {
     }
     match value {
         Amount::Descriptor(v) => format!("h{v}"),
-        Amount::StringValue(v) => format!("s{:?}", v.spoken_text().unwrap()),
-        Amount::DirectoryPath(v) => format!("o{:?}", v.spoken_text()),
-        Amount::MethodSignature(v) => format!("g{:?}", v.spoken_text()),
+        Amount::StringValue(v) => format!("s{:?}", v.text().unwrap()),
+        Amount::DirectoryPath(v) => format!("o{:?}", v.text()),
+        Amount::MethodSignature(v) => format!("g{:?}", v.text()),
         _ => panic!("containers are written by ours"),
     }
 }
@@ -150,6 +153,8 @@ fn theirs(value: &Variant<'_>, text: &mut String) {
     match value {
         Variant::Variant(v) => {
             text.push('<');
+            text.push_str(&v.value_signature().to_string());
+            text.push('|');
             theirs(v, text);
             text.push('>');
         }
@@ -217,21 +222,21 @@ fn decode_ours(bytes: &[u8]) -> String {
     let masthead = message.masthead();
     let fields = &masthead.data_fields;
     let name = |value: Option<infrastructure_dbus::StringValue<'_>>| {
-        value.map(|v| v.spoken_text().unwrap().to_owned())
+        value.map(|v| v.text().unwrap().to_owned())
     };
     let mut text = format!(
         "{:?} serial={} path={:?} interface={:?} member={:?} error={:?} reply={:?} \
          destination={:?} sender={:?} signature={:?} body=",
         kind_ours(masthead.fixed.value_type),
         masthead.fixed.serial,
-        fields.file_path.map(|p| p.spoken_text().to_owned()),
+        fields.path.map(|p| p.text().to_owned()),
         name(fields.interface),
         name(fields.member),
         name(fields.name_error),
         fields.serial_response,
         name(fields.destination),
         name(fields.sender),
-        fields.signature_body().spoken_text(),
+        fields.signature_body().text(),
     );
     for value in message.input_values() {
         ours(value.unwrap(), &mut text);
@@ -318,10 +323,25 @@ fn built_messages_decode_as_zbus_decodes_them() {
     }
 }
 
+// An empty list has no value that tells its type, so the text of its variant has to tell it.
+#[test]
+fn the_type_of_an_empty_list_in_a_variant_is_compared() {
+    let texts = [Simple::StringValue, Simple::I32].map(|element| {
+        let element = Kind::Simple(element);
+        let list = Data::List(element.clone(), Vec::new());
+        let variant = Data::Alternative(Kind::List(Box::new(element)), Box::new(list));
+        let bytes = random_signal(OrderBytes::Small, "v", &[variant]);
+        let decoded = decode_ours(&bytes);
+        assert_eq!(decoded, decode_theirs(&bytes));
+        decoded
+    });
+    assert_ne!(texts[0], texts[1]);
+}
+
 // True if the canonical text holds a descriptor value, written `h` and its index.
 fn carries_descriptor(decoded: &str) -> bool {
     decoded.as_bytes().windows(3).any(|window| {
-        b"<[(,:{;=".contains(&window[0]) && window[1] == b'h' && window[2].is_ascii_digit()
+        b"|[(,:{;=".contains(&window[0]) && window[1] == b'h' && window[2].is_ascii_digit()
     })
 }
 

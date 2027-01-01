@@ -146,10 +146,10 @@ mod test_suite {
 
     #[test]
     fn duplicate_events_and_rules_are_rejected() {
-        for (item_index, input_event) in EVENTS_INITIAL.iter().enumerate() {
+        for (item_index, event_name) in EVENTS_INITIAL.iter().enumerate() {
             assert!(
-                !EVENTS_INITIAL[..item_index].contains(input_event),
-                "{input_event}"
+                !EVENTS_INITIAL[..item_index].contains(event_name),
+                "{event_name}"
             );
         }
         for (item_index, rule_set) in RULES_ADD_MATCH.iter().enumerate() {
@@ -177,20 +177,20 @@ mod test_suite {
 
     #[test]
     fn each_event_uses_its_interface_rule() {
-        for input_event in EVENTS_INITIAL {
-            let class_kind = input_event.split(':').next().unwrap_or("");
+        for event_name in EVENTS_INITIAL {
+            let class_kind = event_name.split(':').next().unwrap_or("");
             let interface = format!("interface='org.a11y.atspi.Event.{}'", uppercase(class_kind));
             assert!(
                 RULES_ADD_MATCH
                     .iter()
                     .any(|rule_set| rule_set.contains(&interface)),
-                "sin regla para {input_event}"
+                "sin regla para {event_name}"
             );
         }
     }
 
-    fn uppercase(spoken_text: &str) -> String {
-        let mut letters = spoken_text.chars();
+    fn uppercase(name: &str) -> String {
+        let mut letters = name.chars();
         letters
             .next()
             .map_or_default(|first_entry| first_entry.to_uppercase().chain(letters).collect())

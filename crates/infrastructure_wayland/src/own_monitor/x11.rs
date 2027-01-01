@@ -347,6 +347,17 @@ fn read_layout(display: &OsStr, limit: Duration) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    // Join a client with a server that fail when the other one does not answer, and do not wait for ever.
+    pub(super) fn bounded_pair() -> (UnixStream, UnixStream) {
+        let (client, server) = UnixStream::pair().unwrap();
+        for end in [&client, &server] {
+            let limit = Some(Duration::from_secs(5));
+            end.set_read_timeout(limit).unwrap();
+            end.set_write_timeout(limit).unwrap();
+        }
+        (client, server)
+    }
+
     // Write one message with a number in its third word.
     fn message(kind: u8, value: u32) -> Vec<u8> {
         let mut bytes = vec![0; MESSAGE];
@@ -393,7 +404,7 @@ mod tests {
     // A small server receives the cookie and the subscription to its root window.
     #[test]
     fn the_client_subscribes_to_the_root_window() {
-        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let (mut client, mut server) = bounded_pair();
         let answers = thread::spawn(move || {
             let mut setup = [0; 12 + 20 + 4];
             server.read_exact(&mut setup).unwrap();
@@ -461,7 +472,7 @@ mod tests {
     // A server that refuses the cookie gives an error instead of a wait.
     #[test]
     fn a_refusal_is_an_error() {
-        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let (mut client, mut server) = bounded_pair();
         server.write_all(&[0, 2, 11, 0, 0, 0, 1, 0]).unwrap();
         server.write_all(b"no\0\0").unwrap();
         let error = subscribe(&mut client, b"").unwrap_err();

@@ -17,7 +17,7 @@ no va en `scripts/verify_project.sh` porque necesita escritorio. se corre a mano
 - levanta la sesión aislada con `scripts/audio-null.sh` y el escenario `atajos` de `scripts/drive-text.py`: decir todo y cortarlo con una flecha, dónde estoy en el campo de texto, en una fila de la lista y en la casilla, y lector+Q para salir; después del cierre manda una flecha sola para comprobar que el teclado vuelve a la aplicación.
 - arranca el lector real con `BLINDTEXT_REGISTRAR_DICHOS` puesta: al cerrar, el gancho del lector vuelca lo dicho, una línea por frase con su causa. la variable no cambia nada más y en el lector de todos los días no está puesta.
 - normaliza: quita la columna de la causa y descarta el `Main stage, ventana` que anuncia gnome-shell al arrancar la sesión, que no depende del lector.
-- compara con `diff -u` contra el esperado.
+- compara contra el esperado con `scripts/compare-sayings.py`. gtk selecciona cada fila después de darle el foco: «seleccionado» puede ir en la segunda parte del foco, que no se anota, o solo, justo después de su fila y una sola vez. en cualquier otro lugar, o repetido, es una diferencia.
 
 ## cuándo cambia el archivo esperado
 

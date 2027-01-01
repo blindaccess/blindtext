@@ -134,7 +134,7 @@ fn mount_daniela(
     let bundle = config
         .package_daniela
         .as_ref()
-        .map(|file_path| PathBuf::from(file_path.as_text()));
+        .map(|folder| PathBuf::from(folder.as_text()));
     let models = find_daniela(config);
     match Piper::create_with_policy_and_package(preparation, models, bundle, policy(config)) {
         Ok(engine) => Ok((EngineReader::Daniela(engine), None)),
@@ -234,11 +234,11 @@ fn is_whole(models: &ModelsDaniela) -> bool {
 fn models_daniela(config: &ReaderConfig) -> ModelsDaniela {
     let library = config.onnxruntime.as_ref().map_or_else(
         || voice_places::home_path(".local/lib/blindtext/libonnxruntime.so"),
-        |file_path| PathBuf::from(file_path.as_text()),
+        |folder| PathBuf::from(folder.as_text()),
     );
     let voice = config.voices.as_ref().map_or_else(
         || voice_places::package_folder().join("es_AR-daniela-high"),
-        |file_path| PathBuf::from(file_path.as_text()),
+        |folder| PathBuf::from(folder.as_text()),
     );
     let (speed, duration) = pace_daniela(config);
     ModelsDaniela {

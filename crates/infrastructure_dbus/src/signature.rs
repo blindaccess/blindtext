@@ -39,7 +39,7 @@ impl<'a> MethodSignature<'a> {
 
     /// The signature as text.
     #[must_use]
-    pub fn spoken_text(self) -> &'a str {
+    pub fn text(self) -> &'a str {
         // A valid signature is pure ASCII, so the default value is never used.
         core::str::from_utf8(self.bytes).unwrap_or_default()
     }
@@ -327,8 +327,8 @@ mod test_suite {
         MethodSignature::new(signature.as_bytes()).unwrap_err()
     }
 
-    fn reiterate(spoken_text: &str, times: usize) -> String {
-        spoken_text.repeat(times)
+    fn reiterate(pattern: &str, times: usize) -> String {
+        pattern.repeat(times)
     }
 
     #[test]
@@ -566,21 +566,21 @@ mod test_suite {
     fn oracle_structure(remainder: &[u8], mut depth: Depth) -> Option<&[u8]> {
         depth.structures += 1;
         depth.total += 1;
-        let mut current_item = oracle_type(remainder, depth)?;
-        while !current_item.starts_with(b")") {
-            current_item = oracle_type(current_item, depth)?;
+        let mut rest = oracle_type(remainder, depth)?;
+        while !rest.starts_with(b")") {
+            rest = oracle_type(rest, depth)?;
         }
-        current_item.strip_prefix(b")")
+        rest.strip_prefix(b")")
     }
 
     fn oracle(signature: &[u8]) -> bool {
         if signature.len() > 255 {
             return false;
         }
-        let mut current_item = signature;
-        while !current_item.is_empty() {
-            match oracle_type(current_item, Depth::default()) {
-                Some(remainder) => current_item = remainder,
+        let mut rest = signature;
+        while !rest.is_empty() {
+            match oracle_type(rest, Depth::default()) {
+                Some(remainder) => rest = remainder,
                 None => return false,
             }
         }

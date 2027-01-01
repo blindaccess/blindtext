@@ -155,7 +155,12 @@ impl<'a> Reception<'a> {
     /// returns an error, the reception may contain part of the input: it must be discarded.
     pub fn attach(&mut self, mut input_entry: &[u8]) -> Result<(), ErrorReception> {
         while !input_entry.is_empty() {
-            let quantity = self.missing().min(input_entry.len());
+            // what is left of a discarded message goes first, and alone
+            let wanted = match self.bypass {
+                0 => self.missing(),
+                pending => pending.min(self.buffer_data.len()),
+            };
+            let quantity = wanted.min(input_entry.len());
             let origin_state = input_entry
                 .get(..quantity)
                 .ok_or(ErrorCable::OutsideOfRange {
@@ -619,12 +624,12 @@ mod test_suite {
     #[test]
     fn reads_327_200_byte_events_without_dropping_any() {
         // The hot path: many small events in one large read.
-        let mut input_event = message_with_body(184);
-        assert_eq!(input_event.len(), 200);
+        let mut event = message_with_body(184);
+        assert_eq!(event.len(), 200);
         let mut audio_stream = Vec::new();
         for number in 0..327_u32 {
-            input_event[8..12].copy_from_slice(&(number + 1).to_le_bytes());
-            audio_stream.extend_from_slice(&input_event);
+            event[8..12].copy_from_slice(&(number + 1).to_le_bytes());
+            audio_stream.extend_from_slice(&event);
         }
         let mut socket = audio_stream.as_slice();
         let mut storage = vec![0; 65536];
@@ -783,5 +788,29 @@ mod test_suite {
             Err(ErrorReception::MessageIncomplete)
         );
         assert_eq!(reception.first_exceeded().unwrap(), None);
+    }
+
+    // One read brings the end of a message that was too long and the whole next one.
+    #[test]
+    fn the_end_of_a_discarded_message_comes_with_the_next_one() {
+        let mut buffer = [0_u8; 64];
+        let mut reception = Reception::new(&mut buffer);
+        let long = message_with_body(100);
+        let (most, last) = long.split_at(long.len() - 1);
+        for piece in most.chunks(16) {
+            let room = reception.space_free();
+            room[..piece.len()].copy_from_slice(piece);
+            reception.confirm(piece.len()).unwrap();
+            if matches!(
+                reception.current_status(),
+                Ok(StateReception::Surpassed { .. })
+            ) {
+                reception.discard_exceeded().unwrap();
+            }
+        }
+        assert_eq!(reception.bypass, 1);
+        let next = message_empty();
+        reception.attach(&[last, &next].concat()).unwrap();
+        assert_eq!(reception.first_message().unwrap(), Some(&next[..]));
     }
 }

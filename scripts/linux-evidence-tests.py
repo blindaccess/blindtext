@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprueba evidencia local contra árboles Git temporales, sin compiladores ni VM."""
+"""Checks local evidence against temporary Git trees, without compilers or a VM."""
 
 import copy
 import importlib.util
@@ -43,7 +43,7 @@ class EvidenceLinux(unittest.TestCase):
         self.root.mkdir()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.source_object = self.author("crates/ejemplo/src/lib.rs", "fn ejemplo() {}\n")
-        self.author("Cargo.lock", "bloqueo raíz\n")
+        self.author("Cargo.lock", "root lock\n")
         self.destination = self.base / "evidencia.json"
         self.linux = patch.object(EVIDENCE.platform, "system", return_value="Linux")
         self.linux.start()
@@ -64,11 +64,11 @@ class EvidenceLinux(unittest.TestCase):
 
     # The steps that ran before a change did not see it.
     def test_a_source_that_changes_during_the_run_emits_nothing(self) -> None:
-        noted = self.base / "antes.json"
+        noted = self.base / "before.json"
         self.assertEqual(EVIDENCE.note_sources(self.root, noted), 2)
         before = json.loads(noted.read_text())
         self.source_object.write_text("fn otro() {}\n")
-        with self.assertRaisesRegex(ValueError, "0 altas, 0 bajas, 1 cambios"):
+        with self.assertRaisesRegex(ValueError, "0 added, 0 removed, 1 changed"):
             EVIDENCE.emit(self.root, self.destination, summary(), before)
         self.assertFalse(self.destination.exists())
 
@@ -89,7 +89,7 @@ class EvidenceLinux(unittest.TestCase):
         self.assertEqual(EVIDENCE.verify_project(self.root, self.destination), 4)
         for baseline in baselines:
             baseline.write_text("limit = 9\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "1 cambios"):
+            with self.assertRaisesRegex(ValueError, "1 changed"):
                 EVIDENCE.verify_project(self.root, self.destination)
             baseline.write_text("limit = 1\n", encoding="utf-8")
 
@@ -97,13 +97,13 @@ class EvidenceLinux(unittest.TestCase):
         unit = self.author("project_data/systemd/blindtext.service", "[Service]\n")
         self.assertEqual(self.emit(), 3)
         unit.write_text("[Service]\nType=simple\n")
-        with self.assertRaisesRegex(ValueError, "1 cambios"):
+        with self.assertRaisesRegex(ValueError, "1 changed"):
             EVIDENCE.verify_project(self.root, self.destination)
 
     def test_changes_even_comments_invalidate_evidence(self) -> None:
         self.emit()
         self.source_object.write_text("fn ejemplo() {} // comentario nuevo\n")
-        with self.assertRaisesRegex(ValueError, "1 cambios"):
+        with self.assertRaisesRegex(ValueError, "1 changed"):
             EVIDENCE.verify_project(self.root, self.destination)
 
     # The same text that can no longer run is another source.
@@ -111,24 +111,24 @@ class EvidenceLinux(unittest.TestCase):
         self.source_object.chmod(0o755)
         self.emit()
         self.source_object.chmod(0o644)
-        with self.assertRaisesRegex(ValueError, "1 cambios"):
+        with self.assertRaisesRegex(ValueError, "1 changed"):
             EVIDENCE.verify_project(self.root, self.destination)
 
     def test_sources_new_and_deleted_invalidate_evidence(self) -> None:
         self.emit()
-        new_item = self.author("scripts/nuevo.py", 'print("prueba")\n')
-        with self.assertRaisesRegex(ValueError, "1 altas"):
+        new_item = self.author("scripts/nuevo.py", 'print("test")\n')
+        with self.assertRaisesRegex(ValueError, "1 added"):
             EVIDENCE.verify_project(self.root, self.destination)
         new_item.unlink()
         self.source_object.unlink()
-        with self.assertRaisesRegex(ValueError, "1 bajas"):
+        with self.assertRaisesRegex(ValueError, "1 removed"):
             EVIDENCE.verify_project(self.root, self.destination)
 
     def test_file_versioned_deleted_no_disappears_of_comparison(self) -> None:
         subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
         self.emit()
         self.source_object.unlink()
-        with self.assertRaisesRegex(ValueError, "1 bajas"):
+        with self.assertRaisesRegex(ValueError, "1 removed"):
             EVIDENCE.verify_project(self.root, self.destination)
 
     def test_scope_includes_locks_scripts_and_documents_and_excludes_targets(self) -> None:
@@ -197,15 +197,15 @@ class EvidenceLinux(unittest.TestCase):
         ]:
             with (
                 self.subTest(file_path=file_path),
-                self.assertRaisesRegex(ValueError, "manifiesto"),
+                self.assertRaisesRegex(ValueError, "manifest"),
             ):
                 self.emit_to(self.root / file_path, summary())
 
     def test_file_existing_preserves_and_publication_no_overwrites_race(self) -> None:
         self.destination.write_text("ajeno")
-        with self.assertRaisesRegex(ValueError, "ya existe"):
+        with self.assertRaisesRegex(ValueError, "already exists"):
             self.emit()
-        with self.assertRaisesRegex(ValueError, "ya existe"):
+        with self.assertRaisesRegex(ValueError, "already exists"):
             EVIDENCE.save_new(self.destination, {"nuevo": True})
         self.assertEqual(self.destination.read_text(), "ajeno")
         self.assertEqual(list(self.base.glob(".blindtext-evidencia-*")), [])
@@ -216,7 +216,7 @@ class EvidenceLinux(unittest.TestCase):
         self.source_object.unlink()
         for destination in [external_item, self.base / "inexistente"]:
             self.source_object.symlink_to(destination)
-            with self.assertRaisesRegex(ValueError, "sin enlaces"):
+            with self.assertRaisesRegex(ValueError, "without following links"):
                 EVIDENCE.manifest(self.root)
             self.source_object.unlink()
         self.source_object.write_text("fn ejemplo() {}")
@@ -224,7 +224,7 @@ class EvidenceLinux(unittest.TestCase):
         self.source_object.unlink()
         self.source_object.parent.rmdir()
         self.source_object.parent.symlink_to(self.base / "ausente", target_is_directory=True)
-        with self.assertRaisesRegex(ValueError, "sin enlaces"):
+        with self.assertRaisesRegex(ValueError, "without following links"):
             EVIDENCE.manifest(self.root)
 
     def test_evidence_invalidates_rejects_schema_paths_hashes_and_provenance(self) -> None:
@@ -236,7 +236,7 @@ class EvidenceLinux(unittest.TestCase):
         for file_path, fingerprint in [
             ("/externo.rs", "a" * 64),
             ("crates/../a.rs", "b" * 64),
-            ("crates/a.rs", "no-es-hash"),
+            ("crates/a.rs", "not-a-hash"),
             ("target/a", "a" * 64),
         ]:
             variants.append(dict(original, manifiesto={file_path: fingerprint}))
@@ -258,7 +258,7 @@ class EvidenceLinux(unittest.TestCase):
             check=False,
         )
         self.assertEqual(absent.returncode, 2)
-        self.destination.write_text("{no es JSON}")
+        self.destination.write_text("{not JSON}")
         invalidates = subprocess.run(
             [sys.executable, str(hyphen), "verificar", str(self.destination)],
             capture_output=True,
@@ -269,7 +269,7 @@ class EvidenceLinux(unittest.TestCase):
 
     def test_json_with_fields_repeated_rejects(self) -> None:
         self.destination.write_text('{"version":1,"version":1}')
-        with self.assertRaisesRegex(ValueError, "repetidos"):
+        with self.assertRaisesRegex(ValueError, "repeated"):
             EVIDENCE.verify_project(self.root, self.destination)
 
 
@@ -325,13 +325,13 @@ esac""",
         self.assertEqual((result.returncode, emitted), (0, True), result.stdout + result.stderr)
         result, emitted = self.run_gate("echo after > source.rs")
         self.assertEqual((result.returncode, emitted), (1, False), result.stdout + result.stderr)
-        self.assertIn("no se pudo publicar la evidencia", result.stdout)
+        self.assertIn("evidence could not be published", result.stdout)
 
     # A speed that was not compared with the previous version leaves the run without evidence.
     def test_without_the_previous_reader_there_is_no_evidence(self) -> None:
         result, emitted = self.run_gate(":", previous="")
         self.assertEqual((result.returncode, emitted), (2, False), result.stdout + result.stderr)
-        self.assertIn("salteada: latencia", result.stdout)
+        self.assertIn("skipped: latencia", result.stdout)
 
 
 if __name__ == "__main__":

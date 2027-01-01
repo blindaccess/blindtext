@@ -24,9 +24,9 @@ fn control_detects_allocation_while_mechanisms_do_not_allocate() {
     let mut output_result = [0.0; 32];
     let (correct, reservations) = count_reservations(|| {
         let mut correct = true;
-        for input_value in 0..1000 {
-            correct &= producer.transmit_message(black_box(input_value)).is_ok();
-            correct &= consumer.receive() == Reading::Element(input_value);
+        for number in 0..1000 {
+            correct &= producer.transmit_message(black_box(number)).is_ok();
+            correct &= consumer.receive() == Reading::Element(number);
             correct &= counter
                 .move_ahead()
                 .is_some_and(|mark| counter.is_current_item(mark));
@@ -70,7 +70,7 @@ fn prepared_audio_stream_cuts_discards_and_resumes_without_reservations() {
     use infrastructure_audio::create_stream_audio;
 
     let (control, mut producer, mut processor) = create_stream_audio::<4>(3).unwrap();
-    let mark_initial = control.current_item().unwrap();
+    let mark_initial = control.current().unwrap();
     let prepared = producer.prepare_generation(&mark_initial).is_ok();
     assert!(prepared);
 

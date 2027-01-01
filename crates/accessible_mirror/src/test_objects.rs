@@ -9,10 +9,10 @@ use crate::{Change, ChangeNotice, LimitsMirror, Mirror, ObjectText};
 
 /// A mirror with one object of this name and role.
 #[must_use]
-pub fn mirror_with(sender: &str, file_path: &str, name: &str, role: Role) -> Mirror {
+pub fn mirror_with(sender: &str, path: &str, name: &str, role: Role) -> Mirror {
     let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
     mirror.register_application(sender).unwrap();
-    let mut object = mirror.edit(sender, file_path).unwrap();
+    let mut object = mirror.edit(sender, path).unwrap();
     object.index_card(name, "", 0, Some((sender, "/parent")));
     object.role(role.number());
     object.states(StateSet::default());

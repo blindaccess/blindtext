@@ -2,10 +2,10 @@
 # runs series of `scripts/measure-external-focus.sh` one after another, in the given order, to
 # alternate subjects (for example orca blindtext blindtext orca orca blindtext). Linux only.
 #
-# Usage: scripts/measure-external-focus-series.sh [--eventos N] [--intervalo-ms MS] [--binario RUTA]
-# [--escenario foco|eco|corte|flecha] [--opciones "TEXTO"] [--audio-spd pulse|pipewire] DIRECTORIO
+# Usage: scripts/measure-external-focus-series.sh [--eventos N] [--intervalo-ms MS] [--binario PATH]
+# [--escenario foco|eco|corte|flecha] [--opciones "TEXT"] [--audio-spd pulse|pipewire] DIRECTORY
 # SUJETO... each SUJETO is blindtext or orca. The output of the nth series of a subject goes into
-# DIRECTORIO/SUJETO-n.{eventos,teclas,bloques,interno,notas,errores}. A series that fails to start
+# DIRECTORY/SUJETO-n.{eventos,teclas,bloques,interno,notas,errores}. A series that fails to start
 # (mutter's virtual keyboard sometimes does not open) is repeated up to three times. If any could
 # not be measured, the script ends with an error.
 #
@@ -57,9 +57,9 @@ for subject in "$@"; do
       echo "listo: $subject -> $name_prefix (intento $attempt)"
       break
     fi
-    echo "aviso: $subject falló en el intento $attempt: $(grep '^error' "$name_prefix.log" | head -1)" >&2
+    echo "notice: $subject failed in attempt $attempt: $(grep '^error' "$name_prefix.log" | head -1)" >&2
     attempt=$((attempt + 1))
   done
-  [ "$attempt" -le 3 ] || { echo "error: $subject no se pudo medir" >&2; failed=1; }
+  [ "$attempt" -le 3 ] || { echo "error: $subject could not be measured" >&2; failed=1; }
 done
 exit "$failed"

@@ -67,6 +67,8 @@ fn mateo(project_data: &Path, rate: SpeechRate) -> EngineReader {
     let blocks = ConfigurationEspeak::default();
     let voice = RhvoiceVoice {
         data: Some(project_data.to_owned()),
+        // without a name another voice could take his place
+        name: Some("Mateo".to_owned()),
         ..RhvoiceVoice::default()
     };
     let engine = EngineReader::Rhvoice(Rhvoice::make(voice, rate, blocks).unwrap());

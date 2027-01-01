@@ -4,6 +4,9 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
+#[path = "../../infrastructure_dbus/tests/common/address.rs"]
+mod address;
+
 use std::error::Error;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -30,22 +33,22 @@ impl Drop for PathSocket {
 }
 
 fn connect_pair() -> Outcome<(ConnectionUnix, UnixStream)> {
-    let file_path = std::env::temp_dir().join(format!(
+    let socket_path = std::env::temp_dir().join(format!(
         "blindtext-cierre-sin-pedidos-{}-{}.sock",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     // same public path as infraestructura_dbus/tests/lazo_local.rs.
-    let server = UnixListener::bind(&file_path)?;
-    let file_path = PathSocket(file_path);
-    let direction_value = format!("unix:path={}", file_path.0.display());
+    let server = UnixListener::bind(&socket_path)?;
+    let socket_path = PathSocket(socket_path);
+    let direction_value = address::unix_path_address(&socket_path.0);
     let mut connection =
         ConnectionUnix::establish_connection(&direction_value, Instant::now() + TIMEOUT)?;
     let (peer, _) = server.accept()?;
     assert!(connection.confirm_connection()?);
     // already connected, no socket names remain during the wait.
     drop(server);
-    drop(file_path);
+    drop(socket_path);
     Ok((connection, peer))
 }
 

@@ -104,7 +104,7 @@ mod test_suite {
         Publication {
             sequence_chain,
             loss_general: 0,
-            input_event: EventRaw::copy_contents(&[]).unwrap(),
+            event: EventRaw::copy_contents(&[]).unwrap(),
         }
     }
 

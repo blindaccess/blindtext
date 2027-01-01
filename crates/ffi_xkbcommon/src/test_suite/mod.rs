@@ -21,9 +21,9 @@ fn symbols(current_status: &StateXkb, source_code: u32) -> Vec<u32> {
 
 #[test]
 fn codes_distinguish_spaces_and_reject_reserved_values() {
-    assert_eq!(CodeXkb::from_evdev(30).unwrap().input_value(), 38);
-    assert_eq!(CodeXkb::from_evdev(1).unwrap().input_value(), 9);
-    assert_eq!(CodeXkb::from_evdev(767).unwrap().input_value(), 775);
+    assert_eq!(CodeXkb::from_evdev(30).unwrap().number(), 38);
+    assert_eq!(CodeXkb::from_evdev(1).unwrap().number(), 9);
+    assert_eq!(CodeXkb::from_evdev(767).unwrap().number(), 775);
     for source_code in [0, 768, u16::MAX] {
         assert!(matches!(
             CodeXkb::from_evdev(source_code),
@@ -36,11 +36,8 @@ fn codes_distinguish_spaces_and_reject_reserved_values() {
             Err(ErrorXkb::CodeInvalid { .. })
         ));
     }
-    assert_eq!(CodeXkb::new(38).unwrap().input_value(), 38);
-    assert_eq!(
-        CodeXkb::new(u32::MAX - 1).unwrap().input_value(),
-        u32::MAX - 1
-    );
+    assert_eq!(CodeXkb::new(38).unwrap().number(), 38);
+    assert_eq!(CodeXkb::new(u32::MAX - 1).unwrap().number(), u32::MAX - 1);
 }
 
 #[test]
@@ -73,11 +70,11 @@ fn no_numlock_map_does_not_invent_mod2_and_other_map_uses_mod3() {
 
 #[test]
 fn declared_virtual_numlock_without_real_mapping_is_unknown() {
-    let spoken_text = std::str::from_utf8(WITHOUT_NUMLOCK).unwrap().replace(
+    let map_text = std::str::from_utf8(WITHOUT_NUMLOCK).unwrap().replace(
         "xkb_types \"prueba\" {",
         "xkb_types \"prueba\" { virtual_modifiers NumLock;",
     );
-    let mapping = MapXkb::from_text(spoken_text.as_bytes()).unwrap();
+    let mapping = MapXkb::from_text(map_text.as_bytes()).unwrap();
     assert_eq!(mapping.masks_lock().unwrap().numeric, None);
 }
 
@@ -220,12 +217,12 @@ fn caps_transforms_single_symbol_without_case_level() {
 
 #[test]
 fn does_not_resolve_default_includes() {
-    let spoken_text = std::str::from_utf8(DISTRIBUTION).unwrap().replace(
+    let map_text = std::str::from_utf8(DISTRIBUTION).unwrap().replace(
         "xkb_types \"prueba\" {",
         "xkb_types \"prueba\" { include \"complete\"",
     );
     assert!(matches!(
-        MapXkb::from_text(spoken_text.as_bytes()),
+        MapXkb::from_text(map_text.as_bytes()),
         Err(ErrorXkb::MapInvalid)
     ));
 }

@@ -241,20 +241,16 @@ mod test_suite {
     use super::*;
 
     fn includes(event_signal: i32) -> bool {
-        let mut current_item = MaybeUninit::<libc::sigset_t>::zeroed();
+        let mut blocked = MaybeUninit::<libc::sigset_t>::zeroed();
         // SAFETY: the output pointer is valid; querying does not change the mask.
         let source_code = unsafe {
-            libc::pthread_sigmask(
-                libc::SIG_SETMASK,
-                std::ptr::null(),
-                current_item.as_mut_ptr(),
-            )
+            libc::pthread_sigmask(libc::SIG_SETMASK, std::ptr::null(), blocked.as_mut_ptr())
         };
         assert_eq!(source_code, 0);
         // SAFETY: pthread_sigmask initialized the mask and sigismember queries it.
-        let current_item = unsafe { current_item.assume_init() };
+        let blocked = unsafe { blocked.assume_init() };
         // SAFETY: the mask is initialized and the signal is valid.
-        unsafe { libc::sigismember(&raw const current_item, event_signal) == 1 }
+        unsafe { libc::sigismember(&raw const blocked, event_signal) == 1 }
     }
 
     fn check_attributes_descriptor(guard: &SignalsTermination) {

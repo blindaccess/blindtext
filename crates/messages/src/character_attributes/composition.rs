@@ -147,25 +147,25 @@ fn with_same_mistake(mut layout: CharacterLayout) -> CharacterLayout {
 }
 
 pub(super) fn attributes(
-    mut current_item: CharacterLayout,
+    mut current: CharacterLayout,
     mut previous: CharacterLayout,
     language: SessionLanguage,
 ) -> impl Iterator<Item = Change> {
-    if current_item.is_misspelled() && previous.is_misspelled() {
-        (current_item, previous) = (with_same_mistake(current_item), with_same_mistake(previous));
+    if current.is_misspelled() && previous.is_misspelled() {
+        (current, previous) = (with_same_mistake(current), with_same_mistake(previous));
     }
     ATTRIBUTES
         .into_iter()
         .map(move |(spanish, english, value)| {
             (
                 language.text(spanish, english),
-                (value(current_item, language), value(previous, language)),
+                (value(current, language), value(previous, language)),
             )
         })
 }
 
-fn name_boolean(input_value: bool, language: SessionLanguage) -> &'static str {
-    if input_value {
+fn name_boolean(is_on: bool, language: SessionLanguage) -> &'static str {
+    if is_on {
         language.text("sí", "yes")
     } else {
         "no"
@@ -215,18 +215,18 @@ const DIMENSIONS: [(&str, &str, Dimension); 7] = [
 
 pub(super) fn write_dimensions(
     speech: &mut FormatSpeech<'_, impl Write>,
-    current_item: &CharacterFormat,
+    new_format: &CharacterFormat,
     previous: Option<&CharacterFormat>,
 ) -> fmt::Result {
     for (spanish, english, read) in DIMENSIONS {
-        let current = read(current_item);
+        let current = read(new_format);
         if current != previous.and_then(read) {
             speech.label(speech.language.text(spanish, english))?;
             write_pixels(speech, current)?;
         }
     }
-    write_rotation(speech, current_item, previous)?;
-    super::paragraph::write_paragraph(speech, current_item, previous)
+    write_rotation(speech, new_format, previous)?;
+    super::paragraph::write_paragraph(speech, new_format, previous)
 }
 
 // Report the current angle or its removal from the run.

@@ -51,7 +51,7 @@ pub trait TextQueries {
         &mut self,
         request: &mut Self::Question,
         bus: &str,
-        file_path: &str,
+        path: &str,
         offset: i32,
         granularity: TextGranularity,
     ) -> Result<(), QueryRefusal>;
@@ -75,7 +75,7 @@ pub trait TextQueries {
         &mut self,
         request: &mut Self::Question,
         bus: &str,
-        file_path: &str,
+        path: &str,
         offset: i32,
     ) -> Result<(), QueryRefusal>;
 
@@ -170,7 +170,7 @@ pub trait SelectionQueries {
     fn advance_selection_text<const N: usize>(
         &mut self,
         request: &mut Self::Question,
-        spoken_text: &mut TextFixed<N>,
+        selected: &mut TextFixed<N>,
     ) -> Result<StateSelectionText, QueryRefusal>;
 
     /// Discards the reply of a previous focus or selection.
@@ -178,7 +178,7 @@ pub trait SelectionQueries {
 
     /// Whether the text of an object can have others inside it, as in an editor or a page.
     #[must_use]
-    fn has_text_of_objects(&self, bus: &str, file_path: &str) -> bool;
+    fn has_text_of_objects(&self, bus: &str, path: &str) -> bool;
 }
 
 /// What can be known of that question: asks how a text looks.
@@ -246,7 +246,7 @@ pub trait FlowQueries {
         &mut self,
         request: &mut Self::Question,
         bus: &mut TextFixed<B>,
-        file_path: &mut TextFixed<R>,
+        path: &mut TextFixed<R>,
     ) -> Result<Search, QueryRefusal>;
 
     /// Confirms that the queried object declares the origin among its `StreamFrom` references.

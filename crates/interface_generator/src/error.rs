@@ -19,7 +19,7 @@ pub enum ErrorReader {
     /// Attribute value not allowed.
     ValueInvalid {
         attribute_field: &'static str,
-        input_value: String,
+        value: String,
     },
     /// Element out of place.
     ElementOutsideOfPlace(String),
@@ -48,11 +48,11 @@ impl fmt::Display for ErrorReader {
             }
             Self::ValueInvalid {
                 attribute_field,
-                input_value,
+                value,
             } => {
                 write!(
                     f,
-                    "valor no permitido {input_value:?} en el atributo {attribute_field}"
+                    "valor no permitido {value:?} en el atributo {attribute_field}"
                 )
             }
             Self::ElementOutsideOfPlace(object_name) => {

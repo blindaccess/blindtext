@@ -88,7 +88,13 @@ class DeviceChoiceTests(unittest.TestCase):
 
     # Run the real command with the given times and return its new preferences.
     def choose(
-        self, times: str, *options: str, status: int = 0, total: str = "333333333", long: str = "1"
+        self,
+        times: str,
+        *options: str,
+        status: int = 0,
+        total: str = "333333333",
+        long: str = "1",
+        output: str = "printed",
     ) -> list[str] | list[Any]:
         for name in ("calls", "runs"):
             (self.home / name).unlink(missing_ok=True)
@@ -102,24 +108,27 @@ class DeviceChoiceTests(unittest.TestCase):
             "LONG": long,
             "RUNS": str(self.home / "runs"),
         }
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                str(self.tools / "choose-daniela-device.py"),
-                "--benchmark",
-                str(self.benchmark),
-                "--blindtext",
-                str(self.reader),
-                *options,
-            ],
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        # a file, so that a test may look at it while the command goes on
+        with (self.home / output).open("w") as printed:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(self.tools / "choose-daniela-device.py"),
+                    "--benchmark",
+                    str(self.benchmark),
+                    "--blindtext",
+                    str(self.reader),
+                    *options,
+                ],
+                env=environment,
+                stdout=printed,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
         self.assertEqual(result.returncode, status, result.stderr)
-        self.printed = result.stdout
+        self.printed = (self.home / output).read_text()
         calls = self.home / "calls"
         return calls.read_text().splitlines() if calls.exists() else []
 
@@ -200,10 +209,17 @@ class DeviceChoiceTests(unittest.TestCase):
             while not waiting.exists():
                 time.sleep(0.02)
             self.model.write_text("another version")
-            second = pool.submit(self.choose, times[1])
-            time.sleep(1)
-            self.assertFalse(second.done())
-            go_on.touch()
+            second = pool.submit(self.choose, times[1], output="printed-second")
+            try:
+                # it says that somebody else is measuring, and then waits
+                told, limit = self.home / "printed-second", time.monotonic() + 20
+                while not (told.exists() and "Hay otra medición" in told.read_text()):
+                    self.assertLess(time.monotonic(), limit, "the second one never waited")
+                    self.assertFalse(second.done())
+                    time.sleep(0.02)
+                self.assertFalse(second.done())
+            finally:
+                go_on.touch()
             first.result()
             second.result()
         profile = tomllib.loads((state / "hardware_profile.toml").read_text())

@@ -49,7 +49,7 @@ impl NameEmitter {
         })
     }
 
-    fn spoken_text(&self) -> Option<&str> {
+    fn text(&self) -> Option<&str> {
         std::str::from_utf8(self.bytes.get(..self.length)?).ok()
     }
 }
@@ -71,12 +71,12 @@ impl LossEvents {
     #[must_use]
     pub fn emitter(&self) -> Option<&str> {
         let teller = self.teller.as_ref().filter(|_| self.is_refuted.get());
-        teller.or(self.emitter.as_ref())?.spoken_text()
+        teller.or(self.emitter.as_ref())?.text()
     }
 
     /// Decides whether the one that told of the application is believed.
     pub(crate) fn judge(&self, is_believed: impl FnOnce(&str) -> bool) {
-        if let Some(teller) = self.teller.as_ref().and_then(NameEmitter::spoken_text) {
+        if let Some(teller) = self.teller.as_ref().and_then(NameEmitter::text) {
             self.is_refuted.set(!is_believed(teller));
         }
     }

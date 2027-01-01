@@ -27,7 +27,7 @@ impl ReaderLoop {
         let mut end_point = None;
         loop {
             match keyboard.next_key() {
-                Ok(Some(input_event)) => self.register_key(&input_event)?,
+                Ok(Some(received)) => self.register_key(&received)?,
                 Ok(None) => break,
                 Err(reason_code) => {
                     end_point = Some(reason_code);
@@ -49,39 +49,39 @@ impl ReaderLoop {
 
     /// synchronizes the voice with a cut made by the input thread: the current phrase is not
     /// resumed and the producer is bound to the new generation.
-    fn register_key(&mut self, input_event: &ReceivedKey) -> Result<(), LoopError> {
-        let cut = input_event.cut != KeyCut::NotAsked;
-        let goes_on = self.follow_speech_pause(input_event.key, cut);
-        let reader_command = self.note_key(input_event);
+    fn register_key(&mut self, received: &ReceivedKey) -> Result<(), LoopError> {
+        let cut = received.cut != KeyCut::NotAsked;
+        let goes_on = self.follow_speech_pause(received.key, cut);
+        let reader_command = self.note_key(received);
         // Every cut of the input thread is a cause, also a failed one or in a sleeping application.
-        if input_event.answered || cut {
+        if received.answered || cut {
             self.desk.causes.key_cut();
         }
         if self.voice.is_asleep() {
-            return self.handle_sleep_key(reader_command, input_event);
+            return self.handle_sleep_key(reader_command, received);
         }
         if goes_on {
             self.resume_speech()?;
         }
-        self.handle_awake_key(reader_command, input_event)
+        self.handle_awake_key(reader_command, received)
     }
 
     // Apply normal speech cutoff and dispatch a reader shortcut.
     fn handle_awake_key(
         &mut self,
         reader_command: Option<domain::ReaderCommand>,
-        input_event: &ReceivedKey,
+        received: &ReceivedKey,
     ) -> Result<(), LoopError> {
-        if self.adopt_key_cut(input_event)? || input_event.answered {
-            self.follow_key(reader_command, input_event)?;
+        if self.adopt_key_cut(received)? || received.answered {
+            self.follow_key(reader_command, received)?;
         }
-        self.follow_lock_key(input_event.key)?;
+        self.follow_lock_key(received.key)?;
         self.dispatch_input_command(reader_command)
     }
 
     // Take over the voice that the input thread cut with this key, if it did.
-    fn adopt_key_cut(&mut self, input_event: &ReceivedKey) -> Result<bool, LoopError> {
-        match input_event.cut {
+    fn adopt_key_cut(&mut self, received: &ReceivedKey) -> Result<bool, LoopError> {
+        match received.cut {
             KeyCut::NotAsked => return Ok(false),
             KeyCut::Failed => {
                 self.counters.cuts_failed += 1;
@@ -94,7 +94,7 @@ impl ReaderLoop {
             self.counters.texts_cut += 1;
         }
         self.voice.adopt_cutoff()?;
-        if input_event.key.control_check() {
+        if received.key.control_check() {
             self.cut_terminal_output();
         }
         Ok(true)
@@ -104,21 +104,21 @@ impl ReaderLoop {
     fn follow_key(
         &mut self,
         reader_command: Option<domain::ReaderCommand>,
-        input_event: &ReceivedKey,
+        received: &ReceivedKey,
     ) -> Result<(), LoopError> {
         self.cancel_copy();
         self.forget_line_heard();
         if reader_command.is_some() {
             return Ok(());
         }
-        let key = input_event.key;
+        let key = received.key;
         self.announcement.selection.note_key(key.symbol);
-        self.record_terminal_key(input_event);
+        self.record_terminal_key(received);
         self.note_navigation(key.symbol, key.current_status);
         self.register_copy(key.symbol, key.current_status);
         self.register_key_of_edition(key.symbol, key.current_status);
         self.note_typed_letter(key);
-        self.echo_of_key(input_event)
+        self.echo_of_key(received)
     }
 
     // Handle capture changes before normal commands.
@@ -141,31 +141,31 @@ impl ReaderLoop {
     }
 
     /// notes the key before handling its cut: resolves the shortcut and cuts say-all.
-    fn note_key(&mut self, input_event: &ReceivedKey) -> Option<domain::ReaderCommand> {
-        let mode = input_event.captured_mode;
+    fn note_key(&mut self, received: &ReceivedKey) -> Option<domain::ReaderCommand> {
+        let mode = received.captured_mode;
         // the processor sees all events, including those of Insert and the captured ones.
         let reader_command = self.commands.shortcuts.as_mut().and_then(|shortcuts| {
             shortcuts.change_mode(mode);
-            shortcuts.execute_processing(input_event.key).ok()
+            shortcuts.execute_processing(received.key).ok()
         });
         // a key that was taken for the page may arrive when the page is already left
         let is_late = mode == OperatingMode::Navigation
             && !self.commands.review.web.requested()
-            && reader_command.is_some_and(|solved| solved.input_event.modifiers_virtual == 0);
+            && reader_command.is_some_and(|solved| solved.event.modifiers_virtual == 0);
         let reader_command = reader_command.and_then(|solved| solved.reader_command);
         self.commands.review.web.is_late_key = is_late && reader_command.is_some();
         let reader_command = reader_command.filter(|_| !is_late);
-        if !input_event.key.pressed_key() {
-            self.note_release(input_event.key.symbol);
+        if !received.key.pressed_key() {
+            self.note_release(received.key.symbol);
             return reader_command;
         }
-        let (symbol, is_handled) = (input_event.key.symbol, reader_command.is_some());
+        let (symbol, is_handled) = (received.key.symbol, reader_command.is_some());
         let review = &mut self.commands.review;
         review.note_web_link_activation(&self.desk, symbol, is_handled);
         self.writing
             .confirmed
             .dead_key
-            .observe(input_event.key, reader_command.is_some());
+            .observe(received.key, reader_command.is_some());
         self.cancel_read_clipboard();
         self.note_key_after_copy();
         self.commands.navigation.note_key(&mut self.desk);

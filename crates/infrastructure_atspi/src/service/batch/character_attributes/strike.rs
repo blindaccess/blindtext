@@ -3,12 +3,8 @@
 use domain::StrikeThrough;
 
 // Read whether a line crosses the text out, in each way that a provider writes it.
-pub(super) fn read_strike(input_value: &str) -> StrikeThrough {
-    let is_one_of = |names: &[&str]| {
-        names
-            .iter()
-            .any(|name| input_value.eq_ignore_ascii_case(name))
-    };
+pub(super) fn read_strike(value: &str) -> StrikeThrough {
+    let is_one_of = |names: &[&str]| names.iter().any(|name| value.eq_ignore_ascii_case(name));
     if is_one_of(&["true", "1", "yes", "solid", "single", "double"]) {
         StrikeThrough::Yes
     } else if is_one_of(&["false", "0", "no", "none", ""]) {

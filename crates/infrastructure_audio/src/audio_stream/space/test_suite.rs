@@ -11,6 +11,11 @@ use application_layer::AudioOutput;
 use super::super::{ControlAudio, ErrorStreamAudio, create_stream_audio};
 use super::*;
 
+thread_local! {
+    /// The last thread that this one woke.
+    pub(super) static WOKEN: std::cell::Cell<Option<thread::ThreadId>> = const { std::cell::Cell::new(None) };
+}
+
 /// takes one block and counts the times that the callback notified the writer.
 fn notices(processor: &mut ProcessorAudio<2>, output_result: &mut [f32]) -> u32 {
     let mut quantity = 0;
@@ -26,7 +31,7 @@ fn waiting(control: &ControlAudio) -> bool {
 fn scenario() -> (ControlAudio, ProducerAudio<2>, ProcessorAudio<2>) {
     let (control, mut producer, processor) = create_stream_audio::<2>(1).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     (control, producer, processor.with_wake(thread::current()))
 }
@@ -46,7 +51,7 @@ fn a_consumer_that_left_is_noticed_with_the_lead_full() {
     let (control, producer, mut processor) = create_stream_audio::<2>(4).unwrap();
     let mut producer = producer.with_lead_maximum(2).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     assert!(!producer.is_ahead());
     assert_eq!(producer.author(&[1.]), Ok(1));
@@ -92,6 +97,7 @@ fn the_notice_reaches_the_registered_thread() {
         asked.recv().unwrap();
         processor.process_and_notify(&mut [0.; 2]);
         let _ = ended.recv();
+        WOKEN.get()
     });
     // a notice left from before would end the wait by itself
     thread::park_timeout(Duration::ZERO);
@@ -110,7 +116,8 @@ fn the_notice_reaches_the_registered_thread() {
     assert_eq!(written, Ok(1));
     assert!(start.elapsed() < LIMIT, "nobody woke the writer");
     finish.send(()).unwrap();
-    consumer.join().unwrap();
+    // the writer may also wake up by itself, which is not the notice of the callback
+    assert_eq!(consumer.join().unwrap(), Some(thread::current().id()));
 }
 
 #[test]
@@ -126,7 +133,7 @@ fn callback_does_not_wake_without_flag() {
 fn flag_clears_even_without_registered_thread() {
     let (control, mut producer, mut processor) = create_stream_audio::<2>(1).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     assert_eq!(producer.author(&[1., 2., 3.]), Ok(2));
     assert_eq!(notices(&mut processor, &mut [0.; 2]), 0);

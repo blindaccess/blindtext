@@ -3,8 +3,8 @@
 # sent by the virtual keyboard, and leaves the sink audio, the time of each step and what the reader
 # said. Linux only.
 #
-# uso: scripts/measure-text.sh --salida PREFIJO [--comando lector|hablar-foco]
-#        [--binario RUTA] [--modo pasos|flecha|atajos|donde-estoy|flujo|flujo-inverso|control-relacion|valor-gtk3|valor-gtk4] [--repeticiones N] [--intervalo-ms MS]
+# usage: scripts/measure-text.sh --salida PREFIX [--comando lector|hablar-foco]
+#        [--binario PATH] [--modo pasos|flecha|atajos|donde-estoy|flujo|flujo-inverso|control-relacion|valor-gtk3|valor-gtk4] [--repeticiones N] [--intervalo-ms MS]
 #        [--senal TERM|KILL] [--tecla-lector insert|caps] [--voz espeak|daniela|mixta|rhvoice]
 #        [--espera-ms MS] [--prefijo-atspi DIR] [--prefijo-pipewire DIR]
 #
@@ -13,9 +13,9 @@
 # deletes it with backspace, types another and deletes it with delete; `--modo atajos` goes through
 # the reader's shortcuts and `--modo donde-estoy` repeats them for measurement; `--modo flecha`
 # moves down lines --repeticiones times to measure latency. Each step records its time in
-# PREFIJO.pasos and each key in PREFIJO.teclas.
+# PREFIX.pasos and each key in PREFIX.teclas.
 #
-# files: PREFIJO.pasos, .pcm (raw sink audio and its .inicio), .bloques, .tramos, .interno (output
+# files: PREFIX.pasos, .pcm (raw sink audio and its .inicio), .bloques, .tramos, .interno (output
 # of the reader or diagnostic), .teclas, .app.log and .hilos.
 #
 # with --comando hablar-foco it runs the diagnostic with --eventos 600: its internal output has the
@@ -55,21 +55,24 @@ while [ "$#" -gt 0 ]; do
     --voz) voice=$2; shift 2 ;;
     --interno) internal=1; shift ;;
     --ayuda | -h) sed -n '2,20p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
-[ -n "$output_result" ] || { echo "error: falta --salida PREFIJO" >&2; exit 2; }
-case "$reader_command" in lector | hablar-foco) ;; *) echo "error: --comando pide lector o hablar-foco" >&2; exit 2 ;; esac
-case "$operation_mode" in pasos | flecha | atajos | donde-estoy | corte-decirtodo | flujo | flujo-inverso | control-relacion | valor-gtk3 | valor-gtk4) ;; *) echo "error: --modo pide pasos, flecha, atajos, donde-estoy, corte-decirtodo, flujo, flujo-inverso, control-relacion, valor-gtk3 o valor-gtk4" >&2; exit 2 ;; esac
-case "$key_reader" in insert | caps) ;; *) echo "error: --tecla-lector pide insert o caps" >&2; exit 2 ;; esac
-case "$voice" in espeak | daniela | mixta | rhvoice) ;; *) echo "error: --voz pide espeak, daniela, mixta o rhvoice" >&2; exit 2 ;; esac
-case "$event_signal" in TERM | KILL) ;; *) echo "error: --senal pide TERM o KILL" >&2; exit 2 ;; esac
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
+[ -n "$output_result" ] || { echo "error: --salida PREFIX is missing" >&2; exit 2; }
+case "$reader_command" in lector | hablar-foco) ;; *) echo "error: --comando needs lector or hablar-foco" >&2; exit 2 ;; esac
+case "$operation_mode" in pasos | flecha | atajos | donde-estoy | corte-decirtodo | flujo | flujo-inverso | control-relacion | valor-gtk3 | valor-gtk4) ;; *) echo "error: --modo needs pasos, flecha, atajos, donde-estoy, corte-decirtodo, flujo, flujo-inverso, control-relacion, valor-gtk3 or valor-gtk4" >&2; exit 2 ;; esac
+case "$key_reader" in insert | caps) ;; *) echo "error: --tecla-lector needs insert or caps" >&2; exit 2 ;; esac
+case "$voice" in espeak | daniela | mixta | rhvoice) ;; *) echo "error: --voz needs espeak, daniela, mixta or rhvoice" >&2; exit 2 ;; esac
+case "$event_signal" in TERM | KILL) ;; *) echo "error: --senal needs TERM or KILL" >&2; exit 2 ;; esac
+# Without a repetition there is nothing to measure.
+case "$repetitions" in '' | *[!0-9]*) repetitions=0 ;; esac
+[ "$repetitions" -gt 0 ] || { echo "error: --repeticiones needs an integer above zero" >&2; exit 2; }
 if [ -z "$binary" ]; then
   binary="$directory_script/../target/release/blindtext"
 fi
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
+[ -x "$binary" ] || { echo "error: the program $binary is missing; build it first" >&2; exit 2; }
 binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 mkdir -p "$(dirname -- "$output_result")" || exit 2
 output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
@@ -119,7 +122,7 @@ if [ "$key_reader" = caps ]; then
   XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config"
   export XDG_CONFIG_HOME
   "$binary" config poner tecla-lector bloqueo-mayusculas >"$output_result.config" 2>&1 || {
-    echo "error: no se pudo poner tecla-lector en el archivo de preferencias" >&2
+    echo "error: tecla-lector could not be put in the file of preferences" >&2
     cat "$output_result.config" >&2
     exit 1
   }
@@ -129,7 +132,7 @@ if [ "$voice" != espeak ]; then
   XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config"
   export XDG_CONFIG_HOME
   "$binary" config poner voz "$voice" >>"$output_result.config" 2>&1 || {
-    echo "error: no se pudo poner voz en el archivo de preferencias" >&2
+    echo "error: voz could not be put in the file of preferences" >&2
     cat "$output_result.config" >&2
     exit 1
   }
@@ -144,7 +147,7 @@ setsid wireplumber >"$XDG_RUNTIME_DIR/wireplumber.log" 2>&1 &
 groups="$groups $!"
 wait_period=0
 until pw-metadata -n default 2>/dev/null | grep -q 'default.audio.sink'; do
-  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber no fijó el sumidero por omisión" >&2; exit 1; }
+  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber did not set the default sink" >&2; exit 1; }
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
@@ -156,7 +159,7 @@ while [ ! -S "$XDG_RUNTIME_DIR/wayland-0" ] && [ "$wait_period" -lt 200 ]; do
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
-[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell no abrió wayland-0" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell did not open wayland-0" >&2; exit 1; }
 export WAYLAND_DISPLAY=wayland-0
 sleep 6
 
@@ -185,19 +188,19 @@ while [ "$attempt" -le 4 ]; do
   attempt=$((attempt + 1))
 done
 [ -n "$keyboard" ] || {
-  echo "error: no se pudo abrir el teclado virtual" >&2
+  echo "error: the virtual keyboard could not be opened" >&2
   cat "$XDG_RUNTIME_DIR/teclado-virtual.log" >&2
   exit 1
 }
 
 : >"$output_result.pasos"
 setsid python3 "$directory_script/recording-sink.py" "$output_result.bloques" \
-  --tramos "$output_result.tramos" --crudo "$output_result.pcm" --silencio-ms 1 \
+  --tramos "$output_result.tramos" --crudo "$output_result.pcm" --silencio-ms 1 --cierre-estricto \
   >"$XDG_RUNTIME_DIR/grabador.out" 2>"$XDG_RUNTIME_DIR/grabador.err" &
 recorder=$!
 groups="$groups $recorder"
 wait_file "$XDG_RUNTIME_DIR/grabador.out" '^listo' 150 || {
-  echo "error: el grabador no recibió audio del sumidero" >&2
+  echo "error: the recorder got no audio from the sink" >&2
   cat "$XDG_RUNTIME_DIR/grabador.err" >&2
   exit 1
 }
@@ -234,7 +237,7 @@ fi
 
 case "$operation_mode" in
   valor-gtk3 | valor-gtk4)
-    [ "$reader_command" = lector ] || { echo "error: los valores se comprueban con el lector"; exit 2; }
+    [ "$reader_command" = lector ] || { echo "error: the values are checked with the reader"; exit 2; }
     BLINDTEXT_REGISTRAR_DICHOS="$output_result.dichos"
     rm -f -- "$output_result.dichos"
     export BLINDTEXT_REGISTRAR_DICHOS
@@ -249,13 +252,13 @@ screen_reader=$!
 groups="$groups $screen_reader"
 sleep "$(LC_ALL=C awk -v ms="$wait_interval_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
 kill -0 "$screen_reader" 2>/dev/null || {
-  echo "error: el lector terminó antes de la app" >&2
+  echo "error: the reader ended before the application" >&2
   cat "$output_result.interno" >&2
   exit 1
 }
 if [ "$reader_command" = hablar-foco ]; then
   wait_file "$output_result.interno" "^motor_voz: nombre=$voice$" 80 || {
-    echo "error: el diagnóstico no arrancó con la voz solicitada ($voice)" >&2
+    echo "error: the diagnostic did not start with the requested voice ($voice)" >&2
     cat "$output_result.interno" >&2
     exit 1
   }
@@ -271,7 +274,7 @@ case "$operation_mode" in
     setsid python3 "$directory_script/probe-value-atspi.py" >"$output_result.valores" 2>&1 &
     groups="$groups $!"
     wait_file "$output_result.valores" '^listo$' 60 || {
-      echo "error: no abrió la sonda de valores" >&2
+      echo "error: the probe of values did not open" >&2
       cat "$output_result.valores" >&2
       exit 1
     }
@@ -280,48 +283,48 @@ case "$operation_mode" in
     application_layer=$!
     groups="$groups $application_layer"
     wait_file "$output_result.pasos" '^[0-9][0-9]* ventana$' 200 || {
-      echo "error: la app de valores no abrió la ventana" >&2
+      echo "error: the application of values did not open its window" >&2
       cat "$output_result.app.log" >&2
       exit 1
     }
     sleep 2
     kill -USR1 "$keyboard" || exit 1
     wait_file "$output_result.pasos" ' valor-25-sin-foco ' 350 || {
-      echo "error: la aplicación de valores no llegó al último paso" >&2
+      echo "error: the application of values did not get to the last step" >&2
       exit 1
     }
     sleep 1
     timeout 3 python3 "$directory_script/drive-text.py" "$fifo_keyboard" \
       --modo salir --tecla-lector "$key_reader" || exit 1
     wait "$application_layer" || {
-      echo "error: falló o venció el plazo de la app de valores" >&2
+      echo "error: the application of values failed or ran out of time" >&2
       cat "$output_result.app.log" >&2
       exit 1
     }
     grep -q ' foco-deslizador foco_deslizador=True$' "$output_result.pasos" || {
-      echo "error: el deslizador no recibió foco" >&2
+      echo "error: the slider did not get the focus" >&2
       exit 1
     }
     for input_value in 12.75 37.5 81.25; do
       grep -Fq " valor-$input_value foco_deslizador=True" "$output_result.pasos" || {
-        echo "error: el deslizador no tenía foco al cambiar a $input_value" >&2
+        echo "error: the slider did not have the focus when it changed to $input_value" >&2
         exit 1
       }
     done
     grep -q ' pierde-foco foco_deslizador=False$' "$output_result.pasos" || {
-      echo "error: el deslizador no perdió foco" >&2
+      echo "error: the slider did not lose the focus" >&2
       exit 1
     }
     wait_file "$output_result.dichos" 'Lector cerrado\.$' 60 || {
-      echo "error: el lector no dejó el registro de dichos al cerrar" >&2
+      echo "error: the reader did not leave the record of what it said when it closed" >&2
       exit 1
     }
-    wait "$screen_reader" || exit 1
-    close_child "$recorder" 100 "el grabador" || exit 1
+    wait_child "$screen_reader" 100 "the reader" || exit 1
+    close_recorder "$recorder" "$XDG_RUNTIME_DIR/grabador.err" || exit 1
     # each value is said in its own step while the slider has the focus, and the last one is not
     python3 -I "$directory_script/acceptance/lib/judge.py" value-slider \
       "$output_result.dichos" "$output_result" || exit 1
-    echo "listo: pasos en $output_result.pasos, dichos en $output_result.dichos, audio en $output_result.pcm"
+    echo "done: steps in $output_result.pasos, phrases in $output_result.dichos, audio in $output_result.pcm"
     exit 0
     ;;
 esac
@@ -336,7 +339,7 @@ application_layer=$!
 groups="$groups $application_layer"
 wait_period=0
 until grep -q '^[0-9]* texto-ventana$' "$output_result.pasos" 2>/dev/null; do
-  [ "$wait_period" -lt 200 ] || { echo "error: la app no abrió la ventana de texto" >&2; cat "$output_result.app.log" >&2; exit 1; }
+  [ "$wait_period" -lt 200 ] || { echo "error: the application did not open the window of text" >&2; cat "$output_result.app.log" >&2; exit 1; }
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
@@ -359,20 +362,20 @@ fi
 BLINDTEXT_FOCOS_BANCO="$output_result.proveedor" python3 "$directory_script/drive-text.py" "$fifo_keyboard" "$output_result.pasos" \
   --modo "$driver" --repeticiones "$repetitions" --intervalo-ms "$interval_ms" \
   --tecla-lector "$key_reader" --lector-pid "$screen_reader" || {
-  echo "error: el conductor de teclas falló" >&2
+  echo "error: the driver of the keys failed" >&2
   exit 1
 }
 sleep 1
 failed=0
-close_child "$application_layer" 100 "la aplicación" || failed=1
+close_child "$application_layer" 100 "the application" || failed=1
 sleep 1
 # A reader that was killed has already ended, and its number may be of another process.
 if [ "$event_signal" != KILL ]; then
-  close_child "$screen_reader" 100 "el lector" || failed=1
+  close_child "$screen_reader" 100 "the reader" || failed=1
   echo "$child_status" >"$output_result.estado"
 fi
-close_child "$recorder" 100 "el grabador" || failed=1
+close_recorder "$recorder" "$XDG_RUNTIME_DIR/grabador.err" || failed=1
 [ "$failed" -eq 0 ] || exit 1
 
-echo "listo: pasos en $output_result.pasos, audio en $output_result.pcm"
+echo "done: steps in $output_result.pasos, audio in $output_result.pcm"
 cat "$output_result.pasos"

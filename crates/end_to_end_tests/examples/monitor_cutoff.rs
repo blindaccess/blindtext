@@ -130,7 +130,7 @@ mod linux {
         codes: &mut Codes,
     ) -> Result<(), std::io::Error> {
         require_cut(expected.must_cut(policy), delivered.result_cutoff.as_ref())?;
-        expected.validate(delivered.input_event, codes)
+        expected.validate(delivered.key, codes)
     }
 
     impl<'a> Probe<'a> {

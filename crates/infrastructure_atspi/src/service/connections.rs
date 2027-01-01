@@ -94,7 +94,7 @@ impl ServiceMirror {
         let address = self.bus.invoke(
             Call {
                 destination: Some(bus),
-                file_path: PATH_ROOT.as_bytes(),
+                path: PATH_ROOT.as_bytes(),
                 interface: INTERFACE_ORG_A11Y_ATSPI_APPLICATION,
                 member: METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
                 signature: b"",

@@ -30,14 +30,14 @@ fn counter_detects_reservations_on_measured_thread() {
 #[test]
 fn decodes_and_traverses_event_and_cache_without_allocations() {
     for order in [OrderBytes::Small, OrderBytes::Large] {
-        let input_event = common::signal_state_changed(order);
+        let event = common::signal_state_changed(order);
         let cache = common::response_get_items(order);
-        for project_data in [&input_event, &cache] {
+        for project_data in [&event, &cache] {
             let (outcome, reservations) = count_reservations(|| {
                 let correspondence = MessageText::decode_message(black_box(project_data))?;
                 let mut quantity = 0;
-                for input_value in correspondence.input_values() {
-                    quantity += common::traversal::traverse(input_value?)?;
+                for value in correspondence.input_values() {
+                    quantity += common::traversal::traverse(value?)?;
                 }
                 Ok::<_, infrastructure_dbus::ErrorCable>(quantity)
             });
@@ -217,8 +217,8 @@ fn decoding_invalid_messages_does_not_allocate() {
                 declined_values += 1;
                 continue;
             };
-            for input_value in correspondence.input_values() {
-                if input_value.and_then(common::traversal::traverse).is_err() {
+            for value in correspondence.input_values() {
+                if value.and_then(common::traversal::traverse).is_err() {
                     declined_values += 1;
                     break;
                 }
@@ -400,10 +400,10 @@ fn connected_pair() -> (
     std::os::unix::net::UnixStream,
 ) {
     let folder = tempfile::tempdir().unwrap();
-    let file_path = folder.path().join("pair.sock");
-    let server = std::os::unix::net::UnixListener::bind(&file_path).unwrap();
+    let socket_path = folder.path().join("pair.sock");
+    let server = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
     let mut connection = infrastructure_dbus::ConnectionUnix::establish_connection(
-        &common::address::unix_path_address(&file_path),
+        &common::address::unix_path_address(&socket_path),
         std::time::Instant::now() + std::time::Duration::from_secs(2),
     )
     .unwrap();
@@ -518,7 +518,7 @@ mod event_loop {
             LoopDbus::new(ConfigurationLoop::default(), connection, &input_entry).unwrap();
         let accessible_object = ObjectDiagnostic {
             destination: Some("org.freedesktop.DBus"),
-            file_path: DirectoryPath::new(b"/org/freedesktop/DBus").unwrap(),
+            path: DirectoryPath::new(b"/org/freedesktop/DBus").unwrap(),
         };
         let signals = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&signals);

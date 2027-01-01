@@ -294,31 +294,28 @@ mod test_suite {
             .lines()
             .filter(|text_line| text_line.starts_with("- "))
         {
-            let (input_value, remainder) = text_line
+            let (number, remainder) = text_line
                 .trim_start_matches("- ")
                 .split_once(": `")
                 .expect("valor y nombre del estado en la referencia");
-            let (object_name, spoken_text) = remainder
+            let (object_name, label) = remainder
                 .split_once("`: ")
                 .expect("nombre y texto del estado en la referencia");
-            let input_value = input_value
-                .parse::<u32>()
-                .expect("valor numérico de estado");
-            let current_status =
-                State::from_value(input_value).expect("estado definido en el dominio");
-            let spoken_text = spoken_text
+            let number = number.parse::<u32>().expect("valor numérico de estado");
+            let current_status = State::from_value(number).expect("estado definido en el dominio");
+            let label = label
                 .strip_suffix('.')
                 .expect("punto final de la referencia");
-            let anticipated = if spoken_text == "interno" {
+            let anticipated = if label == "interno" {
                 None
             } else {
-                Some(spoken_text)
+                Some(label)
             };
 
             assert_eq!(
                 text_state(current_status),
                 anticipated,
-                "{object_name} ({input_value})"
+                "{object_name} ({number})"
             );
             quantity += 1;
         }

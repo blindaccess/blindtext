@@ -6,6 +6,7 @@ use super::Outcome;
 use super::accessible_object::fields_object;
 use super::effects::{Effects, dump_times};
 use super::linux::micros;
+use super::samples::process_memory;
 use crate::diagnostics::output_result::{Output, number};
 use crate::diagnostics::text_line::Data;
 use crate::diagnostics::texts;
@@ -37,29 +38,15 @@ pub(super) fn dump_contents(
             ],
         )?;
         for view in mirror.objects_of(application_layer).take(greatest) {
-            let (_, file_path) = mirror.reference(view.id).unwrap_or(("", ""));
-            output_result.text_line(texts::TYPE_OBJECT, &fields_object(&view, bus, file_path))?;
+            let (_, path) = mirror.reference(view.id).unwrap_or(("", ""));
+            output_result.text_line(texts::TYPE_OBJECT, &fields_object(&view, bus, path))?;
         }
     }
     dump_totals(output_result, service, effects)
 }
 
-/// resident memory and peak of the process in KiB, from `/proc/self/status`; zero if not read.
-fn memory_of_process() -> (u64, u64) {
-    let current_status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let kib = |keycode: &str| {
-        current_status
-            .lines()
-            .find_map(|text_line| text_line.strip_prefix(keycode))
-            .and_then(|remainder| remainder.split_whitespace().next())
-            .and_then(|number| number.parse::<u64>().ok())
-            .unwrap_or(0)
-    };
-    (kib("VmRSS:"), kib("VmHWM:"))
-}
-
-fn integer(input_value: u64) -> Data {
-    Data::Number(i64::try_from(input_value).unwrap_or(i64::MAX))
+fn integer(number: u64) -> Data {
+    Data::Number(i64::try_from(number).unwrap_or(i64::MAX))
 }
 
 fn dump_totals(
@@ -114,7 +101,7 @@ fn dump_totals(
 }
 
 fn dump_process(output_result: &mut Output<'_>) -> Outcome {
-    let (rss, peak) = memory_of_process();
+    let (rss, peak) = process_memory(&std::fs::read_to_string("/proc/self/status")?)?;
     output_result.text_line(
         texts::TYPE_PROCESS,
         &[("rss_kib", integer(rss)), ("pico_kib", integer(peak))],

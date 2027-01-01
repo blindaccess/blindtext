@@ -248,7 +248,7 @@ fn is_malformed(message: &MessageText<'_>) -> bool {
 /// Applies one call of the interface.
 fn obey(message: &MessageText<'_>, request: &mut Request) -> Reply {
     let fields = &message.masthead().data_fields;
-    if fields.file_path.map(DirectoryPath::bytes) != Some(MANAGER_PATH)
+    if fields.path.map(DirectoryPath::bytes) != Some(MANAGER_PATH)
         || fields.interface.map(StringValue::bytes) != Some(INTERFACE.as_bytes())
     {
         return Reply::Refused("org.freedesktop.DBus.Error.UnknownMethod");
@@ -346,7 +346,7 @@ fn write_key<'b>(
     found: Translated,
 ) -> Result<&'b [u8], ErrorCable> {
     let fields = DataFields {
-        file_path: Some(DirectoryPath::new(MANAGER_PATH)?),
+        path: Some(DirectoryPath::new(MANAGER_PATH)?),
         interface: Some(StringValue::of_text(INTERFACE)),
         member: Some(StringValue::of_text("KeyEvent")),
         destination: Some(StringValue::of_text(reader)),

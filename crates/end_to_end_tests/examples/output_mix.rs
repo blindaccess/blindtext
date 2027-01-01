@@ -27,6 +27,19 @@ mod linux {
     const SAMPLES_SOURCE: usize = 65_536;
     const EPSILON: f32 = 1.0e-7;
     const LEAST_AFTER_MUTE: u64 = 2 * 128;
+    /// What is mixed in each phase, whatever the control takes to go on.
+    const PHASE_FRAMES: usize = 512;
+
+    const SETUP: Setup = Setup {
+        channels: 1,
+        blocks: 256,
+        samples: SAMPLES_SOURCE,
+        trace_frames: SAMPLES_SOURCE,
+        first: [(0.5, 0.0), (1.0, 0.0)],
+        changed: [(0.0, 0.0), (1.0, 0.0)],
+        counts_all: false,
+        phase_frames: Some(PHASE_FRAMES),
+    };
 
     #[global_allocator]
     static ALLOCATOR: AllocatorCounter = AllocatorCounter;
@@ -37,17 +50,8 @@ mod linux {
 
     /// The voice is muted while the sounds go on, and both are consumed at the same pace.
     fn check_cycle(library: LibraryPipewire, cycle: u8) -> Outcome {
-        let setup = Setup {
-            channels: 1,
-            blocks: 256,
-            samples: SAMPLES_SOURCE,
-            trace_frames: SAMPLES_SOURCE,
-            first: [(0.5, 0.0), (1.0, 0.0)],
-            changed: [(0.0, 0.0), (1.0, 0.0)],
-            counts_all: false,
-        };
         let gate = link_gate(cycle)?;
-        let running = Running::open(library, cycle, &setup)?;
+        let running = Running::open(library, cycle, &SETUP)?;
         let mut asked_at = None;
         let limit = Instant::now() + Duration::from_secs(8);
         let pause = Duration::from_millis(5);
@@ -76,7 +80,7 @@ mod linux {
     /// Asks for the mute after enough mixed samples, and tells whether enough muted ones came.
     fn is_muted_enough(shared: &Shared, is_linked: bool, asked_at: &mut Option<u64>) -> bool {
         let callbacks = shared.life.callbacks();
-        if asked_at.is_none() && is_linked && shared.frames() >= 512 {
+        if asked_at.is_none() && is_linked && shared.frames() >= PHASE_FRAMES {
             *asked_at = Some(callbacks);
             shared.request_change.store(true, Ordering::Release);
         }
@@ -104,7 +108,30 @@ mod linux {
 
     #[cfg(test)]
     mod test_suite {
-        use super::analyze_trace;
+        use super::{PHASE_FRAMES, SETUP, analyze_trace, is_muted_enough};
+        use crate::mix_probe::ReceiverMix;
+        use ffi_pipewire::ProcessAudio as _;
+        use std::sync::atomic::Ordering;
+
+        // The control asks for the mute late, and the sources still have samples for both phases.
+        #[test]
+        fn a_late_control_does_not_use_the_sources_up() {
+            let (mut receiver, shared, _sources) = ReceiverMix::with_sources(1, &SETUP).unwrap();
+            shared.enabled.store(true, Ordering::Release);
+            let mut asked_at = None;
+            for block in 0..36 {
+                receiver.execute_processing(&mut [0.0; 4096]);
+                assert!(!shared.has_failed(), "{block}");
+                if block >= 18 {
+                    let _ = is_muted_enough(&shared, true, &mut asked_at);
+                }
+            }
+            assert!(shared.applied.load(Ordering::Acquire));
+            assert!(shared.frames_since_change() >= PHASE_FRAMES);
+            let consumed = shared.frames_since_change() as u64;
+            assert_eq!(shared.copied(), [consumed; 2]);
+        }
+
         #[test]
         fn allows_independent_mix_and_mute() {
             assert!(

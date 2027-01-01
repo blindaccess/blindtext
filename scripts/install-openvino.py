@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Instala el complemento de OpenVINO fijado para el ONNX Runtime que usa Daniela."""
+"""Installs the pinned OpenVINO plugin for the ONNX Runtime that Daniela uses."""
 
 import argparse
 import hashlib

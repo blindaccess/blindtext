@@ -10,6 +10,8 @@ import unittest.mock
 from pathlib import Path
 from typing import Any
 
+from lib.script_tests import with_deadline
+
 HELPER = Path(__file__).resolve().parents[1] / "project_data" / "debian" / "vscode-accessibility.py"
 SPEC = importlib.util.spec_from_file_location("vscode_accessibility", HELPER)
 helper = importlib.util.module_from_spec(SPEC)
@@ -95,7 +97,8 @@ class Helper(unittest.TestCase):
             self.assertEqual(self.run_action(home, "enable"), 1)
             self.assertEqual((home / ".vscode" / "argv.json").read_text(), "[1, 2]")
 
-    # A pipe in the place of the settings must not hold the installation.
+    # A pipe in the place of the settings must not hold the installation, and not this test either.
+    @with_deadline(30)
     def test_a_pipe_is_not_read(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)

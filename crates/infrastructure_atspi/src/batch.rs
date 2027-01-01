@@ -228,21 +228,21 @@ fn expected_value<'a>(
     first_value(correspondence)
 }
 
-pub(crate) fn reference(input_value: Amount<'_>) -> Option<(&str, &str)> {
-    let Amount::Structure(mut data_fields) = input_value else {
+pub(crate) fn reference(value: Amount<'_>) -> Option<(&str, &str)> {
+    let Amount::Structure(mut data_fields) = value else {
         return None;
     };
     let Some(Ok(Amount::StringValue(bus))) = data_fields.next() else {
         return None;
     };
-    let Some(Ok(Amount::DirectoryPath(file_path))) = data_fields.next() else {
+    let Some(Ok(Amount::DirectoryPath(path))) = data_fields.next() else {
         return None;
     };
     // with more fields it is something else
     if data_fields.next().is_some() {
         return None;
     }
-    Some((bus.spoken_text().ok()?, file_path.spoken_text()))
+    Some((bus.text().ok()?, path.text()))
 }
 
 // Read the names of the interfaces of an object, and keep the ones that the reader uses.
@@ -252,7 +252,7 @@ fn read_interfaces(names: List<'_>) -> Result<Interfaces, ErrorBatch> {
         let Amount::StringValue(name) = name? else {
             return Err(ErrorBatch::TypeUnexpected);
         };
-        if let Some(interface) = interface_named(name.spoken_text()?) {
+        if let Some(interface) = interface_named(name.text()?) {
             interfaces.add(interface);
         }
     }
@@ -270,21 +270,21 @@ pub fn apply_response(
     editor: &mut EditorObject<'_>,
     draft: &mut Vec<u8>,
 ) -> Result<(), ErrorBatch> {
-    let input_value = expected_value(search_query, correspondence)?;
-    if apply_property(search_query, &input_value, editor)? {
+    let value = expected_value(search_query, correspondence)?;
+    if apply_property(search_query, &value, editor)? {
         return Ok(());
     }
-    apply_value(search_query, input_value, editor, draft)
+    apply_value(search_query, value, editor, draft)
 }
 
 /// Saves a reply that is not one of the properties of the record.
 fn apply_value(
     search_query: Query,
-    input_value: Amount<'_>,
+    value: Amount<'_>,
     editor: &mut EditorObject<'_>,
     draft: &mut Vec<u8>,
 ) -> Result<(), ErrorBatch> {
-    match (search_query, input_value) {
+    match (search_query, value) {
         (Query::Role, Amount::U32(role)) => editor.role(role),
         (Query::TableIndex, Amount::I32(item_index)) => editor.item_index(item_index),
         (Query::States, Amount::List(listing)) => {

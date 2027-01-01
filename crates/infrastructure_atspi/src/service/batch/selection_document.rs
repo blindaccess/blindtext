@@ -33,7 +33,7 @@ pub(super) fn read_selection_document(
             return None;
         }
         let range_extent = read_range(range_extent.ok()?, bus)?;
-        if range_extent.0.file_path != range_extent.1.file_path {
+        if range_extent.0.path != range_extent.1.path {
             quantity += 1;
             range_extent.hash(&mut signature);
         }
@@ -50,12 +50,12 @@ pub(super) fn read_selection_document(
 
 #[derive(Hash)]
 struct Extreme<'a> {
-    file_path: &'a str,
+    path: &'a str,
     item_position: u32,
 }
 
-fn read_range<'a>(input_value: Amount<'a>, bus: &str) -> Option<(Extreme<'a>, Extreme<'a>)> {
-    let Amount::Structure(mut data_fields) = input_value else {
+fn read_range<'a>(value: Amount<'a>, bus: &str) -> Option<(Extreme<'a>, Extreme<'a>)> {
+    let Amount::Structure(mut data_fields) = value else {
         return None;
     };
     let startup_state = extreme(&mut data_fields, bus)?;
@@ -67,15 +67,15 @@ fn read_range<'a>(input_value: Amount<'a>, bus: &str) -> Option<(Extreme<'a>, Ex
 }
 
 fn extreme<'a>(data_fields: &mut Values<'a>, bus: &str) -> Option<Extreme<'a>> {
-    let (emitter, file_path) = reference(data_fields.next()?.ok()?)?;
+    let (emitter, path) = reference(data_fields.next()?.ok()?)?;
     let Amount::I32(item_position) = data_fields.next()?.ok()? else {
         return None;
     };
-    if bus.is_empty() || emitter != bus || file_path == OBJECT_NULL {
+    if bus.is_empty() || emitter != bus || path == OBJECT_NULL {
         return None;
     }
     Some(Extreme {
-        file_path,
+        path,
         item_position: u32::try_from(item_position).ok()?,
     })
 }
@@ -114,11 +114,11 @@ mod test_suite {
             .unwrap();
         for &(startup_state, end_point, active_state) in ranges {
             message_body.open_structure().unwrap();
-            for (bus, file_path, item_position) in [startup_state, end_point] {
+            for (bus, path, item_position) in [startup_state, end_point] {
                 message_body.open_structure().unwrap();
                 message_body.write_string(bus).unwrap();
                 message_body
-                    .write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
+                    .write_path(DirectoryPath::new(path.as_bytes()).unwrap())
                     .unwrap();
                 message_body.close_structure();
                 message_body.write_i32(item_position).unwrap();

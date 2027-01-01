@@ -81,7 +81,7 @@ impl PriorityBroker {
         };
         Ok(DataFields {
             destination: Some(StringValue::of_text(service)),
-            file_path: Some(DirectoryPath::new(path)?),
+            path: Some(DirectoryPath::new(path)?),
             interface: Some(StringValue::of_text(interface)),
             member: Some(StringValue::of_text(member)),
             signature: Some(MethodSignature::new(signature)?),

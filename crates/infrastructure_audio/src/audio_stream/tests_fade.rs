@@ -7,7 +7,7 @@ use super::*;
 fn discards_partial_and_old_queue_and_counts_only_new_input() {
     let (control, mut producer, processor) = create_stream_audio::<2>(3).unwrap();
     let mut processor = processor.with_fade_cutoff(3).unwrap();
-    let old_item = control.current_item().unwrap();
+    let old_item = control.current().unwrap();
     producer.prepare_generation(&old_item).unwrap();
     assert_eq!(
         producer.author(&[0.125, 0.25, 0.5, 0.75, 0.0625, 0.125]),
@@ -35,7 +35,7 @@ fn fade_persists_across_buffers_without_empty_destination_advance() {
     let (control, mut producer, processor) = create_stream_audio::<2>(2).unwrap();
     let mut processor = processor.with_fade_cutoff(4).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     producer.author(&[0.5]).unwrap();
     let mut starting = [0.0; 1];
@@ -70,7 +70,7 @@ fn repeated_cutoffs_do_not_extend_synthetic_queue() {
     let (control, mut producer, processor) = create_stream_audio::<2>(2).unwrap();
     let mut processor = processor.with_fade_cutoff(2).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     producer.author(&[0.5]).unwrap();
     let mut starting = [0.0; 1];
@@ -92,7 +92,7 @@ fn underflow_uses_last_real_zero_and_rearms_input() {
     let (control, mut producer, processor) = create_stream_audio::<2>(2).unwrap();
     let mut processor = processor.with_fade_cutoff(3).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     producer.author(&[0.5]).unwrap();
     let mut starting = [0.0; 1];
@@ -115,7 +115,7 @@ fn exhaustion_during_synthetic_queue_mutes_and_discards_pending() {
     let (control, mut producer, processor) = create_stream_audio::<2>(2).unwrap();
     let mut processor = processor.with_fade_cutoff(3).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     producer.author(&[0.5, 0.25, 0.125, 0.0625]).unwrap();
     let mut starting = [0.0; 1];
@@ -147,7 +147,7 @@ fn invalid_duration_fails_while_zero_keeps_direct_cutoff() {
     let (control, mut producer, processor) = create_stream_audio::<2>(2).unwrap();
     let mut processor = processor.with_fade_cutoff(0).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     producer.author(&[0.5]).unwrap();
     let mut starting = [0.0; 1];
@@ -166,7 +166,7 @@ fn finite_negative_limit_does_not_overflow_and_other_session_starts_directly() {
     let (control, mut producer, processor) = create_stream_audio::<1>(3).unwrap();
     let mut processor = processor.with_fade_cutoff(3).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     producer.author(&[-f32::MAX]).unwrap();
     let mut starting = [0.0; 1];
@@ -180,7 +180,7 @@ fn finite_negative_limit_does_not_overflow_and_other_session_starts_directly() {
     let (other_session, mut other_producer, mut other_processor) =
         create_stream_audio::<1>(1).unwrap();
     other_producer
-        .prepare_generation(&other_session.current_item().unwrap())
+        .prepare_generation(&other_session.current().unwrap())
         .unwrap();
     other_producer.author(&[-f32::MAX]).unwrap();
     let mut output_result = [0.0; 1];
@@ -192,7 +192,7 @@ fn finite_negative_limit_does_not_overflow_and_other_session_starts_directly() {
 fn reconnect_discards_partial_and_queue_then_resumes_without_old_voice() {
     let (control, mut producer, processor) = create_stream_audio::<2>(3).unwrap();
     let mut processor = processor.with_fade_cutoff(3).unwrap();
-    let old_item = control.current_item().unwrap();
+    let old_item = control.current().unwrap();
     producer.prepare_generation(&old_item).unwrap();
     assert_eq!(
         producer.author(&[0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015_625]),
@@ -207,7 +207,7 @@ fn reconnect_discards_partial_and_queue_then_resumes_without_old_voice() {
         producer.prepare_generation(&old_item),
         Err(ErrorStreamAudio::GenerationObsolete)
     );
-    let new_instance = control.current_item().unwrap();
+    let new_instance = control.current().unwrap();
     producer.prepare_generation(&new_instance).unwrap();
     assert_eq!(producer.author(&[0.75, 0.625]), Ok(2));
     let mut output_result = [0.0; 2];
@@ -221,7 +221,7 @@ fn reconnect_discards_partial_and_queue_then_resumes_without_old_voice() {
 fn reconnect_clears_stream_and_mutes_pending_fade() {
     let (control, mut producer, processor) = create_stream_audio::<2>(2).unwrap();
     let mut processor = processor.with_fade_cutoff(3).unwrap();
-    let old_item = control.current_item().unwrap();
+    let old_item = control.current().unwrap();
     producer.prepare_generation(&old_item).unwrap();
     producer.author(&[0.5, 0.25]).unwrap();
     let mut first_entry = [0.0; 1];
@@ -230,7 +230,7 @@ fn reconnect_clears_stream_and_mutes_pending_fade() {
     processor.execute_processing(&mut first_entry);
     assert_eq!(first_entry, [0.5]); // the fade out had begun before the server was lost.
     assert_eq!(processor.discard_for_reconnection(), Ok(1));
-    let new_instance = control.current_item().unwrap();
+    let new_instance = control.current().unwrap();
     producer.prepare_generation(&new_instance).unwrap();
     producer.author(&[0.75]).unwrap();
     let mut output_result = [0.0; 1];

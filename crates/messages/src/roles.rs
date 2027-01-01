@@ -181,22 +181,18 @@ mod test_suite {
             let Some(contents_value) = text_line.strip_prefix("- ") else {
                 continue;
             };
-            let Some((input_value, remainder)) = contents_value.split_once(": `ATSPI_ROLE_") else {
+            let Some((number, remainder)) = contents_value.split_once(": `ATSPI_ROLE_") else {
                 continue;
             };
-            let Some((_, spoken_text)) = remainder.split_once("`: ") else {
+            let Some((_, label)) = remainder.split_once("`: ") else {
                 continue;
             };
-            let Ok(input_value) = input_value.parse::<u32>() else {
+            let Ok(number) = number.parse::<u32>() else {
                 continue;
             };
-            let spoken_text = spoken_text.strip_suffix('.').unwrap_or(spoken_text);
+            let label = label.strip_suffix('.').unwrap_or(label);
 
-            assert_eq!(
-                text_role(Role::from_value(input_value)),
-                spoken_text,
-                "rol {input_value}"
-            );
+            assert_eq!(text_role(Role::from_value(number)), label, "rol {number}");
             quantity += 1;
         }
 

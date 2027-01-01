@@ -99,10 +99,10 @@ impl ObjectsOfSelection {
 impl ServiceMirror {
     /// Whether the text of an object can have others inside it, as in an editor or a page.
     #[must_use]
-    pub(in crate::service) fn has_text_of_objects(&self, bus: &str, file_path: &str) -> bool {
+    pub(in crate::service) fn has_text_of_objects(&self, bus: &str, path: &str) -> bool {
         let mirror = self.mirror();
         mirror
-            .id_of(bus, file_path)
+            .id_of(bus, path)
             .and_then(|id| mirror.accessible_object(id))
             .is_some_and(|view| {
                 !view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES)
@@ -114,7 +114,7 @@ impl ServiceMirror {
     // Read this range of the focus and what its objects have selected.
     pub(super) fn start_objects(&mut self, request: &mut RequestSelectionText, range: RangeText) {
         let objects = &mut *request.objects;
-        objects.walk.begin(request.file_path.as_str(), range);
+        objects.walk.begin(request.path.as_str(), range);
         objects.deadline = Instant::now() + MAXIMUM_TIME;
         (objects.is_new, objects.is_finished) = (true, false);
         // The first question is about text, so there is nothing to write yet.
@@ -366,9 +366,9 @@ impl ServiceMirror {
         Ok(Turn::GoOn)
     }
 
-    fn known_role(&self, bus: &str, file_path: &str) -> Option<Role> {
+    fn known_role(&self, bus: &str, path: &str) -> Option<Role> {
         let mirror = self.mirror();
-        let view = mirror.accessible_object(mirror.id_of(bus, file_path)?)?;
+        let view = mirror.accessible_object(mirror.id_of(bus, path)?)?;
         (!view.obsolete(option_flags::OBSOLETE_ROLE)).then_some(view.role)
     }
 

@@ -8,10 +8,10 @@ directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 
 usage_text() {
   cat <<'EOF'
-uso: scripts/session-sway.sh [--ayuda]
+usage: scripts/session-sway.sh [--ayuda]
 
-levanta sway con backend headless y un bus d-bus descartable.
-sway crea una salida de respaldo de 800x600.
+starts sway with a headless backend and a throwaway d-bus bus.
+sway creates a fallback output of 800x600.
 EOF
 }
 
@@ -21,7 +21,7 @@ while [ "$#" -gt 0 ]; do
       usage_text
       exit 0
       ;;
-    *) session_error "opción desconocida: $1" ;;
+    *) session_error "unknown option: $1" ;;
   esac
 done
 

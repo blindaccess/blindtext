@@ -23,6 +23,9 @@ pub struct Setup {
     pub changed: [(f32, f32); 2],
     /// Counts what is copied from the beginning, and not only since the change.
     pub counts_all: bool,
+    /// Frames that are mixed before the change and after it. Once they are there nothing else is taken, so
+    /// that whoever asks for the change may be late.
+    pub phase_frames: Option<usize>,
 }
 
 pub struct Shared {
@@ -71,6 +74,15 @@ impl Shared {
         self.frames().saturating_sub(change)
     }
 
+    /// Whether the phase in progress already has so many frames.
+    fn has_phase(&self, frames: usize) -> bool {
+        if self.applied.load(Ordering::Acquire) {
+            self.frames_since_change() >= frames
+        } else {
+            self.frames() >= frames
+        }
+    }
+
     /// What was copied of the voice and of the sounds.
     pub fn copied(&self) -> [u64; 2] {
         [&self.voice_copied, &self.sounds_copied].map(|copied| copied.load(Ordering::Acquire))
@@ -82,6 +94,7 @@ pub struct ReceiverMix {
     changed: [ChannelMix; 2],
     channels: u8,
     counts_all: bool,
+    phase_frames: Option<usize>,
     shared: Arc<Shared>,
     control: ThreadId,
     positive: bool,
@@ -109,6 +122,13 @@ impl ReceiverMix {
     /// Mixes one block, whose samples have to be valid and fit in the trace.
     fn mix(&mut self, block: &mut [f32]) -> Result<(), ()> {
         self.change_channels()?;
+        if self
+            .phase_frames
+            .is_some_and(|most| self.shared.has_phase(most))
+        {
+            block.fill(0.0);
+            return Ok(());
+        }
         let summary = self.processor.execute_processing(block).map_err(|_| ())?;
         let shared = &self.shared;
         if self.counts_all || shared.applied.load(Ordering::Acquire) {
@@ -185,9 +205,12 @@ fn channels_of(pairs: [(f32, f32); 2]) -> Result<[ChannelMix; 2], ErrorProcessor
     Ok([voice?, sounds?])
 }
 
-impl Running {
-    /// Fills a quiet voice and louder sounds, and opens the stream that mixes them.
-    pub fn open(library: LibraryPipewire, cycle: u8, setup: &Setup) -> Outcome<Self> {
+impl ReceiverMix {
+    /// Fills a quiet voice and louder sounds, and gives who mixes them, what it shares and its sources.
+    pub fn with_sources(
+        cycle: u8,
+        setup: &Setup,
+    ) -> Outcome<(Self, Arc<Shared>, [Source<256>; 2])> {
         let shared = Arc::new(Shared::new(setup));
         let fill =
             |amplitude: f32| open_source::<256>(setup.blocks, &vec![amplitude; setup.samples]);
@@ -198,26 +221,34 @@ impl Running {
             1 => ProcessorMix::new,
             _ => ProcessorMix::new_stereo,
         };
-        let configure = match setup.channels {
-            1 => ConfigurationOutput::new,
-            _ => ConfigurationOutput::stereo,
-        };
-        let processor = mixer(voice, sounds, 4096, of_voice, of_sounds)?;
-        let config = configure(48_000, 128 * u32::from(cycle), 4096)?;
-        let receiver = ReceiverMix {
-            processor,
+        let receiver = Self {
+            processor: mixer(voice, sounds, 4096, of_voice, of_sounds)?,
             changed: channels_of(setup.changed)?,
             channels: setup.channels,
             counts_all: setup.counts_all,
+            phase_frames: setup.phase_frames,
             shared: Arc::clone(&shared),
             control: thread::current().id(),
             positive: cycle == 1,
             measurement: MeasurementCallback::default(),
         };
+        Ok((receiver, shared, [source_voice, source_sounds]))
+    }
+}
+
+impl Running {
+    /// Opens the stream that mixes both sources.
+    pub fn open(library: LibraryPipewire, cycle: u8, setup: &Setup) -> Outcome<Self> {
+        let configure = match setup.channels {
+            1 => ConfigurationOutput::new,
+            _ => ConfigurationOutput::stereo,
+        };
+        let config = configure(48_000, 128 * u32::from(cycle), 4096)?;
+        let (receiver, shared, sources) = ReceiverMix::with_sources(cycle, setup)?;
         Ok(Self {
             stream: open_output(library, config, receiver, cycle)?,
             shared,
-            sources: [source_voice, source_sounds],
+            sources,
         })
     }
 

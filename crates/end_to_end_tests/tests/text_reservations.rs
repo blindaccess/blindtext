@@ -14,13 +14,13 @@ struct Destination {
     used: usize,
 }
 impl fmt::Write for Destination {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
-        let end_point = self.used.checked_add(spoken_text.len()).ok_or(fmt::Error)?;
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let end_point = self.used.checked_add(text.len()).ok_or(fmt::Error)?;
         let destination = self
             .project_data
             .get_mut(self.used..end_point)
             .ok_or(fmt::Error)?;
-        destination.copy_from_slice(spoken_text.as_bytes());
+        destination.copy_from_slice(text.as_bytes());
         self.used = end_point;
         Ok(())
     }

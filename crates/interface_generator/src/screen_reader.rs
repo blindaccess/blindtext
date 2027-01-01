@@ -15,7 +15,7 @@ impl Caption {
         self.attributes
             .iter()
             .find(|(keycode, _)| keycode == object_name)
-            .map(|(_, input_value)| input_value.as_str())
+            .map(|(_, value)| value.as_str())
     }
 }
 
@@ -80,9 +80,9 @@ impl Document {
 ///
 /// # Errors
 /// Returns `ErrorReader` if the XML is malformed or a required datum is missing.
-pub fn read_interfaces(spoken_text: &str) -> Result<Vec<Interface>, ErrorReader> {
+pub fn read_interfaces(xml: &str) -> Result<Vec<Interface>, ErrorReader> {
     let mut document = Document::default();
-    let mut remainder = spoken_text;
+    let mut remainder = xml;
     while let Some(position) = remainder.find('<') {
         remainder = document.read_mark(&remainder[position..])?;
     }
@@ -141,36 +141,35 @@ fn assign_description(
 }
 
 fn bypass<'a>(
-    spoken_text: &'a str,
+    xml: &'a str,
     end_point: &str,
     expected: &'static str,
 ) -> Result<&'a str, ErrorReader> {
-    spoken_text
-        .split_once(end_point)
+    xml.split_once(end_point)
         .map(|(_, remainder)| remainder)
         .ok_or(ErrorReader::EndUnexpected(expected))
 }
 
 // The doctype may carry an internal subset in brackets.
-fn skip_doctype(spoken_text: &str) -> Result<&str, ErrorReader> {
+fn skip_doctype(xml: &str) -> Result<&str, ErrorReader> {
     let mut depth = 0_usize;
-    for (item_index, character) in spoken_text.char_indices() {
+    for (item_index, character) in xml.char_indices() {
         match character {
             '[' => depth += 1,
             ']' => depth = depth.saturating_sub(1),
-            '>' if depth == 0 => return Ok(&spoken_text[item_index + 1..]),
+            '>' if depth == 0 => return Ok(&xml[item_index + 1..]),
             _ => {}
         }
     }
     Err(ErrorReader::EndUnexpected("el doctype"))
 }
 
-fn read_label(spoken_text: &str) -> Result<(Caption, &str), ErrorReader> {
-    let end_name = spoken_text
+fn read_label(xml: &str) -> Result<(Caption, &str), ErrorReader> {
+    let end_name = xml
         .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
         .ok_or(ErrorReader::EndUnexpected("una etiqueta"))?;
-    let object_name = spoken_text[..end_name].to_string();
-    let mut remainder = &spoken_text[end_name..];
+    let object_name = xml[..end_name].to_string();
+    let mut remainder = &xml[end_name..];
     let mut attributes = Vec::new();
     loop {
         remainder = remainder.trim_start();
@@ -203,17 +202,17 @@ fn read_label(spoken_text: &str) -> Result<(Caption, &str), ErrorReader> {
             .next()
             .filter(|c| *c == '"' || *c == '\'')
             .ok_or_else(|| ErrorReader::AttributeInvalid(object_name.clone()))?;
-        let (input_value, following) = tras[1..]
+        let (value, following) = tras[1..]
             .split_once(quotation_mark)
             .ok_or(ErrorReader::EndUnexpected("un atributo"))?;
-        attributes.push((keycode.trim().to_string(), decode_message(input_value)));
+        attributes.push((keycode.trim().to_string(), decode_message(value)));
         remainder = following;
     }
 }
 
 // Basic XML entities.
-fn decode_message(input_value: &str) -> String {
-    input_value
+fn decode_message(value: &str) -> String {
+    value
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
@@ -310,7 +309,7 @@ fn add_member(accessible_label: &Caption, interface: &mut Interface) -> Result<(
                 other_item => {
                     return Err(ErrorReader::ValueInvalid {
                         attribute_field: "access",
-                        input_value: other_item.to_string(),
+                        value: other_item.to_string(),
                     });
                 }
             };
@@ -340,7 +339,7 @@ fn append_argument(
         Some(other_item) => {
             return Err(ErrorReader::ValueInvalid {
                 attribute_field: "direction",
-                input_value: other_item.to_string(),
+                value: other_item.to_string(),
             });
         }
     };

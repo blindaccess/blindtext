@@ -15,8 +15,8 @@ from gi.repository import Gio, GLib
 
 code, output, seconds = sys.argv[1:]
 sys.path.insert(0, str(Path(code) / "scripts/acceptance/terminals"))
-atspi = import_module("sondear-atspi")
-bus = atspi.conectar()
+atspi = import_module("probe-atspi")
+bus = atspi.connect()
 log = Path(output).open("w", encoding="utf-8")  # noqa: SIM115 # it stays open while the program runs
 SKIPPED = {"BoundsChanged", "VisibleDataChanged", "TextBoundsChanged"}
 
@@ -24,7 +24,7 @@ SKIPPED = {"BoundsChanged", "VisibleDataChanged", "TextBoundsChanged"}
 # Name the role of the emitter, or a dash when it already left.
 def role(sender: str, path: str) -> str:
     try:
-        return atspi.llamar(bus, (sender, path), atspi.PREFIJO + "Accessible", "GetRoleName")
+        return atspi.call(bus, (sender, path), atspi.PREFIX + "Accessible", "GetRoleName")
     except GLib.Error:
         return "-"
 
@@ -52,7 +52,7 @@ def received(
 
 for kind in ("Object", "Window", "Focus"):
     bus.signal_subscribe(
-        None, atspi.PREFIJO + "Event." + kind, None, None, None, Gio.DBusSignalFlags.NONE, received
+        None, atspi.PREFIX + "Event." + kind, None, None, None, Gio.DBusSignalFlags.NONE, received
     )
 loop = GLib.MainLoop()
 GLib.timeout_add_seconds(int(seconds), loop.quit)

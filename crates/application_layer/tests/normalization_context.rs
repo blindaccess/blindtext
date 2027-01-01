@@ -7,7 +7,7 @@ use messages::{NormalizationOptions, normalize};
 use proptest::prelude::*;
 use std::fmt::{self, Write};
 
-fn spoken_text(input_entry: &str, options: NormalizationOptions<'_>) -> String {
+fn normalized(input_entry: &str, options: NormalizationOptions<'_>) -> String {
     let mut output_result = String::new();
     normalize(input_entry, options, &mut output_result).unwrap();
     output_result
@@ -39,7 +39,7 @@ fn quantities_and_ordinals_apocopate_only_with_explicit_masculine_vocabulary() {
         ("-21 informes", "menos veintiún informes"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated
         );
     }
@@ -47,8 +47,8 @@ fn quantities_and_ordinals_apocopate_only_with_explicit_masculine_vocabulary() {
         nouns_masculine: &["directorio"],
         ..NormalizationOptions::default()
     };
-    assert_eq!(spoken_text("1 directorio", options), "un directorio");
-    assert_eq!(spoken_text("1 archivo", options), "uno archivo");
+    assert_eq!(normalized("1 directorio", options), "un directorio");
+    assert_eq!(normalized("1 archivo", options), "uno archivo");
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn real_normalizer_handles_feminine_cardinals() {
         ),
     ] {
         assert_eq!(
-            spoken_text(input_entry, options),
+            normalized(input_entry, options),
             anticipated,
             "{input_entry}"
         );
@@ -101,22 +101,22 @@ fn real_normalizer_handles_feminine_cardinals() {
 #[test]
 fn each_vocabulary_decides_its_own_gender() {
     assert_eq!(
-        spoken_text("1 ventana", NormalizationOptions::default()),
+        normalized("1 ventana", NormalizationOptions::default()),
         "una ventana"
     );
     let options = NormalizationOptions {
         nouns_feminine: &["persona"],
         ..NormalizationOptions::default()
     };
-    assert_eq!(spoken_text("1 persona", options), "una persona");
-    assert_eq!(spoken_text("1 casa", options), "uno casa");
+    assert_eq!(normalized("1 persona", options), "una persona");
+    assert_eq!(normalized("1 casa", options), "uno casa");
     let conflict = NormalizationOptions {
         nouns_masculine: &["casa"],
         nouns_feminine: &["casa"],
         ..NormalizationOptions::default()
     };
-    assert_eq!(spoken_text("1 casa", conflict), "uno casa");
-    assert_eq!(spoken_text("1º casa", conflict), "primer casa");
+    assert_eq!(normalized("1 casa", conflict), "uno casa");
+    assert_eq!(normalized("1º casa", conflict), "primer casa");
 }
 
 #[test]
@@ -134,7 +134,7 @@ fn expands_explicit_apocope_for_compound_ordinals() {
         ("2000013.er piso", "dosmillonésimo decimotercer piso"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated
         );
     }
@@ -168,7 +168,7 @@ fn explicit_feminine_ordinals_reuse_range_and_composition() {
         ("21º", "vigésimo primero"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated
         );
     }
@@ -186,7 +186,7 @@ fn numeric_dictionary_precedes_feminine_context() {
         dictionary_application: &dictionary,
         ..NormalizationOptions::default()
     };
-    assert_eq!(spoken_text("21 casas", options), "personalizado casas");
+    assert_eq!(normalized("21 casas", options), "personalizado casas");
 }
 
 #[test]
@@ -204,18 +204,18 @@ fn signs_zeros_and_negative_extremes_preserve_information() {
         ("¿C# y C++?", "¿C# y C++?"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated
         );
     }
     let mut anticipated = String::new();
     messages::write_cardinal(i64::MIN, &mut anticipated).unwrap();
     assert_eq!(
-        spoken_text(&i64::MIN.to_string(), NormalizationOptions::default()),
+        normalized(&i64::MIN.to_string(), NormalizationOptions::default()),
         anticipated
     );
     assert_eq!(
-        spoken_text(
+        normalized(
             "C# C++?",
             NormalizationOptions {
                 score: PunctuationLevel::Everyone,
@@ -237,7 +237,7 @@ fn repetition_keeps_unicode_symbols_and_endpoints_unchanged() {
         ("a###b", "a###b"),
     ] {
         assert_eq!(
-            spoken_text(
+            normalized(
                 input_entry,
                 NormalizationOptions {
                     threshold_repetition: 3,
@@ -248,7 +248,7 @@ fn repetition_keeps_unicode_symbols_and_endpoints_unchanged() {
         );
     }
     assert_eq!(
-        spoken_text(
+        normalized(
             "a!!!b",
             NormalizationOptions {
                 threshold_repetition: 3,
@@ -332,7 +332,7 @@ proptest! {
         threshold in 0_usize..=5,
     ) {
         let input_entry = format!("{a}.{b}.{c} {a}.{b}.{c}.{d} {user}{a}@ejemplo.org https://ejemplo.org/v{b}");
-        prop_assert_eq!(spoken_text(&input_entry, NormalizationOptions {
+        prop_assert_eq!(normalized(&input_entry, NormalizationOptions {
             threshold_repetition: threshold,
             ..NormalizationOptions::default()
         }), input_entry);
@@ -349,7 +349,7 @@ proptest! {
             anticipated.push(' ');
             anticipated.push_str(names[usize::from(numeral - b'0')]);
         }
-        prop_assert_eq!(spoken_text(&input_entry, NormalizationOptions::default()), anticipated);
+        prop_assert_eq!(normalized(&input_entry, NormalizationOptions::default()), anticipated);
     }
 
     #[test]
@@ -359,7 +359,7 @@ proptest! {
         threshold in 2_usize..=6,
     ) {
         let input_entry = format!("¿{letter}{sign}{letter}?");
-        prop_assert_eq!(spoken_text(&input_entry, NormalizationOptions {
+        prop_assert_eq!(normalized(&input_entry, NormalizationOptions {
             threshold_repetition: threshold,
             ..NormalizationOptions::default()
         }), input_entry);

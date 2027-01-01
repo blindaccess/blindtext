@@ -22,7 +22,7 @@ use crate::diagnostics::text_line::{Data, Format, assemble};
 #[derive(Default)]
 pub struct Extras<'a> {
     pub cuts: Option<CutsAudio>,
-    pub policy: Option<&'a PolicyRead>,
+    pub policies: &'a [PolicyRead],
     pub discarded_overload: Option<u64>,
     pub unattributed: u64,
 }
@@ -126,12 +126,12 @@ fn fields_of(from: Data, until: Data, percentiles: &Percentiles) -> [(&'static s
 fn object_name(names: &BTreeMap<u8, String>, stage: u8) -> Data {
     names.get(&stage).map_or_else(
         || Data::from(STAGE_UNKNOWN),
-        |spoken_text| Data::from(spoken_text.as_str()),
+        |name| Data::from(name.as_str()),
     )
 }
 
-pub(super) fn integer(input_value: u64) -> Data {
-    Data::Number(i64::try_from(input_value).unwrap_or(i64::MAX))
+pub(super) fn integer(number: u64) -> Data {
+    Data::Number(i64::try_from(number).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]
@@ -247,7 +247,7 @@ mod test_suite {
             late_items: 0,
             ..CutsAudio::default()
         };
-        let spoken_text = line_count(
+        let lines = line_count(
             &summary(),
             &names(),
             Format::TextContent,
@@ -257,11 +257,8 @@ mod test_suite {
             },
             TYPES_FOCUS,
         );
-        assert_eq!(spoken_text.len(), 5);
-        assert_eq!(
-            spoken_text[4],
-            "cortes_audio: subcorridas=2 tardios=0 defecto=si"
-        );
+        assert_eq!(lines.len(), 5);
+        assert_eq!(lines[4], "cortes_audio: subcorridas=2 tardios=0 defecto=si");
         let json = line_count(
             &summary(),
             &names(),
@@ -305,19 +302,19 @@ mod test_suite {
             precedence: 0,
             time_real: false,
         };
-        let spoken_text = line_count(
+        let lines = line_count(
             &summary(),
             &names(),
             Format::TextContent,
             &Extras {
-                policy: Some(&policy),
+                policies: std::slice::from_ref(&policy),
                 ..Extras::default()
             },
             TYPES_FOCUS,
         );
-        assert_eq!(spoken_text.len(), 5);
+        assert_eq!(lines.len(), 5);
         assert_eq!(
-            spoken_text[4],
+            lines[4],
             "politica_audio: medida=si politica=other prioridad=0 tiempo_real=no"
         );
     }
@@ -347,7 +344,7 @@ mod test_suite {
             &names(),
             Format::Json,
             &Extras {
-                policy: Some(&policy),
+                policies: std::slice::from_ref(&policy),
                 ..Extras::default()
             },
             TYPES_FOCUS,

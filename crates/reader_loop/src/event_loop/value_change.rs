@@ -93,14 +93,14 @@ impl ReaderLoop {
             sender: self.desk.bus.as_str(),
             path: self.desk.path.as_str(),
         };
-        let input_value = &mut self.announcement.input_value;
+        let change = &mut self.announcement.value;
         let sent = self
             .desk
             .live
             .service()
-            .start_value_current(&mut input_value.request, source);
+            .start_value_current(&mut change.request, source);
         let lacks_room = sent.as_ref().is_err_and(QueryRefusal::lacks_room);
-        input_value.pending = (sent.is_ok() || lacks_room).then_some(ValuePending {
+        change.pending = (sent.is_ok() || lacks_room).then_some(ValuePending {
             is_unasked: lacks_room,
             ..pending
         });
@@ -108,10 +108,10 @@ impl ReaderLoop {
 
     // Ask again for a value whose answer did not come, some times.
     fn insist_on_value(&mut self, mut pending: ValuePending) {
-        let input_value = &mut self.announcement.input_value;
+        let change = &mut self.announcement.value;
         let service = self.desk.live.service();
-        service.cancel_value_current(&mut input_value.request);
-        input_value.pending = None;
+        service.cancel_value_current(&mut change.request);
+        change.pending = None;
         pending.unanswered += 1;
         if pending.unanswered < MOST_QUESTIONS {
             self.ask_value(pending);
@@ -119,7 +119,7 @@ impl ReaderLoop {
     }
 
     pub(super) fn advance_value(&mut self) -> Result<(), LoopError> {
-        let Some(mut pending) = self.announcement.input_value.pending else {
+        let Some(mut pending) = self.announcement.value.pending else {
             return Ok(());
         };
         // the field may be a password since its value was asked
@@ -133,9 +133,9 @@ impl ReaderLoop {
         }
         if pending.response.is_none() {
             let service = self.desk.live.service();
-            match service.advance_value_current(&mut self.announcement.input_value.request) {
+            match service.advance_value_current(&mut self.announcement.value.request) {
                 Ok(Reply::Pending) => return Ok(()),
-                Ok(Reply::Ready(input_value)) => pending.response = Some(input_value),
+                Ok(Reply::Ready(value)) => pending.response = Some(value),
                 Ok(Reply::Unavailable) | Err(_) => {
                     self.insist_on_value(pending);
                     return Ok(());
@@ -144,10 +144,10 @@ impl ReaderLoop {
         }
         // The value phrase goes after the focus and its continuation.
         if self.details.pending.is_some() || self.voice.active() || self.retry.pending().is_some() {
-            self.announcement.input_value.pending = Some(pending);
+            self.announcement.value.pending = Some(pending);
             return Ok(());
         }
-        self.announcement.input_value.pending = None;
+        self.announcement.value.pending = None;
         self.say_value(pending)
     }
 
@@ -155,18 +155,18 @@ impl ReaderLoop {
         self.desk
             .live
             .service()
-            .cancel_value_current(&mut self.announcement.input_value.request);
-        self.announcement.input_value.pending = None;
-        self.announcement.input_value.declared_value = None;
+            .cancel_value_current(&mut self.announcement.value.request);
+        self.announcement.value.pending = None;
+        self.announcement.value.declared_value = None;
     }
 
     fn discard_value_without_focus(&mut self) {
-        let input_value = &self.announcement.input_value;
-        let previous = input_value
+        let change = &self.announcement.value;
+        let previous = change
             .pending
             .map(|pending| pending.accessible_object)
             .or_else(|| {
-                input_value
+                change
                     .declared_value
                     .map(|(accessible_object, _)| accessible_object)
             });
@@ -177,24 +177,21 @@ impl ReaderLoop {
     }
 
     fn say_value(&mut self, pending: ValuePending) -> Result<(), LoopError> {
-        let Some(input_value) = pending.response else {
+        let Some(value) = pending.response else {
             return Ok(());
         };
-        if self.announcement.input_value.declared_value
-            == Some((pending.accessible_object, input_value))
-        {
+        if self.announcement.value.declared_value == Some((pending.accessible_object, value)) {
             return Ok(());
         }
         self.desk.phrase.clear();
-        write_control_value(&mut self.desk.phrase, input_value, self.desk.language)?;
+        write_control_value(&mut self.desk.phrase, value, self.desk.language)?;
         let filtered = self.desk.marker.now_ns();
         let (cause, _) =
             self.open_announcement(pending.delivered_value, filtered, Some(pending.hour))?;
         self.desk.marker.stamp(Stage::FocusResolved, cause);
         self.say_first_part(cause)?;
         self.retry.mark(PendingPart::Content);
-        self.announcement.input_value.declared_value =
-            Some((pending.accessible_object, input_value));
+        self.announcement.value.declared_value = Some((pending.accessible_object, value));
         Ok(())
     }
 }

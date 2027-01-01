@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
-"""Mide los atajos del lector sobre el audio del sumidero y las horas de las teclas.
+"""Measures the shortcuts of the reader on the audio of the sink and the times of the keys.
 
-uso: analyze-shortcuts.py PASOS TECLAS (--tramos ARCHIVO | --pcm ARCHIVO) --modo donde-estoy|corte
+usage: analyze-shortcuts.py STEPS KEYS (--tramos FILE | --pcm FILE) --modo donde-estoy|corte
         [--voz-espeak es-419]
 
-PASOS es el archivo de pasos del guion (`PASO_ARCHIVO`) y TECLAS el que deja el teclado virtual
-(`TECLADO_EVENTOS`), con una línea `tecla n=N ns=... simbolo=HEX` por pulsación.
+STEPS is the file of steps of the script (`PASO_ARCHIVO`) and KEYS the one that the virtual keyboard
+leaves (`TECLADO_EVENTOS`), with a line `tecla n=N ns=... simbolo=HEX` for each press.
 
-`donde-estoy` empareja cada paso `donde-estoy-N` con la pulsación del tabulador que le sigue y mide
-de esa tecla al arranque del primer tramo con señal en TRAMOS. Lo que suena después de la tecla
-siguiente ya no es su respuesta.
+`donde-estoy` pairs each step `donde-estoy-N` with the press of Tab that follows it and measures
+from that key to the start of the first span with signal. What sounds after the next key is no
+longer its answer.
 
-`corte` empareja cada paso `cortar-decirtodo` o `cortar-N` con la pulsación de la flecha abajo
-que le
-sigue y mide de esa tecla a la última muestra distinta de cero del PCM crudo: lo que tarda la voz
-vieja en
-callarse.
+`corte` pairs each step `cortar-decirtodo` or `cortar-N` with the press of the down arrow that
+follows it and measures from that key to the last sample of the raw PCM that is not zero: how long
+the old voice takes to be silent.
 
-Imprime una línea por muestra y el resumen `n=N p50_ms=X p95_ms=Y`.
+Prints a line for each sample and the summary `n=N p50_ms=X p95_ms=Y`.
 """
 
 from __future__ import annotations
@@ -29,6 +27,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from sample_statistics import percentile_range_nearest
+
 SYMBOL_TABULATOR = 0xFF09
 SYMBOL_ARROW_DOWN = 0xFF54
 # the only cut of the general script, and the ones of the script that repeats it
@@ -39,7 +39,7 @@ FRAME = struct.Struct("<ff")
 
 
 def read_steps(file_path: str) -> list[tuple[int, str]]:
-    """las horas y los nombres de los pasos, en orden."""
+    """The times and the names of the steps, in order."""
     steps = []
     for text_line in Path(file_path).read_text(encoding="utf-8").splitlines():
         parts = text_line.split(maxsplit=1)
@@ -49,7 +49,7 @@ def read_steps(file_path: str) -> list[tuple[int, str]]:
 
 
 def read_keys(file_path: str) -> list[tuple[int, int]]:
-    """por cada pulsación, `(hora monotónica, keysym)`."""
+    """For each press, `(monotonic time, keysym)`."""
     keycaps = []
     for text_line in Path(file_path).read_text(encoding="utf-8").splitlines():
         if not text_line.startswith("tecla "):
@@ -60,7 +60,7 @@ def read_keys(file_path: str) -> list[tuple[int, int]]:
 
 
 def read_segments(file_path: str) -> list[tuple[int, int]]:
-    """los tramos con señal, como `(inicio, fin)` en nanosegundos monotónicos."""
+    """The spans with signal, as `(start, end)` in monotonic nanoseconds."""
     spans = []
     for text_line in Path(file_path).read_text(encoding="utf-8").splitlines():
         if not text_line.startswith("tramo "):
@@ -77,29 +77,27 @@ def key_of_step(
     symbol: int,
     timeout_ms: int = 500,
 ) -> int | None:
-    """la primera pulsación de `simbolo` de un paso, que termina cuando empieza el siguiente."""
-    desde = steps[position][0]
+    """The first press of that symbol in a step, which ends when the next one starts."""
+    since = steps[position][0]
     upper_bound = min(
-        [desde + timeout_ms * 1_000_000, *(hour for hour, _ in steps if hour > desde)]
+        [since + timeout_ms * 1_000_000, *(hour for hour, _ in steps if hour > since)]
     )
     for hour, what in keycaps:
-        if desde <= hour < upper_bound and what == symbol:
+        if since <= hour < upper_bound and what == symbol:
             return hour
     return None
 
 
 def percentiles(samples: list[float]) -> tuple[float, float, float]:
-    """p50, p95 y el máximo de una lista de milisegundos."""
-    ordered = sorted(samples)
-    p50 = ordered[len(ordered) // 2]
-    p95 = ordered[min(len(ordered) - 1, round(0.95 * (len(ordered) - 1)))]
-    return p50, p95, ordered[-1]
+    """p50, p95 and the maximum of a list of milliseconds."""
+    p50, p95 = (percentile_range_nearest(samples, rank) for rank in (50, 95))
+    return p50, p95, max(samples)
 
 
 def where_i_am(
     steps: list[tuple[int, str]], keycaps: list[tuple[int, int]], spans: list[tuple[int, int]]
 ) -> int:
-    """tecla del atajo al primer tramo con señal de cada paso."""
+    """From the key of the shortcut to the first span with signal of each step."""
     samples = []
     for position, (_, object_name) in enumerate(steps):
         if not object_name.startswith("donde-estoy-"):
@@ -119,7 +117,7 @@ def where_i_am(
         samples.append(latency)
         print(f"paso={object_name} tecla_a_audible_ms={latency:.2f}")
     if not samples:
-        print("sin muestras")
+        print("no samples")
         return 1
     p50, p95, greatest = percentiles(samples)
     print(f"n={len(samples)} p50_ms={p50:.2f} p95_ms={p95:.2f} maximo_ms={greatest:.2f}")
@@ -127,7 +125,7 @@ def where_i_am(
 
 
 def cutoff(steps: list[tuple[int, str]], keycaps: list[tuple[int, int]], pcm: str) -> int:
-    """tecla a la última muestra con señal: lo que tarda en callarse la voz vieja."""
+    """From the key to the last sample with signal: how long the old voice takes to be silent."""
     with Path(pcm + ".inicio").open(encoding="utf-8") as hour:
         start_pcm = int(hour.readline().strip())
     cuts = [position for position, step in enumerate(steps) if CUT_STEP.fullmatch(step[1])]
@@ -143,7 +141,7 @@ def cutoff(steps: list[tuple[int, str]], keycaps: list[tuple[int, int]], pcm: st
         samples.append(latency)
         print(f"paso={object_name} tecla_a_ultima_ms={latency:.2f}")
     if not cuts:
-        print("sin pasos de corte")
+        print("no steps of a cut")
         return 1
     if len(samples) > 1:
         p50, p95, greatest = percentiles(samples)
@@ -156,20 +154,20 @@ WINDOW_BEFORE_MS = 10
 
 
 def one_cutoff(key_button: int | None, start_pcm: int, pcm: str) -> float | str:
-    """los milisegundos que tarda un corte en callar la voz, o por qué no se pudo medir."""
+    """The milliseconds that a cut takes to silence the voice, or why it was not measured."""
     if key_button is None:
         return "sin_tecla"
-    desde = round((key_button - start_pcm) * FREQUENCY / NS_PER_SECOND)
+    since = round((key_button - start_pcm) * FREQUENCY / NS_PER_SECOND)
     before = FREQUENCY * WINDOW_BEFORE_MS // 1000
-    if desde < before:
+    if since < before:
         return "sin_grabacion_previa"
     # Without a voice when the key comes, what sounds later is its answer and not a cut.
-    if not any(left_channel(pcm, desde - before, before)):
+    if not any(left_channel(pcm, since - before, before)):
         return "sin_voz_previa"
     # The old voice goes silent before the new phrase starts: the first 10 ms silence after the key
     # is searched and the last sample with signal before that gap is taken.
     last_signal, silence = None, 0
-    for item_position, sample in enumerate(left_channel(pcm, desde, FREQUENCY // 2)):
+    for item_position, sample in enumerate(left_channel(pcm, since, FREQUENCY // 2)):
         silence = 0 if sample else silence + 1
         if sample:
             last_signal = item_position
@@ -179,13 +177,13 @@ def one_cutoff(key_button: int | None, start_pcm: int, pcm: str) -> float | str:
         return "sin_silencio"
     if last_signal is None:
         return "sin_audio"
-    return (start_pcm + (desde + last_signal) * NS_PER_SECOND // FREQUENCY - key_button) / 1e6
+    return (start_pcm + (since + last_signal) * NS_PER_SECOND // FREQUENCY - key_button) / 1e6
 
 
-def left_channel(pcm: str, desde: int, pictures: int) -> list[Any]:
-    """el canal izquierdo de esos cuadros del crudo, que es estéreo f32 entrelazado."""
+def left_channel(pcm: str, since: int, pictures: int) -> list[Any]:
+    """The left channel of those frames of the raw audio, which is interleaved f32 stereo."""
     with Path(pcm).open("rb") as raw_bytes:
-        raw_bytes.seek(desde * FRAME.size)
+        raw_bytes.seek(since * FRAME.size)
         data = raw_bytes.read(pictures * FRAME.size)
     usable = len(data) - len(data) % FRAME.size
     return [left_value for left_value, _ in FRAME.iter_unpack(data[:usable])]
@@ -193,8 +191,8 @@ def left_channel(pcm: str, desde: int, pictures: int) -> list[Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("steps", metavar="pasos")
-    parser.add_argument("keycaps", metavar="teclas")
+    parser.add_argument("steps", metavar="steps")
+    parser.add_argument("keycaps", metavar="keys")
     parser.add_argument("--tramos", dest="spans")
     parser.add_argument("--pcm")
     parser.add_argument(
@@ -205,11 +203,11 @@ def main() -> int:
     keycaps = read_keys(options.keycaps)
     if options.operation_mode == "donde-estoy":
         if options.spans is None:
-            print("error: --modo donde-estoy pide --tramos", file=sys.stderr)
+            print("error: --modo donde-estoy needs --tramos", file=sys.stderr)
             return 2
         return where_i_am(steps, keycaps, read_segments(options.spans))
     if options.pcm is None:
-        print("error: --modo corte pide --pcm", file=sys.stderr)
+        print("error: --modo corte needs --pcm", file=sys.stderr)
         return 2
     return cutoff(steps, keycaps, options.pcm)
 

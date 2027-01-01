@@ -186,7 +186,7 @@ impl Writing {
 fn sender_of(outcome: &RequestFinished<'_>) -> Option<String> {
     let message = outcome.correspondence().ok()?;
     let sender = message.masthead().data_fields.sender?;
-    sender.spoken_text().ok().map(str::to_owned)
+    sender.text().ok().map(str::to_owned)
 }
 
 // Preserves the full previous text or rejects the edit before writing.
@@ -278,8 +278,8 @@ fn find_added(message: &infrastructure_dbus::MessageText<'_>, text: &str) -> Opt
         return None;
     }
     let mut body = message.message_body();
-    let uuid = body.read_string().ok()?.spoken_text().ok()?;
-    let added = body.read_string().ok()?.spoken_text().ok()?;
+    let uuid = body.read_string().ok()?.text().ok()?;
+    let added = body.read_string().ok()?.text().ok()?;
     (added == text && !uuid.is_empty() && uuid.len() <= 128 && body.remaining() == 0)
         .then(|| uuid.to_owned())
 }
@@ -303,7 +303,7 @@ mod tests {
         let has_text = bytes
             .windows(text.len())
             .any(|part| part == text.as_bytes());
-        (to.spoken_text().unwrap().to_owned(), has_text)
+        (to.text().unwrap().to_owned(), has_text)
     }
 
     // A text on its way to be put after another one.

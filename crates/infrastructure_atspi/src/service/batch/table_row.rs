@@ -19,7 +19,7 @@ use super::hyperlink::read_path;
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, role_of};
 use super::object_child::RequestObjectChild;
 use super::related_name::copy_name;
-use super::spoken_text::RequestText;
+use super::text_request::RequestText;
 
 mod parts;
 mod read_cells;

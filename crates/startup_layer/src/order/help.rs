@@ -145,6 +145,35 @@ mod tests {
         assert!(help.to_string().contains("Arranca el lector de pantalla"));
     }
 
+    // Nothing of the Spanish help is the comment of a programmer, which is in English.
+    #[test]
+    fn the_spanish_help_is_all_in_spanish() {
+        fn check(command: &Command) {
+            let about = command.get_about().into_iter();
+            let long = command.get_long_about().into_iter();
+            let options = command.get_arguments();
+            let texts =
+                options.flat_map(|arg| arg.get_help().into_iter().chain(arg.get_long_help()));
+            for text in about.chain(long).chain(texts).map(ToString::to_string) {
+                let mut words = text.split(|letter: char| !letter.is_alphabetic());
+                let english = ["the", "of", "and", "each", "this", "for", "prints", "makes"];
+                assert!(!words.any(|word| english.contains(&word)), "{text}");
+            }
+            command.get_subcommands().for_each(check);
+        }
+        let spanish = command_in(SessionLanguage::Spanish);
+        check(&spanish);
+        for (name, expected) in [
+            ("events", "imprime los eventos reales"),
+            ("tree", "arma el espejo local"),
+            ("speak-focus", "Sin esta opción se mide eSpeak"),
+        ] {
+            let args = ["blindtext", "diagnostics", name, "--help"];
+            let help = spanish.clone().try_get_matches_from(args).unwrap_err();
+            assert!(help.to_string().contains(expected), "{help}");
+        }
+    }
+
     // Every option of the diagnostics is told in English in an English session.
     #[test]
     fn every_diagnostic_option_is_translated() {
@@ -200,6 +229,10 @@ mod tests {
             (
                 ["blindtext", "diagnostics", "speak-focus", "--help"],
                 "Keep initial silence in synthesized speech.",
+            ),
+            (
+                ["blindtext", "diagnostics", "speak-focus", "--help"],
+                "The default is eSpeak, whatever voice is saved",
             ),
             (
                 ["blindtext", "diagnostics", "latency", "--help"],

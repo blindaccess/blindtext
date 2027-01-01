@@ -122,7 +122,7 @@ impl Espeak {
 
     fn admit(
         &mut self,
-        spoken_text: &str,
+        text: &str,
         precedence: Priority,
         operation_mode: ModeSynthesis,
     ) -> Result<(), ErrorEngineSpeech> {
@@ -130,8 +130,8 @@ impl Espeak {
             .last_entry
             .checked_add(1)
             .ok_or(ErrorEngineSpeech::IdentifiersExhausted)?;
-        let epoch = self.shared_value.epoch.current_item();
-        let order = Order::TextContent(OrderText::new(id, spoken_text, epoch, operation_mode)?);
+        let epoch = self.shared_value.epoch.current();
+        let order = Order::TextContent(OrderText::new(id, text, epoch, operation_mode)?);
         self.check_admission(id, precedence)?;
         let audit = self.next_review()?;
         let start_epoch = if self.last_epoch == Some(epoch) {
@@ -245,8 +245,8 @@ impl Espeak {
 impl SpeechEngine for Espeak {
     type Error = ErrorEngineSpeech;
 
-    fn launch(&mut self, spoken_text: &str, precedence: Priority) -> Result<(), Self::Error> {
-        self.admit(spoken_text, precedence, ModeSynthesis::TextContent)
+    fn launch(&mut self, text: &str, precedence: Priority) -> Result<(), Self::Error> {
+        self.admit(text, precedence, ModeSynthesis::TextContent)
     }
 
     fn cancel(&mut self) -> Result<(), Self::Error> {
@@ -455,7 +455,7 @@ mod test_suite {
         order
     }
     pub(super) fn epoch_initial() -> MarkGeneration {
-        CounterGeneration::new().current_item()
+        CounterGeneration::new().current()
     }
     pub(super) fn block_segment(id: u64, input_values: &[f32]) -> MessageText {
         block_in_epoch(id, epoch_initial(), input_values)
@@ -497,7 +497,7 @@ mod test_suite {
                 ModeSynthesis::TextContent
             )
             .unwrap()
-            .spoken_text
+            .text
             .sequence_length,
             4096
         );
@@ -780,7 +780,7 @@ mod test_suite {
             assert_eq!(
                 block_segment.samples[..3]
                     .iter()
-                    .map(|input_value| input_value.to_bits())
+                    .map(|sample| sample.to_bits())
                     .collect::<Vec<_>>(),
                 [0.25_f32, -0.5, 1.0].map(f32::to_bits)
             );
@@ -790,8 +790,8 @@ mod test_suite {
     #[test]
     fn consecutive_discards_invalidate_partial_exactly_and_preserve_neighbors() {
         let (mut engine, mut orders, mut pcm) = scenario(4);
-        for spoken_text in ["previo", "fallido", "otro fallido", "posterior"] {
-            engine.launch(spoken_text, Priority::Enqueue).unwrap();
+        for text in ["previo", "fallido", "otro fallido", "posterior"] {
+            engine.launch(text, Priority::Enqueue).unwrap();
             let _ = receive_text(&mut orders);
         }
         pcm.transmit_message(block_segment(1, &[0.1])).unwrap();
@@ -837,8 +837,8 @@ mod test_suite {
     #[test]
     fn discard_does_not_invalidate_previous_announcement_pcm() {
         let (mut engine, mut orders, mut pcm) = scenario(2);
-        for spoken_text in ["previo", "fallido"] {
-            engine.launch(spoken_text, Priority::Enqueue).unwrap();
+        for text in ["previo", "fallido"] {
+            engine.launch(text, Priority::Enqueue).unwrap();
             let _ = receive_text(&mut orders);
         }
         pcm.transmit_message(block_segment(1, &[0.25])).unwrap();
@@ -906,7 +906,7 @@ mod test_suite {
         assert!(
             destination
                 .iter()
-                .all(|input_value| input_value.to_bits() == 9.0_f32.to_bits())
+                .all(|sample| sample.to_bits() == 9.0_f32.to_bits())
         );
         assert!(matches!(
             engine.launch("dos", Priority::Enqueue),
@@ -989,7 +989,41 @@ mod test_suite {
             Duration::from_secs(2)
         ));
         assert!(current_status.error().is_none());
+        // an order that was cut before is not even offered, so nobody waits for room
+        assert_eq!(current_status.full_sends.load(Ordering::Acquire), 0);
     }
+
+    // The cut that comes while the block waits for room ends the wait, long before its limit.
+    #[test]
+    fn a_cut_ends_the_wait_for_room() {
+        let (mut producer, _consumer) = create_ring(1).unwrap();
+        producer
+            .transmit_message(MessageText::End(1, epoch_initial()))
+            .unwrap();
+        let current_status = Shared::default();
+        let limit = Duration::from_secs(20);
+        let start = Instant::now();
+        thread::scope(|context_extent| {
+            let work = context_extent.spawn(|| {
+                let order = (2, epoch_initial());
+                let block = block_segment(2, &[0.25]);
+                send_pcm(&mut producer, block, order, &current_status, limit)
+            });
+            while current_status.full_sends.load(Ordering::Acquire) == 0 {
+                assert!(start.elapsed() < limit, "the block was never refused");
+                thread::yield_now();
+            }
+            let cut = Cutoff {
+                until: 2,
+                preserve: 0,
+            };
+            current_status.publish_value(&cut, 2);
+            work.thread().unpark();
+            assert!(!work.join().unwrap());
+        });
+        assert!(start.elapsed() < limit && current_status.error().is_none());
+    }
+
     #[test]
     fn external_cutoff_discards_partial_queue_and_end_without_reviving() {
         let (mut engine, mut orders, mut pcm) = scenario(4);
@@ -1101,6 +1135,28 @@ mod test_suite {
         (submission, setting)
     }
 
+    // Let the worker process the next setting with an engine that refuses it and goes on well.
+    fn refuse_setting(
+        orders: &mut Consumer<Order>,
+        send_failure: &mut Producer<FailureOrder>,
+        shared: &Shared,
+    ) {
+        let refuse = |(): &mut (), _| {
+            Err(ErrorEspeak::State {
+                operation: "tono",
+                current_status: 22,
+            })
+        };
+        let request = receive_setting(orders);
+        worker::process_setting(
+            &mut (),
+            (refuse, |(), error| Ok(error)),
+            request,
+            send_failure,
+            shared,
+        );
+    }
+
     #[test]
     fn settings_share_fifo_with_text_and_independent_sequences() {
         let (mut engine, mut orders, _pcm) = scenario(4);
@@ -1147,8 +1203,8 @@ mod test_suite {
         engine.launch("anterior", Priority::Enqueue).unwrap();
         let submission = engine.adjust(SettingEspeak::tone(40).unwrap()).unwrap();
         engine.control().cut_off().unwrap();
-        let spoken_text = receive_text(&mut orders);
-        assert!(!engine.shared_value.current_state(spoken_text.epoch));
+        let order = receive_text(&mut orders);
+        assert!(!engine.shared_value.current_state(order.epoch));
         let (received_message, setting) = receive_setting(&mut orders);
         assert_eq!(received_message, submission);
         assert!(
@@ -1167,21 +1223,15 @@ mod test_suite {
     fn failed_setting_is_not_confirmed_by_later_success() {
         let (mut engine, mut orders, _pcm) = scenario(2);
         let unsuccessful_attempt = engine.adjust(SettingEspeak::tone(61).unwrap()).unwrap();
-        let (received_message, setting) = receive_setting(&mut orders);
-        assert!(
-            apply_setting(received_message, setting, &engine.shared_value, |_| {
-                Err(ErrorEspeak::State {
-                    operation: "tono",
-                    current_status: 22,
-                })
-            })
-            .is_err()
-        );
-        engine
-            .shared_value
-            .setting(unsuccessful_attempt)
-            .current_status
-            .store(SETTING_FAILED, Ordering::Release);
+        let (mut send_failure, mut failures) = create_ring(2).unwrap();
+        refuse_setting(&mut orders, &mut send_failure, &engine.shared_value);
+        // the cause is told once
+        assert!(matches!(
+            failures.receive(),
+            Reading::Element(FailureOrder::Setting { submission, .. })
+                if submission == unsuccessful_attempt
+        ));
+        assert!(matches!(failures.receive(), Reading::Blank));
         let good = engine.adjust(SettingEspeak::tone(62).unwrap()).unwrap();
         let (received_message, setting) = receive_setting(&mut orders);
         apply_setting(received_message, setting, &engine.shared_value, |_| Ok(())).unwrap();
@@ -1194,8 +1244,8 @@ mod test_suite {
     #[test]
     fn announcement_causes_replace_discard_without_hiding_prior_timeout() {
         let (mut engine, mut orders, mut pcm) = scenario(3);
-        for spoken_text in ["timeout", "error c", "siguiente"] {
-            engine.launch(spoken_text, Priority::Enqueue).unwrap();
+        for text in ["timeout", "error c", "siguiente"] {
+            engine.launch(text, Priority::Enqueue).unwrap();
             let _ = receive_text(&mut orders);
         }
         let (mut send_failure, failures) = create_ring(6).unwrap();
@@ -1251,23 +1301,7 @@ mod test_suite {
         engine.failures = failures;
         let setting = SettingEspeak::tone(61).unwrap();
         let submission = engine.adjust(setting).unwrap();
-        let _ = receive_setting(&mut orders);
-        engine
-            .shared_value
-            .setting(submission)
-            .current_status
-            .store(SETTING_FAILED, Ordering::Release);
-        publish_failure(
-            &mut send_failure,
-            FailureOrder::Setting {
-                submission,
-                source_object: ErrorEspeak::State {
-                    operation: "tono",
-                    current_status: 22,
-                },
-            },
-            &engine.shared_value,
-        );
+        refuse_setting(&mut orders, &mut send_failure, &engine.shared_value);
         assert!(matches!(
             engine.adjust(setting),
             Err(ErrorEngineSpeech::QueueFull)
@@ -1293,8 +1327,8 @@ mod test_suite {
     #[test]
     fn terminal_recovery_preserves_valid_prefix_without_discard_notice() {
         let (mut engine, mut orders, mut pcm) = scenario(2);
-        for spoken_text in ["previo valido", "fallido"] {
-            engine.launch(spoken_text, Priority::Enqueue).unwrap();
+        for text in ["previo valido", "fallido"] {
+            engine.launch(text, Priority::Enqueue).unwrap();
             let _ = receive_text(&mut orders);
         }
         pcm.transmit_message(block_segment(1, &[0.25, 0.5]))
@@ -1318,7 +1352,7 @@ mod test_suite {
         assert_eq!(
             destination[..3]
                 .iter()
-                .map(|input_value| input_value.to_bits())
+                .map(|sample| sample.to_bits())
                 .collect::<Vec<_>>(),
             [0.25_f32, 0.5, 9.0].map(f32::to_bits)
         );
@@ -1342,24 +1376,8 @@ mod test_suite {
         orders: &mut Consumer<Order>,
         send_failure: &mut Producer<FailureOrder>,
     ) {
-        let submission = engine.adjust(SettingEspeak::tone(61).unwrap()).unwrap();
-        let _ = receive_setting(orders);
-        engine
-            .shared_value
-            .setting(submission)
-            .current_status
-            .store(SETTING_FAILED, Ordering::Release);
-        publish_failure(
-            send_failure,
-            FailureOrder::Setting {
-                submission,
-                source_object: ErrorEspeak::State {
-                    operation: "tono",
-                    current_status: 22,
-                },
-            },
-            &engine.shared_value,
-        );
+        engine.adjust(SettingEspeak::tone(61).unwrap()).unwrap();
+        refuse_setting(orders, send_failure, &engine.shared_value);
     }
 
     #[test]
@@ -1368,8 +1386,8 @@ mod test_suite {
         let (mut send_failure, failures) = create_ring(6).unwrap();
         engine.failures = failures;
         fail_a_setting(&mut engine, &mut orders, &mut send_failure);
-        for spoken_text in ["timeout previo", "motor terminal"] {
-            engine.launch(spoken_text, Priority::Enqueue).unwrap();
+        for text in ["timeout previo", "motor terminal"] {
+            engine.launch(text, Priority::Enqueue).unwrap();
             let _ = receive_text(&mut orders);
         }
         for id in [1, 2] {
@@ -1407,7 +1425,7 @@ mod test_suite {
         assert!(
             destination
                 .iter()
-                .all(|input_value| input_value.to_bits() == 9.0_f32.to_bits())
+                .all(|sample| sample.to_bits() == 9.0_f32.to_bits())
         );
     }
 
@@ -1497,18 +1515,18 @@ mod test_suite {
         let (mut engine, mut orders, _pcm) = scenario(3);
         engine.launch("texto", Priority::Enqueue).unwrap();
         engine.start_key("Return", Priority::Enqueue).unwrap();
-        let spoken_text = receive_text(&mut orders);
+        let text_order = receive_text(&mut orders);
         let key_button = receive_text(&mut orders);
-        assert_eq!((spoken_text.id, key_button.id), (1, 2));
-        assert_eq!(spoken_text.operation_mode, ModeSynthesis::TextContent);
+        assert_eq!((text_order.id, key_button.id), (1, 2));
+        assert_eq!(text_order.operation_mode, ModeSynthesis::TextContent);
         assert_eq!(key_button.operation_mode, ModeSynthesis::Key);
         assert_eq!(
-            &key_button.spoken_text.bytes[..key_button.spoken_text.sequence_length],
+            &key_button.text.bytes[..key_button.text.sequence_length],
             b"Return"
         );
-        assert_eq!(spoken_text.epoch, key_button.epoch);
+        assert_eq!(text_order.epoch, key_button.epoch);
         engine.control().cut_off().unwrap();
-        assert!(!engine.shared_value.current_state(spoken_text.epoch));
+        assert!(!engine.shared_value.current_state(text_order.epoch));
         assert!(!engine.shared_value.current_state(key_button.epoch));
         engine.start_key("a", Priority::Removal).unwrap();
         let new_instance = receive_text(&mut orders);
@@ -1591,7 +1609,7 @@ mod test_suite {
             Err(ErrorPhonemes::TextWithNul)
         ));
         let id = engine.request_phonemes("hola", deadline).unwrap();
-        assert_eq!(id.input_value(), 1);
+        assert_eq!(id.number(), 1);
         assert!(matches!(
             engine.request_phonemes("otra", deadline),
             Err(ErrorPhonemes::Busy)
@@ -1722,12 +1740,12 @@ mod test_suite {
         assert_eq!(engine.last_entry, 1);
         let order = receive_text(&mut orders);
         assert_eq!(order.id, 1);
-        assert_eq!(order.spoken_text.sequence_length, 4096);
+        assert_eq!(order.text.sequence_length, 4096);
         assert_eq!(
             order.operation_mode,
             ModeSynthesis::Spelling(domain::SpellingMode::Ordinary)
         );
-        assert_eq!(order.epoch, engine.shared_value.epoch.current_item());
+        assert_eq!(order.epoch, engine.shared_value.epoch.current());
         assert!(matches!(orders.receive(), Reading::Blank));
     }
 
@@ -1735,11 +1753,11 @@ mod test_suite {
     fn rejected_spelling_does_not_cut_previous_command() {
         let (mut engine, _commands, _pcm) = scenario(1);
         engine.launch("anterior", Priority::Enqueue).unwrap();
-        for spoken_text in ["a\0b", &"a".repeat(4097), "a"] {
+        for text in ["a\0b", &"a".repeat(4097), "a"] {
             assert!(
                 start_spelling(
                     &mut engine,
-                    spoken_text,
+                    text,
                     Priority::Interrupt,
                     domain::SpellingMode::Ordinary
                 )
@@ -1750,14 +1768,8 @@ mod test_suite {
             assert!(!engine.shared_value.cancelled_request(1));
         }
     }
-    fn admit_spelling_ordinary(engine: &mut Espeak, spoken_text: &str, precedence: Priority) {
-        start_spelling(
-            engine,
-            spoken_text,
-            precedence,
-            domain::SpellingMode::Ordinary,
-        )
-        .unwrap();
+    fn admit_spelling_ordinary(engine: &mut Espeak, text: &str, precedence: Priority) {
+        start_spelling(engine, text, precedence, domain::SpellingMode::Ordinary).unwrap();
     }
 
     #[test]
@@ -1770,7 +1782,7 @@ mod test_suite {
         assert!(!engine.shared_value.cancelled_request(1));
         assert!(engine.shared_value.cancelled_request(2));
         assert!(!engine.shared_value.cancelled_request(3));
-        check_commands_spelling(&mut orders, engine.shared_value.epoch.current_item());
+        check_commands_spelling(&mut orders, engine.shared_value.epoch.current());
         pcm.transmit_message(block_segment(1, &[0.1])).unwrap();
         pcm.transmit_message(block_segment(2, &[0.2])).unwrap();
         pcm.transmit_message(block_segment(3, &[0.3])).unwrap();
@@ -1803,7 +1815,7 @@ mod test_suite {
         assert!(engine.shared_value.cancelled_request(1));
         assert!(engine.shared_value.cancelled_request(2));
         assert!(!engine.shared_value.cancelled_request(3));
-        check_commands_spelling(&mut orders, engine.shared_value.epoch.current_item());
+        check_commands_spelling(&mut orders, engine.shared_value.epoch.current());
         pcm.transmit_message(block_segment(1, &[0.4])).unwrap();
         pcm.transmit_message(block_segment(2, &[0.5])).unwrap();
         pcm.transmit_message(block_segment(3, &[0.75])).unwrap();
@@ -1829,10 +1841,7 @@ mod test_suite {
                     order.operation_mode,
                     ModeSynthesis::Spelling(domain::SpellingMode::Ordinary)
                 );
-                assert_eq!(
-                    &order.spoken_text.bytes[..order.spoken_text.sequence_length],
-                    b"abc"
-                );
+                assert_eq!(&order.text.bytes[..order.text.sequence_length], b"abc");
             }
         }
         assert!(matches!(orders.receive(), Reading::Blank));

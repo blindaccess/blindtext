@@ -133,7 +133,7 @@ impl ServiceMirror {
             .masthead()
             .data_fields
             .sender
-            .and_then(|r| r.spoken_text().ok())
+            .and_then(|r| r.text().ok())
         {
             self.detect_application(bus, effect == Effect::CacheList);
         }

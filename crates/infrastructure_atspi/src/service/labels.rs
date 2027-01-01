@@ -15,8 +15,8 @@ struct Input {
 }
 
 /// the text, if it carries anything besides spaces.
-fn with_text(spoken_text: Option<&str>) -> Option<&str> {
-    spoken_text.filter(|t| !t.trim().is_empty())
+fn with_text(text: Option<&str>) -> Option<&str> {
+    text.filter(|t| !t.trim().is_empty())
 }
 
 /// the labels of the incorporated applications.
@@ -76,7 +76,7 @@ impl super::ServiceMirror {
     ) {
         let object_name = self
             .mirror
-            .id_of(&summary.bus, &application_layer.file_path)
+            .id_of(&summary.bus, &application_layer.path)
             .and_then(|id| self.mirror.accessible_object(id))
             .and_then(|accessible_object| accessible_object.object_name);
         self.labels.note(

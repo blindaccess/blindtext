@@ -18,17 +18,36 @@ saved=$(mktemp -d) || exit 1
 [ ! -e "$rule" ] || cp -p "$rule" "$saved/rule" || exit 1
 [ ! -e "$rule_note" ] || cp -p "$rule_note" "$saved/note" || exit 1
 permitted=0
+# Take a step of the end, and remember the ones that failed.
+unfinished=
+undo() { # WHAT COMMAND...
+    undone=$1; shift
+    "$@" || unfinished="$unfinished
+  $undone"
+}
+# Put a file back from its copy, or take it away if there was none.
+restore() { # COPY FILE
+    if [ -e "$1" ]; then cp -p -- "$1" "$2"; else rm -f -- "$2"; fi
+}
+# Every step is taken, and a computer that is not as it was before is a failure of the check.
 finish() {
-    [ "$permitted" -eq 0 ] || rm -f -- /etc/sudoers.d/blindtext-check
+    status=$?
+    [ "$permitted" -eq 0 ] || undo "the permission of $account in $permit" rm -f -- "$permit"
     # the rule of the keyboard and its note stay as they were
-    if [ -e "$saved/note" ]; then cp -p "$saved/note" "$rule_note"; else rm -f -- /var/lib/blindtext/keyboard-rule; fi
-    if [ -e "$saved/rule" ]; then cp -p "$saved/rule" "$rule"; else rm -f -- /etc/udev/rules.d/90-blindtext-input.rules; fi
-    udevadm control --reload-rules
+    undo "the note $rule_note" restore "$saved/note" "$rule_note"
+    undo "the rule $rule" restore "$saved/rule" "$rule"
+    undo "the rules in use" udevadm control --reload-rules
     loginctl disable-linger "$account"
     loginctl terminate-user "$account" 2>/dev/null
     sleep 2; pkill -KILL -u "$account"; sleep 1
-    userdel -r "$account" 2>/dev/null
-    rmdir -- "$place"
+    undo "the account $account" userdel -r "$account" 2>/dev/null
+    undo "the folder $place" rmdir -- "$place"
+    if [ -n "$unfinished" ]; then
+        printf 'This was not put back:%s\nThe copies of before are in %s\n' "$unfinished" "$saved" >&2
+        exit 1
+    fi
+    rm -rf -- "${saved:?}"
+    exit "$status"
 }
 # A folder of an old account with this name is not touched.
 place=$(mktemp -d /home/blindtext-check.XXXXXX) && chmod 755 "$place" || exit 1

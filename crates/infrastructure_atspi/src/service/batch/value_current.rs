@@ -37,8 +37,8 @@ pub(super) fn fetch_value(correspondence: &MessageText<'_>) -> Option<f64> {
         return None;
     }
     let mut body = correspondence.message_body();
-    let input_value = read_property_org_a11y_atspi_value_current_value(&mut body).ok()??;
-    (body.remaining() == 0 && input_value.is_finite()).then_some(input_value)
+    let value = read_property_org_a11y_atspi_value_current_value(&mut body).ok()??;
+    (body.remaining() == 0 && value.is_finite()).then_some(value)
 }
 
 impl ValueQueries for ServiceMirror {
@@ -64,7 +64,7 @@ impl ValueQueries for ServiceMirror {
         Ok(
             match self.advance_individual(&mut request.0, fetch_value)? {
                 EndIndividual::InProgress => Reply::Pending,
-                EndIndividual::Response(Some(input_value)) => Reply::Ready(input_value),
+                EndIndividual::Response(Some(value)) => Reply::Ready(value),
                 EndIndividual::Response(None) | EndIndividual::Unsuccessful => Reply::Unavailable,
             },
         )
@@ -113,25 +113,27 @@ mod test_suite {
 
     #[test]
     fn accepts_only_finite_f64() {
-        for input_value in [0.0, -3.5, f64::INFINITY, f64::NAN] {
-            let bytes = response(b"d", |e| e.write_double(input_value).unwrap());
+        for number in [0.0, -3.5, f64::INFINITY, f64::NAN] {
+            let bytes = response(b"d", |e| e.write_double(number).unwrap());
             let correspondence = MessageText::decode_message(&bytes).unwrap();
             assert_eq!(
                 fetch_value(&correspondence),
-                input_value.is_finite().then_some(input_value)
+                number.is_finite().then_some(number)
             );
         }
-        // a number with something after it is not the answer to this question
-        let bytes = answer("vi", None, |body| {
-            body.open_variant(TypeUnique::new(b"d").unwrap()).unwrap();
-            body.write_double(0.5).unwrap();
-            body.close_variant();
-            body.write_i32(1).unwrap();
-        });
-        assert_eq!(
-            fetch_value(&MessageText::decode_message(&bytes).unwrap()),
-            None
-        );
+        // a number with something after it that its signature does not tell is not an answer
+        for (is_followed, expected) in [(true, None), (false, Some(0.5))] {
+            let bytes = answer("v", None, |body| {
+                body.open_variant(TypeUnique::new(b"d").unwrap()).unwrap();
+                body.write_double(0.5).unwrap();
+                body.close_variant();
+                if is_followed {
+                    body.write_i32(1).unwrap();
+                }
+            });
+            let message = MessageText::decode_message(&bytes).unwrap();
+            assert_eq!(fetch_value(&message), expected);
+        }
         let bytes = response(b"i", |e| e.write_i32(0).unwrap());
         assert_eq!(
             fetch_value(&MessageText::decode_message(&bytes).unwrap()),

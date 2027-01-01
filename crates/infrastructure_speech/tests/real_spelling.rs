@@ -37,8 +37,8 @@ fn real_spelling_and_recovery() {
     priorities(&mut engine);
 }
 
-fn launch(engine: &mut Espeak, spoken_text: &str, precedence: Priority) {
-    start_spelling(engine, spoken_text, precedence, SpellingMode::Ordinary).unwrap();
+fn launch(engine: &mut Espeak, text: &str, precedence: Priority) {
+    start_spelling(engine, text, precedence, SpellingMode::Ordinary).unwrap();
 }
 
 fn ordinary_and_empty(engine: &mut Espeak) {

@@ -188,21 +188,21 @@ impl Default for NormalizationOptions<'_> {
 /// Propagates the writer's first error. A written prefix may remain: the consumer should publish
 /// the destination only after receiving `Ok(())`.
 pub fn normalize(
-    spoken_text: &str,
+    text: &str,
     options: NormalizationOptions<'_>,
     destination: &mut impl Write,
 ) -> fmt::Result {
     match options.contents_value {
-        ContentKind::DirectoryPath => return write_path(spoken_text, destination),
-        ContentKind::Mail => return write_mail(spoken_text, destination),
-        ContentKind::Url => return write_url(spoken_text, destination),
+        ContentKind::DirectoryPath => return write_path(text, destination),
+        ContentKind::Mail => return write_mail(text, destination),
+        ContentKind::Url => return write_url(text, destination),
         ContentKind::TextContent => {}
     }
     // Fast path: simple text is copied as is, without tokens or searches.
-    if route_fast::is_text_simple(spoken_text, &options) {
-        return destination.write_str(spoken_text);
+    if route_fast::is_text_simple(text, &options) {
+        return destination.write_str(text);
     }
-    normalize_text(spoken_text, options, destination)
+    normalize_text(text, options, destination)
 }
 
 /// Prepares application text for the reader's speech engine.
@@ -225,7 +225,7 @@ pub fn write_reader_text(
 /// The full path walks tokens, formats, symbols and dictionaries. It is separate from the fast
 /// path, and the tests call it directly to compare the two outputs.
 pub(crate) fn normalize_text(
-    spoken_text: &str,
+    text: &str,
     options: NormalizationOptions<'_>,
     destination: &mut impl Write,
 ) -> fmt::Result {
@@ -235,7 +235,7 @@ pub(crate) fn normalize_text(
         last_space: false,
         separate: false,
     };
-    spans::author(spoken_text, options, &mut output_result)
+    spans::author(text, options, &mut output_result)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -350,20 +350,20 @@ struct Output<'a, W> {
 }
 
 impl<W: Write> Write for Output<'_, W> {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
-        if spoken_text.is_empty() {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if text.is_empty() {
             return Ok(());
         }
         if self.separate
             && self.there_is_text
             && !self.last_space
-            && !spoken_text.starts_with(char::is_whitespace)
+            && !text.starts_with(char::is_whitespace)
         {
             self.destination.write_char(' ')?;
         }
-        self.destination.write_str(spoken_text)?;
+        self.destination.write_str(text)?;
         self.there_is_text = true;
-        self.last_space = spoken_text.ends_with(char::is_whitespace);
+        self.last_space = text.ends_with(char::is_whitespace);
         self.separate = false;
         Ok(())
     }
@@ -374,7 +374,7 @@ impl<W: Write> Write for Output<'_, W> {
 mod test_suite {
     use super::*;
 
-    fn spoken_text(input_entry: &str, options: NormalizationOptions<'_>) -> String {
+    fn normalized(input_entry: &str, options: NormalizationOptions<'_>) -> String {
         let mut outcome = String::new();
         normalize(input_entry, options, &mut outcome).unwrap();
         outcome
@@ -383,14 +383,14 @@ mod test_suite {
     #[test]
     fn sentence_corpus_covers_dates_times_numbers_and_abbreviations() {
         assert_eq!(
-            spoken_text(
+            normalized(
                 "el dr. recibió 21 informes el 02/11/2026 a las 09:07.",
                 NormalizationOptions::default()
             ),
             "el doctor recibió veintiún informes el dos de noviembre de dos mil veintiséis a las nueve horas, siete minutos."
         );
         assert_eq!(
-            spoken_text(
+            normalized(
                 "el 21º llegó el 2024-02-29; aprox. 100 personas.",
                 NormalizationOptions::default()
             ),
@@ -401,7 +401,7 @@ mod test_suite {
     #[test]
     fn feminine_ordinal_respects_range_punctuation_and_dictionary() {
         assert_eq!(
-            spoken_text(
+            normalized(
                 "1ª 3ª 21ª, 999ª 0ª 1000ª 10000ª 21º",
                 NormalizationOptions::default()
             ),
@@ -413,7 +413,7 @@ mod test_suite {
         }];
         let dictionary = PronunciationDictionary::new(&entries);
         assert_eq!(
-            spoken_text(
+            normalized(
                 "1ª (1ª)",
                 NormalizationOptions {
                     dictionary_global: &dictionary,
@@ -427,31 +427,31 @@ mod test_suite {
     #[test]
     fn abbreviated_ordinals_preserve_boundaries_and_context() {
         assert_eq!(
-            spoken_text(
+            normalized(
                 "1.ª 3.º 21.ª 1248.º 2001.ª",
                 NormalizationOptions::default()
             ),
             "primera tercero vigésima primera milésimo ducentésimo cuadragésimo octavo dosmilésima primera"
         );
         assert_eq!(
-            spoken_text(
+            normalized(
                 "1.ª casa 3.º capítulo 3.º,",
                 NormalizationOptions::default()
             ),
             "primera casa tercero capítulo tercero,"
         );
         assert_eq!(
-            spoken_text("1000001.ª", NormalizationOptions::default()),
+            normalized("1000001.ª", NormalizationOptions::default()),
             "millonésima primera"
         );
         for input_entry in ["1.23", ".º", "a1.º", "18446744073709551616.ª", "1.5m"] {
             assert_eq!(
-                spoken_text(input_entry, NormalizationOptions::default()),
+                normalized(input_entry, NormalizationOptions::default()),
                 input_entry
             );
         }
         assert_eq!(
-            spoken_text("1kg.", NormalizationOptions::default()),
+            normalized("1kg.", NormalizationOptions::default()),
             "un kilogramo."
         );
     }
@@ -460,7 +460,7 @@ mod test_suite {
     fn apocopated_ordinals_require_explicit_masculine_context() {
         let options = NormalizationOptions::default();
         assert_eq!(
-            spoken_text("El 1.er piso y el 3.er informe.", options),
+            normalized("El 1.er piso y el 3.er informe.", options),
             "El primer piso y el tercer informe."
         );
         for input_entry in [
@@ -477,7 +477,7 @@ mod test_suite {
             "1.3.er piso",
         ] {
             assert_eq!(
-                spoken_text(input_entry, options),
+                normalized(input_entry, options),
                 input_entry,
                 "{input_entry:?}"
             );
@@ -486,20 +486,20 @@ mod test_suite {
             nouns_feminine: &["piso"],
             ..options
         };
-        assert_eq!(spoken_text("1.er piso", options), "1.er piso");
+        assert_eq!(normalized("1.er piso", options), "1.er piso");
     }
 
     #[test]
     fn normalizes_amounts_only_in_words_and_preserves_outer_signs() {
         assert_eq!(
-            spoken_text(
+            normalized(
                 "USD21,50 ARS1 EUR1000000 (USD1,00)",
                 NormalizationOptions::default()
             ),
             "veintiún dólares estadounidenses con cincuenta centavos un peso argentino un millón de euros (un dólar estadounidense con cero centavos)"
         );
         assert_eq!(
-            spoken_text(
+            normalized(
                 "USD21,50",
                 NormalizationOptions {
                     numbers: NumberStyle::Digits,
@@ -515,14 +515,14 @@ mod test_suite {
         let anticipated = "veintiún dólares estadounidenses con cincuenta centavos";
         for input_entry in ["USD21,50.", "USD21.50."] {
             assert_eq!(
-                spoken_text(input_entry, NormalizationOptions::default()),
+                normalized(input_entry, NormalizationOptions::default()),
                 format!("{anticipated}."),
                 "entrada: {input_entry}"
             );
         }
 
         assert_eq!(
-            spoken_text(
+            normalized(
                 "USD21,50.",
                 NormalizationOptions {
                     score: PunctuationLevel::Several,
@@ -540,7 +540,7 @@ mod test_suite {
             pronunciation: "importe del usuario",
         }]);
         assert_eq!(
-            spoken_text(
+            normalized(
                 "USD1",
                 NormalizationOptions {
                     dictionary_global: &dictionary,
@@ -550,7 +550,7 @@ mod test_suite {
             "importe del usuario"
         );
         assert_eq!(
-            spoken_text(
+            normalized(
                 "USD1",
                 NormalizationOptions {
                     contents_value: ContentKind::Url,
@@ -560,7 +560,7 @@ mod test_suite {
             "USD1"
         );
         assert_eq!(
-            spoken_text(
+            normalized(
                 "USD1",
                 NormalizationOptions {
                     contents_value: ContentKind::DirectoryPath,
@@ -570,7 +570,7 @@ mod test_suite {
             "USD1"
         );
         assert_eq!(
-            spoken_text(
+            normalized(
                 "USD1",
                 NormalizationOptions {
                     contents_value: ContentKind::Mail,
@@ -585,7 +585,7 @@ mod test_suite {
     fn preserves_ambiguous_or_noncanonical_amounts() {
         let input_entry = "$100,001USD USD01 USD1.234 USD1,2";
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             input_entry
         );
     }
@@ -595,7 +595,7 @@ mod test_suite {
     fn expands_percentages_and_per_mille() {
         let input_entry = "Batería (21%). Volumen -1,05\u{202f}% y 1‰. 3.2% 05% /a%20";
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             "Batería (veintiuno por ciento). Volumen menos uno coma cero cinco\u{202f}por ciento y uno por mil. 3.2% 05% /a%20"
         );
     }
@@ -604,7 +604,7 @@ mod test_suite {
     fn preserves_unsupported_formats_and_overflows_without_expanding_prefixes() {
         let input_entry = "1.2.3 127.0.0.1 3,14 31/02/2026 25:70 18446744073709551616º 999999999999999999999999º 9223372036854775808 -9223372036854775809 foo2.3 a@b.org /tmp/v2.3";
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             input_entry
         );
     }
@@ -620,20 +620,20 @@ mod test_suite {
             },
         ] {
             assert_eq!(
-                spoken_text("−21 ventanas (−007) −9223372036854775808", options),
-                spoken_text("-21 ventanas (-007) -9223372036854775808", options)
+                normalized("−21 ventanas (−007) −9223372036854775808", options),
+                normalized("-21 ventanas (-007) -9223372036854775808", options)
             );
         }
         let options = NormalizationOptions::default();
         assert_eq!(
-            spoken_text(
+            normalized(
                 "−21 ventanas; −1W y −3,50 W; −1EUR, EUR−1 y −1 EUR.",
                 options
             ),
             "menos veintiuna ventanas; menos un vatio y menos tres coma cinco cero vatios; menos un euro, menos un euro y menos un euro."
         );
         for input in ["−9223372036854775809", "−−21", "−1.2.3", "−01W", "−1,2EUR"] {
-            assert_eq!(spoken_text(input, options), input);
+            assert_eq!(normalized(input, options), input);
         }
     }
 
@@ -657,7 +657,7 @@ mod test_suite {
             ),
         ] {
             assert_eq!(
-                spoken_text(
+                normalized(
                     input_entry,
                     NormalizationOptions {
                         contents_value,
@@ -673,7 +673,7 @@ mod test_suite {
     fn optional_identifiers_preserve_acronyms_unicode_and_digits() {
         let input_entry = "mañanaTarde_XMLParser_v2";
         assert_eq!(
-            spoken_text(
+            normalized(
                 input_entry,
                 NormalizationOptions {
                     separate_identifiers: true,
@@ -683,7 +683,7 @@ mod test_suite {
             "mañana Tarde _ XML Parser _ v 2"
         );
         assert_eq!(
-            spoken_text(
+            normalized(
                 input_entry,
                 NormalizationOptions {
                     separate_identifiers: true,
@@ -729,7 +729,7 @@ mod test_suite {
             ..NormalizationOptions::default()
         };
         assert_eq!(
-            spoken_text("blindtext, 21 silencio BLINDTEXT", options),
+            normalized("blindtext, 21 silencio BLINDTEXT", options),
             "21 app, número especial  BLINDTEXT"
         );
     }
@@ -775,20 +775,20 @@ mod test_suite {
             ..NormalizationOptions::default()
         };
         assert_eq!(
-            spoken_text("hola! silencio!", options),
+            normalized("hola! silencio!", options),
             "aplicación completo "
         );
-        assert_eq!(spoken_text("HOLA!", options), "HOLA exclamación");
+        assert_eq!(normalized("HOLA!", options), "HOLA exclamación");
     }
 
     #[test]
     fn names_or_preserves_symbols_using_catalog() {
         assert_eq!(
-            spoken_text("hola,mundo; 🦀 λ §", NormalizationOptions::default()),
+            normalized("hola,mundo; 🦀 λ §", NormalizationOptions::default()),
             "hola,mundo; cangrejo λ §"
         );
         assert_eq!(
-            spoken_text(
+            normalized(
                 "hola,mundo; 🦀 λ §",
                 NormalizationOptions {
                     score: PunctuationLevel::Several,
@@ -798,7 +798,7 @@ mod test_suite {
             "hola coma mundo; cangrejo λ §"
         );
         assert_eq!(
-            spoken_text(
+            normalized(
                 "¿sí?",
                 NormalizationOptions {
                     score: PunctuationLevel::Everyone,
@@ -814,12 +814,12 @@ mod test_suite {
         for (symbol, object_name, _) in crate::symbols_mathematical::CATALOG {
             let input_entry = symbol.to_string();
             assert_eq!(
-                spoken_text(&input_entry, NormalizationOptions::default()),
+                normalized(&input_entry, NormalizationOptions::default()),
                 input_entry
             );
             for score in [PunctuationLevel::Several, PunctuationLevel::TheMajority] {
                 assert_eq!(
-                    spoken_text(
+                    normalized(
                         &input_entry,
                         NormalizationOptions {
                             score,
@@ -830,7 +830,7 @@ mod test_suite {
                 );
             }
             assert_eq!(
-                spoken_text(
+                normalized(
                     &input_entry,
                     NormalizationOptions {
                         score: PunctuationLevel::Everyone,
@@ -844,14 +844,14 @@ mod test_suite {
             score: PunctuationLevel::Everyone,
             ..NormalizationOptions::default()
         };
-        assert_eq!(spoken_text("2×3", everyone), "2×3");
-        assert_eq!(spoken_text("1,5", everyone), "1,5");
+        assert_eq!(normalized("2×3", everyone), "2×3");
+        assert_eq!(normalized("1,5", everyone), "1,5");
     }
 
     #[test]
     fn i64_digits_and_boundaries_follow_style() {
         assert_eq!(
-            spoken_text(
+            normalized(
                 "-21 +07",
                 NormalizationOptions {
                     numbers: NumberStyle::Digits,
@@ -864,7 +864,7 @@ mod test_suite {
             let mut anticipated = String::new();
             write_cardinal(number, &mut anticipated).unwrap();
             assert_eq!(
-                spoken_text(&number.to_string(), NormalizationOptions::default()),
+                normalized(&number.to_string(), NormalizationOptions::default()),
                 anticipated
             );
         }
@@ -873,10 +873,10 @@ mod test_suite {
     #[test]
     fn preserves_unicode_spaces_and_out_of_catalog_text() {
         assert_eq!(
-            spoken_text("árbol\tλ\n🦀\u{2003}𐍈", NormalizationOptions::default()),
+            normalized("árbol\tλ\n🦀\u{2003}𐍈", NormalizationOptions::default()),
             "árbol\tλ\ncangrejo\u{2003}𐍈"
         );
-        assert_eq!(spoken_text("", NormalizationOptions::default()), "");
+        assert_eq!(normalized("", NormalizationOptions::default()), "");
     }
 
     #[test]
@@ -962,9 +962,9 @@ mod test_suite {
             score: PunctuationLevel::Everyone,
             ..NormalizationOptions::default()
         };
-        assert_eq!(spoken_text("hola!", options), "aplicación exclamación");
+        assert_eq!(normalized("hola!", options), "aplicación exclamación");
         assert_eq!(
-            spoken_text(
+            normalized(
                 "hola!",
                 NormalizationOptions {
                     score: PunctuationLevel::NothingSelected,
@@ -981,11 +981,11 @@ mod test_suite {
             threshold_repetition: 3,
             ..NormalizationOptions::default()
         };
-        assert_eq!(spoken_text("ñññ", NormalizationOptions::default()), "ñññ");
-        assert_eq!(spoken_text("ñññX", options), "ñ repetido tres veces X");
-        assert_eq!(spoken_text("111", options), "ciento once");
+        assert_eq!(normalized("ñññ", NormalizationOptions::default()), "ñññ");
+        assert_eq!(normalized("ñññX", options), "ñ repetido tres veces X");
+        assert_eq!(normalized("111", options), "ciento once");
         assert_eq!(
-            spoken_text(
+            normalized(
                 "/aaa/111 aaaa@b.org 999999999999999999999 999999999999999999999º",
                 options
             ),
@@ -997,7 +997,7 @@ mod test_suite {
         }];
         let dictionary = PronunciationDictionary::new(&dictionary);
         assert_eq!(
-            spoken_text(
+            normalized(
                 "ñññ",
                 NormalizationOptions {
                     dictionary_global: &dictionary,
@@ -1013,9 +1013,9 @@ mod test_suite {
             threshold_repetition: 3,
             ..NormalizationOptions::default()
         };
-        assert_eq!(spoken_text("aaa?b", options), "a repetido tres veces?b");
+        assert_eq!(normalized("aaa?b", options), "a repetido tres veces?b");
         assert_eq!(
-            spoken_text(
+            normalized(
                 "aaa?b",
                 NormalizationOptions {
                     score: PunctuationLevel::Everyone,
@@ -1031,6 +1031,6 @@ mod test_suite {
             threshold_repetition: 3,
             ..NormalizationOptions::default()
         };
-        assert_eq!(spoken_text("a!!!b", options), "a!!!b");
+        assert_eq!(normalized("a!!!b", options), "a!!!b");
     }
 }

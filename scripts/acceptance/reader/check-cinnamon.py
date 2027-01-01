@@ -125,6 +125,24 @@ def silent_steps(times: Path, marks: list[tuple[str, int]]) -> list[str]:
     return silent + sorted(missing)
 
 
+# What the first steps have to say, which no other notice says: the letter and the title of the
+# window.
+SAID = {"letter a": "a", "title": "Key window"}
+
+
+# Tell what is wrong in the steps whose answer is known: the key has to reach the window whole, and
+# both the letter and the title have to be said.
+def wrong_answers(times: Path, marks: list[tuple[str, int]], typed: str) -> list[str]:
+    wrong = [] if typed == "press a release a" else [f"the window received {typed!r}"]
+    lines = times.read_text(encoding="utf-8").splitlines() if times.exists() else []
+    said = base.said_by_step(lines, marks)
+    if SAID["letter a"] not in said.get("letter a", []):
+        wrong.append("the letter was not said")
+    if not any(SAID["title"] in text for text in said.get("title", [])):
+        wrong.append("the title was not said")
+    return wrong
+
+
 def main() -> int:
     reader, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     base.refuse_busy_terminal()
@@ -134,7 +152,7 @@ def main() -> int:
     keyboard = base.Keyboard("First keyboard")
     base.wait_for(keyboard.path, 5, "the keyboard")
     time.sleep(0.5)
-    log, marks = output / "keys.log", []
+    log, marks, typed = output / "keys.log", [], ""
 
     def step(name: str, action: Callable[..., Any], pause: float = 2.0) -> None:
         marks.append((name, time.monotonic_ns()))
@@ -147,7 +165,9 @@ def main() -> int:
         base.wait_for(log.exists, 60, "the window")
         base.wait_for(keyboard.is_captured, 15, "the capture")
         time.sleep(4)
+        before = log.stat().st_size
         step("letter a", lambda: keyboard.tap(base.LETTERS["a"]))
+        typed = " ".join(log.read_text()[before:].split())
         step("title", lambda: keyboard.tap(base.INSERT, base.LETTERS["t"]))
         step("where am I", lambda: keyboard.tap(base.INSERT, TAB))
         step("menu", lambda: keyboard.tap(SUPER), 3)
@@ -169,8 +189,10 @@ def main() -> int:
         said = speech.read_text().splitlines() if speech.exists() else []
         print("\n".join(said) or "no speech")
     silent = silent_steps(Path(f"{speech}.times"), marks)
+    wrong = wrong_answers(Path(f"{speech}.times"), marks, typed)
     print("silent steps:", silent or "none")
-    return 1 if silent else 0
+    print("wrong:", "; ".join(wrong) or "nothing")
+    return 1 if silent or wrong else 0
 
 
 if __name__ == "__main__":

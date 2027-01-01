@@ -20,4 +20,4 @@ La lista congelada vuelve a describir el código tal como está. Las excepciones
 
 ## Reversión
 
-Acortar los nombres de las funciones afectadas o partirlas hasta volver bajo el tope y correr `scripts/estandar_global/lista.py achicar`.
+Acortar los nombres de las funciones afectadas o partirlas hasta volver bajo el tope y correr `scripts/estandar_global/frozen_list.py achicar`.

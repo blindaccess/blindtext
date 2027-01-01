@@ -154,16 +154,6 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         self.newness(Some(error))
     }
 
-    #[cfg(test)]
-    fn finish_per_error_output(&mut self, faults: u64) -> UpdateRecovery {
-        let error = if faults == 0 {
-            ErrorStream::NoAvailable
-        } else {
-            ErrorStream::Processor { faults }
-        };
-        self.complete(error.into())
-    }
-
     fn open_window(&mut self, currently: Instant) -> Result<(), ErrorRecovery> {
         if self.pane.is_none() {
             self.pane = Some(Pane::new(currently, self.policy)?);
@@ -282,7 +272,11 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         if self.current_status == StateRecovery::Terminal {
             return self.newness(None);
         }
-        if let Err(error) = self.note_time(currently) {
+        // an owner that comes back late may find that the last attempt went well
+        let has_sounded = self.audio_stream.as_ref().is_some_and(|stream| {
+            stream.provided() > 0 && stream.current_status() != StateOutput::Connecting
+        });
+        if let Err(error) = self.note_time(currently, has_sounded) {
             return self.complete(error);
         }
         if let Some(outcome) = self.look_at_the_stream(currently) {
@@ -301,8 +295,8 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         }
     }
 
-    // The clock never goes back, and an episode that is not available has a deadline.
-    fn note_time(&mut self, currently: Instant) -> Result<(), ErrorRecovery> {
+    // The clock never goes back, and an episode that is not available has a deadline until it sounds.
+    fn note_time(&mut self, currently: Instant, has_sounded: bool) -> Result<(), ErrorRecovery> {
         if self
             .last_update
             .is_some_and(|previous| currently < previous)
@@ -311,7 +305,7 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         }
         self.last_update = Some(currently);
         match &self.pane {
-            Some(pane) if self.current_status != StateRecovery::AvailableStatus => {
+            Some(pane) if !has_sounded && self.current_status != StateRecovery::AvailableStatus => {
                 pane.check_timeout(currently)
             }
             _ => Ok(()),
@@ -830,6 +824,33 @@ mod test_suite {
         drop(output_result.close_and_recover().unwrap());
     }
 
+    // Whoever comes back after the deadline finds the output that sounded in time, or the end.
+    #[test]
+    fn a_late_probe_keeps_an_output_that_sounds() {
+        for has_sounded in [true, false] {
+            let library = LibraryPipewire::load_data().unwrap();
+            let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
+            let (processor, _) = create_owner();
+            let mut output =
+                OutputRecoverable::new(library, config, policy(), processor, without_action);
+            let start = Instant::now();
+            let mut pane = Pane::new(start, policy()).unwrap();
+            pane.start_attempt(start + Duration::from_secs(11), policy())
+                .unwrap();
+            output.pane = Some(pane);
+            output.current_status = StateRecovery::Connecting;
+            let late = start + policy().timeout_total + Duration::from_secs(1);
+            let noted = output.note_time(late, has_sounded);
+            assert_eq!(noted.is_ok(), has_sounded);
+            if has_sounded {
+                let outcome = output.handle_state(StateOutput::Playing, None, 1, late);
+                let status = outcome.unwrap().current_status;
+                assert_eq!(status, StateRecovery::AvailableStatus);
+            }
+            drop(output.close_and_recover().unwrap());
+        }
+    }
+
     #[test]
     fn process_buffer_alone_resets_budget() {
         let library = LibraryPipewire::load_data().unwrap();
@@ -911,7 +932,10 @@ mod test_suite {
         let (processor, destructions) = create_owner();
         let mut output_result =
             OutputRecoverable::new(library, configuration, policy(), processor, without_action);
-        let newness = output_result.finish_per_error_output(2);
+        let faults = Some(FailureOutput::Processor { faults: 2 });
+        let newness = output_result
+            .handle_state(StateOutput::Error, faults, 0, Instant::now())
+            .unwrap();
         assert_eq!(newness.current_status, StateRecovery::Terminal);
         assert!(matches!(
             newness.error,

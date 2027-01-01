@@ -45,10 +45,10 @@ impl<T> Drop for Shared<T> {
             // SAFETY: Compartido is destroyed when both ends disappear, so there are no concurrent
             // producer or consumer. From head up to tail, excluding tail, there are only published
             // values not yet read or destroyed.
-            let input_value = unsafe { (*slot_index.get()).assume_init_read() };
+            let element = unsafe { (*slot_index.get()).assume_init_read() };
             list_head = self.following(list_head);
             self.list_head.0.store(list_head, Ordering::Release);
-            drop(input_value);
+            drop(element);
         }
     }
 }
@@ -368,13 +368,13 @@ mod test_suite {
     #[test]
     fn capacity_one_and_wraparound_preserve_order_and_values() {
         let (mut producer, mut consumer) = create_ring(1).unwrap();
-        for input_value in 0..128 {
-            assert_eq!(producer.transmit_message(input_value), Ok(()));
+        for number in 0..128 {
+            assert_eq!(producer.transmit_message(number), Ok(()));
             assert_eq!(
-                producer.transmit_message(input_value + 1000),
-                Err(ErrorSending::Filled(input_value + 1000))
+                producer.transmit_message(number + 1000),
+                Err(ErrorSending::Filled(number + 1000))
             );
-            assert_eq!(consumer.receive(), Reading::Element(input_value));
+            assert_eq!(consumer.receive(), Reading::Element(number));
         }
     }
 
@@ -382,8 +382,8 @@ mod test_suite {
     fn capacity_three_sentinel_index_preserves_slots_when_wrapping_to_zero() {
         let (mut producer, mut consumer) = create_ring(3).unwrap();
         assert_eq!(producer.occupancy(), 0);
-        for input_value in [10, 11, 12] {
-            assert_eq!(producer.transmit_message(input_value), Ok(()));
+        for number in [10, 11, 12] {
+            assert_eq!(producer.transmit_message(number), Ok(()));
         }
         assert_eq!(producer.transmit_message(13), Err(ErrorSending::Filled(13)));
         assert_eq!(producer.occupancy(), 3);
@@ -428,7 +428,7 @@ mod test_suite {
 
         let declined = CountDrop(Arc::clone(&counter));
         match producer.transmit_message(declined) {
-            Err(ErrorSending::ConsumerClosed(input_value)) => drop(input_value),
+            Err(ErrorSending::ConsumerClosed(rejected)) => drop(rejected),
             _ => panic!("se esperaba consumidor cerrado"),
         }
         assert_eq!(counter.load(Ordering::Relaxed), 1);
@@ -444,12 +444,12 @@ mod test_suite {
         let (mut producer, mut consumer) = create_ring(32).unwrap();
         let worker = std::thread::spawn(move || {
             let upper_bound = Instant::now() + TIMEOUT;
-            for mut input_value in 0..TOTAL {
+            for mut number in 0..TOTAL {
                 loop {
-                    match producer.transmit_message(input_value) {
+                    match producer.transmit_message(number) {
                         Ok(()) => break,
                         Err(ErrorSending::Filled(returned)) => {
-                            input_value = returned;
+                            number = returned;
                             assert!(Instant::now() < upper_bound, "plazo del productor agotado");
                             spin_loop();
                         }
@@ -463,8 +463,8 @@ mod test_suite {
         for anticipated in 0..TOTAL {
             loop {
                 match consumer.receive() {
-                    Reading::Element(input_value) => {
-                        assert_eq!(input_value, anticipated);
+                    Reading::Element(received) => {
+                        assert_eq!(received, anticipated);
                         break;
                     }
                     Reading::Blank => {

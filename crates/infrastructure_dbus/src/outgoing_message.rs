@@ -145,7 +145,7 @@ fn write_fields(
     output_writer: &mut Writer<'_>,
     data_fields: &DataFields<'_>,
 ) -> Result<(), ErrorCable> {
-    write_field_path(output_writer, data_fields.file_path)?;
+    write_field_path(output_writer, data_fields.path)?;
     write_field_string(output_writer, FIELD_INTERFACE, data_fields.interface)?;
     write_field_string(output_writer, FIELD_MEMBER, data_fields.member)?;
     write_field_string(output_writer, FIELD_NAME_ERROR, data_fields.name_error)?;
@@ -162,11 +162,11 @@ fn write_fields(
 
 fn write_field_path(
     output_writer: &mut Writer<'_>,
-    file_path: Option<DirectoryPath<'_>>,
+    path: Option<DirectoryPath<'_>>,
 ) -> Result<(), ErrorCable> {
-    file_path.map_or(Ok(()), |file_path| {
+    path.map_or(Ok(()), |path| {
         open_field(output_writer, FIELD_PATH, b'o')?;
-        output_writer.write_path(file_path)
+        output_writer.write_path(path)
     })
 }
 
@@ -207,11 +207,11 @@ fn write_field_string(
 fn write_field_u32(
     output_writer: &mut Writer<'_>,
     source_code: u8,
-    input_value: Option<u32>,
+    number: Option<u32>,
 ) -> Result<(), ErrorCable> {
-    input_value.map_or(Ok(()), |input_value| {
+    number.map_or(Ok(()), |number| {
         open_field(output_writer, source_code, b'u')?;
-        output_writer.write_u32(input_value)
+        output_writer.write_u32(number)
     })
 }
 
@@ -370,7 +370,7 @@ mod test_suite {
             ErrorCable::SerialZero
         );
         let without_path = DataFields {
-            file_path: None,
+            path: None,
             ..data_fields
         };
         assert_eq!(
@@ -400,27 +400,27 @@ mod test_suite {
     #[test]
     fn does_not_send_invalid_names() {
         let mut buffer_data = [0_u8; 256];
-        let file_path = DirectoryPath::new(b"/a").unwrap();
+        let path = DirectoryPath::new(b"/a").unwrap();
         let malformed_state = [
             (
-                DataFields::event_signal(file_path, "sinpuntos", "C", MethodSignature::EMPTIES),
+                DataFields::event_signal(path, "sinpuntos", "C", MethodSignature::EMPTIES),
                 ErrorCable::InterfaceInvalidates,
             ),
             (
-                DataFields::event_signal(file_path, "a.b", "C.D", MethodSignature::EMPTIES),
+                DataFields::event_signal(path, "a.b", "C.D", MethodSignature::EMPTIES),
                 ErrorCable::MemberInvalid,
             ),
             (
                 DataFields {
                     destination: Some(StringValue::of_text("nodestino")),
-                    ..DataFields::event_signal(file_path, "a.b", "C", MethodSignature::EMPTIES)
+                    ..DataFields::event_signal(path, "a.b", "C", MethodSignature::EMPTIES)
                 },
                 ErrorCable::NameBusInvalid,
             ),
             (
                 DataFields {
                     sender: Some(StringValue::of_text("a\0.b")),
-                    ..DataFields::event_signal(file_path, "a.b", "C", MethodSignature::EMPTIES)
+                    ..DataFields::event_signal(path, "a.b", "C", MethodSignature::EMPTIES)
                 },
                 ErrorCable::NameBusInvalid,
             ),
@@ -587,11 +587,7 @@ mod test_suite {
             Some(9)
         );
         assert_eq!(
-            fetched_value
-                .message_body()
-                .read_string()
-                .unwrap()
-                .spoken_text(),
+            fetched_value.message_body().read_string().unwrap().text(),
             Ok("falló")
         );
     }

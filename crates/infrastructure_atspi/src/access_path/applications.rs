@@ -23,7 +23,7 @@ pub fn list_applications(
     accessibility.invoke(
         Call {
             destination: Some(RECORD_DESTINATION),
-            file_path: request.file_path,
+            path: request.path,
             interface: request.interface,
             member: request.member,
             signature: request.call_arguments.signature(),
@@ -36,7 +36,7 @@ pub fn list_applications(
 pub(crate) const fn request_applications() -> RequestBatch<'static> {
     RequestBatch {
         destination: Some(RECORD_DESTINATION),
-        file_path: PATH_DESKTOP.as_bytes(),
+        path: PATH_DESKTOP.as_bytes(),
         interface: INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE,
         member: METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_CHILDREN,
         call_arguments: ArgumentsBatch::NothingSelected,
@@ -56,8 +56,8 @@ pub(crate) fn read_children(
         return Err(ErrorSession::TypeUnexpected("GetChildren"));
     }
     let mut children = Vec::new();
-    for input_value in correspondence.input_values() {
-        let Amount::List(listing) = input_value? else {
+    for value in correspondence.input_values() {
+        let Amount::List(listing) = value? else {
             return Err(ErrorSession::TypeUnexpected("GetChildren"));
         };
         for element in listing {
@@ -70,8 +70,8 @@ pub(crate) fn read_children(
                 return Err(ErrorSession::TypeUnexpected("GetChildren"));
             };
             children.push(AccessibleObject {
-                sender: sender.spoken_text()?.to_owned(),
-                file_path: path.spoken_text().to_owned(),
+                sender: sender.text()?.to_owned(),
+                path: path.text().to_owned(),
             });
         }
     }

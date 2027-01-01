@@ -119,7 +119,7 @@ impl Probe {
                 "aprendizaje.plazo_evento",
             )?;
             if let Some(delivered_value) = self.following()? {
-                self.validate_value(&step, delivered_value.plot.input_event)?;
+                self.validate_value(&step, delivered_value.plot.key)?;
                 if let Some(cutoff) = delivered_value.plot.result_cutoff {
                     cutoff?;
                 }
@@ -144,32 +144,30 @@ impl Probe {
         });
         require(reservations == 0, "aprendizaje.lectura_reservo")?;
         let delivered_value = outcome?;
-        if let Some(input_event) = delivered_value.as_ref() {
+        if let Some(received) = delivered_value.as_ref() {
             require(
-                input_event.plot.result_cutoff.is_some()
-                    != input_event.plot.input_event.released_resource,
+                received.plot.result_cutoff.is_some() != received.plot.key.released_resource,
                 "aprendizaje.corte_no_coincide",
             )?;
         }
         Ok(delivered_value)
     }
 
-    fn validate_value(&mut self, step: &Step, input_event: domain::KeyEvent) -> Outcome<()> {
+    fn validate_value(&mut self, step: &Step, key: domain::KeyEvent) -> Outcome<()> {
         require(
-            input_event.symbol == step.symbol
-                && input_event.released_resource == step.released_resource,
+            key.symbol == step.symbol && key.released_resource == step.released_resource,
             "aprendizaje.evento_inesperado",
         )?;
-        require(input_event.source_code != 0, "aprendizaje.codigo_cero")?;
+        require(key.source_code != 0, "aprendizaje.codigo_cero")?;
         let item_index = index_key(step.symbol)?;
         if step.released_resource {
             require(
-                self.codes[item_index] == input_event.source_code,
+                self.codes[item_index] == key.source_code,
                 "aprendizaje.pareja_codigo",
             )?;
             self.codes[item_index] = 0;
         } else {
-            self.codes[item_index] = input_event.source_code;
+            self.codes[item_index] = key.source_code;
         }
         Ok(())
     }
@@ -265,8 +263,8 @@ pub(super) fn execute() -> Outcome<()> {
     complete(probe)
 }
 
-fn mark(spoken_text: &str) -> Outcome<()> {
-    println!("{spoken_text}");
+fn mark(text: &str) -> Outcome<()> {
+    println!("{text}");
     std::io::stdout().flush()?;
     Ok(())
 }

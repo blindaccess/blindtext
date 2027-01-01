@@ -233,8 +233,8 @@ mod test_suite {
         let ((), reservations) = count_reservations(|| {
             let bounding_box = Box::new(29_u64);
             let mut input_values = Vec::with_capacity(1);
-            for input_value in [*bounding_box, *bounding_box + 1] {
-                input_values.push(input_value);
+            for number in [*bounding_box, *bounding_box + 1] {
+                input_values.push(number);
             }
             black_box((&bounding_box, &input_values));
         });

@@ -31,7 +31,7 @@ impl ReportPending {
         &mut self,
         value_type: u16,
         source_code: u16,
-        input_value: i32,
+        value: i32,
     ) -> rustix::io::Result<()> {
         if self.there_is_bytes() {
             return Err(Errno::BUSY);
@@ -41,7 +41,7 @@ impl ReportPending {
         self.bytes.fill(0);
         self.bytes[16..18].copy_from_slice(&value_type.to_ne_bytes());
         self.bytes[18..20].copy_from_slice(&source_code.to_ne_bytes());
-        self.bytes[20..24].copy_from_slice(&input_value.to_ne_bytes());
+        self.bytes[20..24].copy_from_slice(&value.to_ne_bytes());
         self.bytes[40..42].copy_from_slice(&SYNCHRONIZATION_TYPE.to_ne_bytes());
         self.bytes[42..44].copy_from_slice(&REPORT_SYNCHRONIZED.to_ne_bytes());
         self.item_position = 0;

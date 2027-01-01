@@ -10,7 +10,7 @@ mkdir "$temporary/bin"
 require_absent() { # PATTERN FILE
   found=0
   grep -qi "$1" "$2" || found=$?
-  [ "$found" -eq 1 ] || { printf 'fallo: «%s» no tenía que estar en %s\n' "$1" "$2" >&2; exit 1; }
+  [ "$found" -eq 1 ] || { printf 'failure: «%s» should not be in %s\n' "$1" "$2" >&2; exit 1; }
 }
 
 cat > "$temporary/bin/uname" <<'EOF'
@@ -48,7 +48,7 @@ EOF
 cat > "$temporary/bin/pw-dump" <<'EOF'
 #!/bin/sh
 if [ -e "$AUDIO_CREATED" ]; then
-  printf '[{"id":8675309,"type":"PipeWire:Interface:Node/3","info":{"props":{"node.name":"blindtext.audio.nulo","media.class":"Audio/Sink"}}}]\n'
+  printf '[{"id":8675309,"type":"PipeWire:Interface:Node/3","info":{"props":{"node.name":"blindtext.audio.nulo","media.class":"%s"}}}]\n' "${AUDIO_CLASS:-Audio/Sink}"
 else
   printf '[]\n'
 fi
@@ -72,33 +72,52 @@ EOF
 chmod 700 "$temporary/bin/"*
 
 PATH="$temporary/bin:$PATH" sh -n "$root/scripts/audio-null.sh" "$root/scripts/lib/session-isolated.sh"
-PATH="$temporary/bin:$PATH" sh "$root/scripts/audio-null.sh" --ayuda > "$temporary/ayuda"
-grep -q 'sumidero nulo' "$temporary/ayuda"
+PATH="$temporary/bin:$PATH" sh "$root/scripts/audio-null.sh" --ayuda > "$temporary/help"
+grep -q 'null sink' "$temporary/help"
 # regression: the interactive mode does not exist, neither in the help nor in the behavior.
-require_absent 'interactiv' "$temporary/ayuda"
-grep -q 'COMANDO' "$temporary/ayuda"
+require_absent 'interactiv' "$temporary/help"
+grep -q 'COMMAND' "$temporary/help"
 set +e
-PATH="$temporary/bin:$PATH" sh "$root/scripts/audio-null.sh" > "$temporary/sin-comando" 2>&1 < /dev/null
+PATH="$temporary/bin:$PATH" sh "$root/scripts/audio-null.sh" > "$temporary/no-command" 2>&1 < /dev/null
 current_status=$?
 set -e
-[ "$current_status" -eq 2 ] || { printf 'fallo: sin comando se esperaba salir con 2 y se obtuvo %s\n' "$current_status" >&2; exit 1; }
-grep -q 'indique un comando' "$temporary/sin-comando"
-require_absent 'listo: sumidero' "$temporary/sin-comando"
+[ "$current_status" -eq 2 ] || { printf 'failure: without a command the exit had to be 2 and was %s\n' "$current_status" >&2; exit 1; }
+grep -q 'give a command' "$temporary/no-command"
+require_absent 'listo: sumidero' "$temporary/no-command"
 
 export AUDIO_LOG="$temporary/audio.log" AUDIO_CREATED="$temporary/created"
 export AUDIO_ROOT_LOG="$temporary/root.log" HOME="$temporary/home"
 mkdir "$HOME"
-PATH="$temporary/bin:$PATH" sh "$root/scripts/audio-null.sh" -- comando-prueba argumento
-directory=$(cat "$AUDIO_ROOT_LOG")
-[ ! -e "$directory" ] || { printf 'fallo: quedó el directorio temporal %s\n' "$directory" >&2; exit 1; }
-grep -q '^pipewire$' "$AUDIO_LOG"
 
-set +e
-AUDIO_EXIT=23 PATH="$temporary/bin:$PATH" sh "$root/scripts/audio-null.sh" -- comando-prueba argumento
-current_status=$?
-set -e
-[ "$current_status" -eq 23 ] || { printf 'fallo: se esperaba propagar 23 y se obtuvo %s\n' "$current_status" >&2; exit 1; }
-directory=$(cat "$AUDIO_ROOT_LOG")
-[ ! -e "$directory" ] || { printf 'fallo: quedó el directorio temporal tras error del comando\n' >&2; exit 1; }
+# Run the audio session from nothing, so that no mark of another run counts, and ask for its status.
+run_audio() { # EXPECTED_STATUS [VARIABLE=VALUE...]
+  rm -f -- "$AUDIO_LOG" "$AUDIO_CREATED" "$AUDIO_ROOT_LOG"
+  expected_status=$1
+  shift
+  current_status=0
+  env "$@" PATH="$temporary/bin:$PATH" sh "$root/scripts/audio-null.sh" -- comando-prueba argumento \
+    > "$temporary/run" 2>&1 || current_status=$?
+  [ "$current_status" -eq "$expected_status" ] || {
+    printf 'failure: the exit had to be %s and was %s\n' "$expected_status" "$current_status" >&2
+    cat "$temporary/run" >&2
+    exit 1
+  }
+  grep -q '^pipewire$' "$AUDIO_LOG"
+}
 
-printf 'correcto: sintaxis, ayuda, comando obligatorio, sink validado por JSON, entorno XDG/D-Bus aislado, propagación de estado y limpieza\n'
+# The command ran, and its folder went away with it.
+require_clean() {
+  directory=$(cat "$AUDIO_ROOT_LOG")
+  [ -n "$directory" ] && [ ! -e "$directory" ] || { printf 'failure: the temporary folder «%s» was left\n' "$directory" >&2; exit 1; }
+}
+
+run_audio 0
+require_clean
+run_audio 23 AUDIO_EXIT=23
+require_clean
+# a node with the same name that is not an output is not the sink
+run_audio 1 AUDIO_CLASS=Audio/Source
+grep -q '^error: .*null sink' "$temporary/run"
+[ ! -e "$AUDIO_ROOT_LOG" ] || { printf 'failure: the command ran without a sink\n' >&2; exit 1; }
+
+printf 'passed: syntax, help, needed command, sink checked by JSON, isolated XDG/D-Bus environment, exit status and cleanup\n'

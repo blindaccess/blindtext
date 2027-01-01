@@ -21,15 +21,15 @@ pub(super) struct LineClipping {
 
 impl LineClipping {
     fn new(text_line: FragmentReview) -> Option<Self> {
-        let spoken_text = text_line.spoken_text.as_str();
-        let places: usize = spoken_text
+        let text = text_line.text.as_str();
+        let places: usize = text
             .chars()
             .map(|character| width(character, text_line.is_wide))
             .sum();
-        if text_line.spoken_text.trimmed() || places != text_line.range_extent.sequence_length() {
+        if text_line.text.trimmed() || places != text_line.range_extent.sequence_length() {
             return None;
         }
-        let end_point = text_line.range_extent.end() - usize::from(spoken_text.ends_with('\n'));
+        let end_point = text_line.range_extent.end() - usize::from(text.ends_with('\n'));
         let range_extent = RangeText::new(
             text_line.range_extent.start(),
             end_point,
@@ -59,7 +59,7 @@ impl LineClipping {
     // Each character with the place where it begins.
     fn places(&self) -> impl Iterator<Item = (usize, char)> {
         let start = self.text_line.range_extent.start();
-        let characters = self.text_line.spoken_text.as_str().chars();
+        let characters = self.text_line.text.as_str().chars();
         characters.scan(start, |place, character| {
             let here = *place;
             *place += width(character, self.text_line.is_wide);
@@ -101,15 +101,15 @@ impl LineClipping {
     }
 
     fn piece(&self, range_extent: RangeText) -> FragmentReview {
-        let mut spoken_text = TextFixed::new();
+        let mut text = TextFixed::new();
         for (place, character) in self.places() {
             if (range_extent.start()..range_extent.end()).contains(&place) {
-                let _ = spoken_text.write_char(character);
+                let _ = text.write_char(character);
             }
         }
         FragmentReview {
             range_extent,
-            spoken_text,
+            text,
             strip_off: self.text_line.strip_off,
             is_wide: self.text_line.is_wide,
         }
@@ -120,14 +120,14 @@ impl RequestReview {
     // Uses the web line height and applies the clipping only in the flat review.
     pub(super) fn prepare_strip(&mut self, view: Container, mut piece: FragmentReview) {
         let is_clipped = self.chromium && self.scope == ReviewScope::Window;
-        let is_blank = is_clipped && piece.spoken_text.as_str() == "\n";
+        let is_blank = is_clipped && piece.text.as_str() == "\n";
         if is_blank {
-            piece.spoken_text.clear();
+            piece.text.clear();
         }
         // Without the box of the object there is nothing to compare the line with.
         if self.without_geometry
             || is_blank
-            || (piece.range_extent.is_empty_value() && piece.spoken_text.is_empty())
+            || (piece.range_extent.is_empty_value() && piece.text.is_empty())
         {
             self.next_line(view, piece);
         } else if is_clipped {
@@ -281,20 +281,27 @@ mod tests {
     #[test]
     fn a_line_with_an_emoji_is_clipped_between_its_letters() {
         for (is_wide, length) in [(true, 4), (false, 3)] {
-            let mut spoken_text = TextFixed::new();
-            spoken_text.write_str("a🦀b").unwrap();
+            let mut text = TextFixed::new();
+            text.write_str("a🦀b").unwrap();
             let mut clipping = LineClipping::new(FragmentReview {
                 range_extent: RangeText::new(0, length, length).unwrap(),
-                spoken_text,
+                text,
                 strip_off: None,
                 is_wide,
             })
             .unwrap();
             let whole = clipping.pending_check[0];
-            assert_eq!(clipping.piece(whole).spoken_text.as_str(), "a🦀b");
+            assert_eq!(clipping.piece(whole).text.as_str(), "a🦀b");
             let last = length - 1;
             let view = box_validated(20, 0, 10, 10).unwrap();
+            // no question may begin or end in the middle of the emoji
+            let limits = if is_wide {
+                vec![0, 1, 3, 4]
+            } else {
+                vec![0, 1, 2, 3]
+            };
             while let Some(range) = clipping.pending_check.pop() {
+                assert!(limits.contains(&range.start()) && limits.contains(&range.end()));
                 // the last letter is the only one inside
                 let left = if range.start() == last { 20 } else { 0 };
                 let right = if range.end() == length { 30 } else { 20 };
@@ -304,7 +311,7 @@ mod tests {
             let seen = clipping.visible_items.clone();
             assert_eq!(seen.len(), 1);
             assert_eq!(seen[0].start(), last);
-            assert_eq!(clipping.piece(seen[0]).spoken_text.as_str(), "b");
+            assert_eq!(clipping.piece(seen[0]).text.as_str(), "b");
         }
     }
 }

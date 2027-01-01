@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprueba Daniela en el monitor del sumidero nulo privado de PipeWire."""
+"""Checks Daniela in the monitor of the private null sink of PipeWire."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ RECORDER = "grabador-sumidero"
 RECORDER_SCRIPT = SCRIPTS / "recording-sink.py"
 CHANNELS = ("FL", "FR")
 FREQUENCY = 48_000
-FRAME = struct.Struct("=ff")  # f32 crudo en el orden de bytes de la máquina
+FRAME = struct.Struct("=ff")  # raw f32 in the byte order of the machine
 MAXIMUM_FILE = 64 * 1024 * 1024
 TIMEOUT_MONITOR = 15
 TIMEOUT_PIPER = 90
@@ -54,10 +54,10 @@ def require_session_private() -> None:
         or b"XDG_RUNTIME_DIR=" + os.fsencode(runtime)
         not in (procedure / "environ").read_bytes().split(b"\0")
     ):
-        raise RuntimeError("Se requiere el grupo privado de audio-null.sh.")
+        raise RuntimeError("The private group of audio-null.sh is needed.")
 
 
-# El único nodo con ese nombre y esa clase, si hay uno solo.
+# The node with that name and that class, if there is only one.
 def only_node(object_graph: list[dict], name: str, media_class: str) -> int | None:
     found = []
     for accessible_object in object_graph:
@@ -69,7 +69,7 @@ def only_node(object_graph: list[dict], name: str, media_class: str) -> int | No
     return found[0] if len(found) == 1 else None
 
 
-# El canal de un enlace del monitor al grabador, o nada si une otra cosa.
+# The channel of a link from the monitor to the recorder, or nothing if it joins something else.
 def channel_of_link(hyperlink: dict, output_sink: int, ports: dict[int, dict]) -> str | None:
     output_result = ports.get(hyperlink.get("output-port-id"), {})
     input_entry = ports.get(hyperlink.get("input-port-id"), {})
@@ -109,7 +109,7 @@ def verify_links(file_path: Path) -> bool:
     with file_path.open("wb") as file_item:
         subprocess.run(["pw-dump"], stdout=file_item, timeout=3, check=True)
     if file_path.stat().st_size > 4 * 1024 * 1024:
-        raise RuntimeError("El volcado del grafo privado excedió 4 MiB.")
+        raise RuntimeError("The dump of the private graph went over 4 MiB.")
     return links_monitor(json.loads(file_path.read_bytes()))
 
 
@@ -119,19 +119,19 @@ def wait_recorder(
     upper_bound = time.monotonic() + TIMEOUT_MONITOR
     while time.monotonic() < upper_bound:
         if recorder.poll() is not None or wireplumber.poll() is not None:
-            raise RuntimeError("El grabador o WirePlumber terminó durante la preparación.")
+            raise RuntimeError("The recorder or WirePlumber ended during the preparation.")
         if (destination / "monitor.pcm.inicio").is_file() and verify_links(
-            destination / "grafo-antes.json"
+            destination / "graph-before.json"
         ):
             return
         time.sleep(0.1)
-    raise RuntimeError(f"El monitor estéreo no quedó listo en {TIMEOUT_MONITOR} segundos.")
+    raise RuntimeError(f"The stereo monitor was not ready in {TIMEOUT_MONITOR} seconds.")
 
 
 def measure_monitor(file_path: Path) -> dict:
     extent = file_path.stat().st_size
     if not extent or extent > MAXIMUM_FILE or extent % FRAME.size:
-        raise RuntimeError("El PCM está vacío, excede el límite o contiene un cuadro incompleto.")
+        raise RuntimeError("The PCM is empty, is over the limit or has an incomplete frame.")
     no_null = dict.fromkeys(CHANNELS, 0)
     peaks = dict.fromkeys(CHANNELS, 0.0)
     with file_path.open("rb") as source_object:
@@ -139,12 +139,12 @@ def measure_monitor(file_path: Path) -> dict:
             for frame_state in FRAME.iter_unpack(block_segment):
                 for audio_channel, demonstration in zip(CHANNELS, frame_state):
                     if not math.isfinite(demonstration):
-                        raise RuntimeError(f"PCM no finito en el canal {audio_channel}.")
+                        raise RuntimeError(f"PCM that is not finite in channel {audio_channel}.")
                     if demonstration != 0:
                         no_null[audio_channel] += 1
                         peaks[audio_channel] = max(peaks[audio_channel], abs(demonstration))
     if not all(no_null.values()):
-        raise RuntimeError("La captura requiere señal distinta de cero en los dos canales.")
+        raise RuntimeError("The capture needs a signal that is not zero in both channels.")
     return {
         "sumidero": SINK,
         "frecuencia_hz": FREQUENCY,
@@ -215,15 +215,15 @@ def capture_record(destination: Path, order: list[str], current_status: TextIO) 
             current_status.write(f"piper_estado={piper.returncode}\n")
             piper.check_returncode()
             if not verify_links(destination / "grafo-despues.json"):
-                raise RuntimeError("No quedaron activos los dos enlaces del monitor.")
+                raise RuntimeError("Both links of the monitor are not active.")
             if recorder.poll() is not None or wireplumber.poll() is not None:
-                raise RuntimeError("El grabador o WirePlumber terminó antes del cierre.")
+                raise RuntimeError("The recorder or WirePlumber ended before the close.")
         finally:
             current_status.write(f"grabador_estado={halt(recorder)}\n")
     finally:
         current_status.write(f"wireplumber_estado={halt(wireplumber)}\n")
     if recorder.returncode != 0:
-        raise RuntimeError("El grabador terminó sin confirmar un cierre completo.")
+        raise RuntimeError("The recorder ended without confirming a complete close.")
     return measure_monitor(raw_bytes)
 
 
@@ -231,15 +231,15 @@ def prepare(args: argparse.Namespace) -> None:
     tools = ("timeout", "wireplumber", "pw-cat", "pw-cli", "pw-dump", "pw-link", "pw-metadata")
     for tool in tools:
         if shutil.which(tool) is None:
-            raise RuntimeError(f"Falta la herramienta {tool}.")
+            raise RuntimeError(f"Missing tool: {tool}.")
     destination = args.evidence.resolve()
     binary = args.binary.resolve(strict=True)
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise RuntimeError(f"Compilá la sonda ejecutable: {binary}")
+        raise RuntimeError(f"Build the probe: {binary}")
     models = [file_path.resolve(strict=True) for file_path in args.models]
     for file_path in models:
         if not file_path.is_file() or not os.access(file_path, os.R_OK):
-            raise RuntimeError(f"No se puede leer {file_path}.")
+            raise RuntimeError(f"Cannot read {file_path}.")
     destination.mkdir(mode=0o700)
     os.chdir(ROOT)
     soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
@@ -290,19 +290,17 @@ def prepare(args: argparse.Namespace) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("evidence", metavar="DIRECTORIO_NUEVO", type=Path)
-    parser.add_argument("library", type=Path, help="biblioteca ONNX Runtime", metavar="biblioteca")
-    parser.add_argument("json", type=Path, help="configuración de Daniela High")
-    parser.add_argument("serializer", type=Path, help="codificador ONNX", metavar="codificador")
-    parser.add_argument(
-        "message_decoder", type=Path, help="decodificador ONNX", metavar="decodificador"
-    )
-    parser.add_argument("spoken_text", nargs="?", metavar="texto")
+    parser.add_argument("evidence", metavar="NEW_DIRECTORY", type=Path)
+    parser.add_argument("library", type=Path, help="ONNX Runtime library", metavar="library")
+    parser.add_argument("json", type=Path, help="configuration of Daniela High")
+    parser.add_argument("serializer", type=Path, help="ONNX encoder", metavar="encoder")
+    parser.add_argument("message_decoder", type=Path, help="ONNX decoder", metavar="decoder")
+    parser.add_argument("spoken_text", nargs="?", metavar="text")
     parser.add_argument(
         "--binario",
         type=Path,
         default=ROOT / "target/release/examples/piper_output_null",
-        help="ejecutable de la sonda piper_output_null",
+        help="program of the piper_output_null probe",
         dest="binary",
     )
     parser.add_argument("--interno", action="store_true", help=argparse.SUPPRESS, dest="internal")
@@ -330,7 +328,7 @@ def main() -> int:
                 current_status.write(f"error: {error}\n")
                 raise
     except (RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
-        print(f"Error en la sonda de audio: {error}", file=sys.stderr)
+        print(f"Error in the audio probe: {error}", file=sys.stderr)
         return 1
     print(spoken_text)
     return 0

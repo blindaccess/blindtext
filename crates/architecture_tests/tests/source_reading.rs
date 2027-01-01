@@ -296,6 +296,37 @@ fn modules_of_a_target_next_to_the_manifest_are_read() {
     assert_ne!(violations, []);
 }
 
+// The modules of an inline module are in a folder with its name, and nothing else has that name.
+#[test]
+fn modules_of_an_inline_module_next_to_the_manifest_are_read() {
+    let folder = folder_of_test("fuentes_modulos_en_linea");
+    let base = folder.path();
+    let directory = base.join("crates/e");
+    author(
+        &directory.join("build.rs"),
+        "mod auxiliar { mod interno; }\nfn main() {}",
+    );
+    author(&directory.join("auxiliar/interno.rs"), "unsafe fn f() {}");
+    author(&directory.join("target/generado.rs"), "unsafe fn g() {}");
+    let node = NodeCrate {
+        own: true,
+        directory: Some(directory),
+        ..NodeCrate::default()
+    };
+    let files = read_sources(base, &node).unwrap_or_else(|error| panic!("{error}"));
+    let routes: Vec<_> = files.iter().map(|file| file.file_path.as_str()).collect();
+    assert_eq!(
+        routes,
+        ["crates/e/auxiliar/interno.rs", "crates/e/build.rs"]
+    );
+    let violations = architecture_tests::policy_unsafe::check_unsafe("domain", &files);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.to_string().contains("auxiliar/interno.rs:1"))
+    );
+}
+
 // Two runs of the same test do not touch the files of each other.
 #[test]
 fn each_run_has_its_own_folder() {

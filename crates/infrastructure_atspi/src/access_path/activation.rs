@@ -25,7 +25,7 @@ pub fn read_enabled(session: &mut SessionBus) -> Result<bool, ErrorSession> {
     session.invoke(
         Call {
             destination: Some(DESTINATION_BUS_ACCESSIBILITY),
-            file_path: PATH_BUS_ACCESSIBILITY,
+            path: PATH_BUS_ACCESSIBILITY,
             interface: INTERFACE_PROPERTIES,
             member: "Get",
             signature: b"ss",
@@ -34,7 +34,7 @@ pub fn read_enabled(session: &mut SessionBus) -> Result<bool, ErrorSession> {
             output_writer.write_string(INTERFACE_STATE)?;
             output_writer.write_string(PROPERTY_ENABLED)
         },
-        |correspondence| match decode_response_get(correspondence)?.input_value()? {
+        |correspondence| match decode_response_get(correspondence)?.value()? {
             Amount::Boolean(on) => Ok(on),
             _ => Err(ErrorSession::TypeUnexpected(PROPERTY_ENABLED)),
         },
@@ -49,7 +49,7 @@ pub fn write_enabled(session: &mut SessionBus, on: bool) -> Result<(), ErrorSess
     session.invoke(
         Call {
             destination: Some(DESTINATION_BUS_ACCESSIBILITY),
-            file_path: PATH_BUS_ACCESSIBILITY,
+            path: PATH_BUS_ACCESSIBILITY,
             interface: INTERFACE_PROPERTIES,
             member: "Set",
             signature: b"ssv",

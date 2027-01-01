@@ -6,6 +6,9 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Far more than a busy computer needs to refuse a pipe.
+const OPENING_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 struct Temporary(PathBuf);
 
 impl Temporary {
@@ -16,12 +19,9 @@ impl Temporary {
             "blindtext-mapeo-ort-{}-{sequence_chain}",
             std::process::id()
         );
-        let file_path = std::env::temp_dir().join(object_name);
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&file_path)
-            .unwrap();
-        Self(file_path)
+        let folder = std::env::temp_dir().join(object_name);
+        fs::DirBuilder::new().mode(0o700).create(&folder).unwrap();
+        Self(folder)
     }
 }
 
@@ -80,12 +80,9 @@ fn rejects_fifo_without_writer() {
         let outcome = ModelOrtMapped::from_file(&path, PolicyMemoryOrt::Normal);
         let _ = sender.send(matches!(outcome, Err(ErrorMappingOrt::FileNoRegular)));
     });
-    let is_refused = opened.recv_timeout(std::time::Duration::from_secs(20));
-    if is_refused.is_err() {
-        drop(OpenOptions::new().write(true).open(&fifo));
-    }
+    // without an answer nobody waits for that thread, which ends with the tests
+    assert_eq!(opened.recv_timeout(OPENING_LIMIT), Ok(true));
     opening.join().unwrap();
-    assert_eq!(is_refused, Ok(true));
 }
 
 #[test]
@@ -166,8 +163,9 @@ fn kernel_reflects_requested_advice_and_lock() {
     ]
     .map(|(policy, vast, blocked)| {
         let from_file = ModelOrtMapped::from_file(&file_path, policy);
-        let in_memory = ModelOrtMapped::from_bytes(b"pesos de prueba", policy);
         let measured = check_policy_linux(from_file, policy, vast, blocked);
+        // the first one is gone by now, because a user may lock very little memory at a time
+        let in_memory = ModelOrtMapped::from_bytes(b"pesos de prueba", policy);
         // a model made in memory has the same policy as one of a file
         assert_eq!(
             check_policy_linux(in_memory, policy, vast, blocked),

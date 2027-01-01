@@ -12,10 +12,10 @@ unset PYTHONOPTIMIZE
 # shellcheck source=lib/output_result.sh
 source "$root/scripts/lib/output_result.sh"
 
-usage_text="uso: scripts/verify_project.sh [--detalle] [--json]
-  --detalle  muestra toda la salida de cada herramienta
-  --json     imprime un objeto json con los pasos y el resultado
-códigos de salida: 0 todo pasó, 1 algo falló, 2 salteada o uso incorrecto"
+usage_text="usage: scripts/verify_project.sh [--detalle] [--json]
+  --detalle  show the whole output of each tool
+  --json     print a JSON object with the steps and the result
+exit codes: 0 all passed, 1 something failed, 2 skipped or wrong usage"
 output_start "$usage_text" "$@"
 
 # cargo steps that are installed separately; it says which one is missing and how to install it.
@@ -25,7 +25,7 @@ step_with_tool() {
   if command -v "$binary" >/dev/null 2>&1; then
     output_step "$object_name" "$tracking_path" "$@"
   else
-    output_step_missing "$object_name" "falta $binary. instalalo con: cargo install --locked $binary"
+    output_step_missing "$object_name" "$binary is missing. Install it with: cargo install --locked $binary"
   fi
 }
 
@@ -38,14 +38,14 @@ fi
 
 output_begin "$total"
 if [ "$is_linux" -eq 0 ]; then
-  output_notice "las pruebas corrieron en este sistema y no en linux, que es el de destino"
-  output_notice "la compuerta de latencia solo corre en linux: se saltea en este sistema"
+  output_notice "the tests ran on this system and not on Linux, which is the one that counts"
+  output_notice "the latency gate only runs on Linux: it is skipped on this system"
 fi
 
 # The evidence is about the sources of now, so a change during the run is noticed.
 noted_sources=
 if [ "$is_linux" -eq 1 ] && [ -n "${BLINDTEXT_EMITIR_EVIDENCIA_LINUX:-}" ]; then
-  noted_sources=$(mktemp "${TMPDIR:-/tmp}/blindtext-fuentes.XXXXXX") || exit 2
+  noted_sources=$(mktemp "${TMPDIR:-/tmp}/blindtext-sources.XXXXXX") || exit 2
   trap 'rm -f -- "$noted_sources"' EXIT
   python3 scripts/linux_evidence.py anotar --salida "$noted_sources" >&2 || exit 2
 fi
@@ -77,7 +77,7 @@ verify_deny() {
 verify_behavior() {
   local registration source_code
   command -v python3 >/dev/null 2>&1 || return 2
-  registration=$(mktemp "${TMPDIR:-/tmp}/blindtext-pruebas.XXXXXX") || return 1
+  registration=$(mktemp "${TMPDIR:-/tmp}/blindtext-tests.XXXXXX") || return 1
   cargo test --workspace --exclude architecture_tests >"$registration" 2>&1
   source_code=$?
   cat "$registration"
@@ -107,7 +107,7 @@ verify_emojis() {
     source_code=$?
   fi
   if [ "$source_code" -ne 0 ]; then
-    echo "testigo de emojis sin aprobar: $trace"
+    echo "the witness of the emojis did not pass: $trace"
     return "$source_code"
   fi
   rm -f "$trace"
@@ -130,7 +130,7 @@ verify_latency_synthetic() {
   scripts/latency-benchmark.sh --binario "$binary"
   source_code=$?
   if [ "$source_code" -eq 1 ]; then
-    echo "la latencia no pasó; se repite una vez con otras semillas"
+    echo "the latency did not pass; it is repeated once with other seeds"
     scripts/latency-benchmark.sh --binario "$binary" --semilla-inicial 11
     source_code=$?
   fi
@@ -141,19 +141,19 @@ verify_latency_synthetic() {
 verify_normalization() {
   local destination="${CARGO_TARGET_DIR:-$root/target}" binary temporary source_code
   if ! python3 -B -c 'import tomllib; from hashlib import file_digest' >/dev/null 2>&1; then
-    echo "aviso: el banco de normalización necesita Python 3.11 o posterior"
+    echo "notice: the normalization benchmark needs Python 3.11 or later"
     return 2
   fi
   binary=$(build_program normalization_cost --locked --profile measurement --target-dir "$destination" \
     -p end_to_end_tests --example normalization_cost) || return 1
-  temporary=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-normalizacion.XXXXXX") || return 2
+  temporary=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-normalization.XXXXXX") || return 2
   python3 -B scripts/normalization-benchmark.py --solo-e4 \
-    "$binary" "$temporary/corridas"
+    "$binary" "$temporary/runs"
   source_code=$?
   if [ "$source_code" -eq 0 ]; then
     rm -rf -- "$temporary"
   else
-    echo "banco de normalización sin aprobar. Registros en $temporary"
+    echo "the normalization benchmark did not pass. Records in $temporary"
   fi
   return "$source_code"
 }
@@ -163,14 +163,14 @@ verify_normalization() {
 verify_against_previous() {
   local binary source_code
   if [ -z "${BLINDTEXT_PREVIOUS_READER:-}" ]; then
-    echo "aviso: falta BLINDTEXT_PREVIOUS_READER, el programa de la versión anterior"
+    echo "notice: BLINDTEXT_PREVIOUS_READER, the program of the previous version, is missing"
     return 2
   fi
   binary=$(build_program blindtext --release --locked -p startup_layer --bin blindtext) || return 1
   python3 -B scripts/compare-with-previous.py "$BLINDTEXT_PREVIOUS_READER" "$binary"
   source_code=$?
   if [ "$source_code" -eq 1 ]; then
-    echo "el lector salió más lento que el anterior; se repite una vez con otras semillas"
+    echo "the reader was slower than the previous one; it is repeated once with other seeds"
     python3 -B scripts/compare-with-previous.py "$BLINDTEXT_PREVIOUS_READER" "$binary" --first-seed 21
     source_code=$?
   fi
@@ -237,26 +237,26 @@ verify_architecture() {
   python3 scripts/estandar_global/verificar.py --modo topes
 }
 
-output_step "formato" "corré cargo fmt para corregirlo" verify_format
-output_step "clippy" "corregí los avisos que muestra el detalle" verify_clippy
+output_step "formato" "run cargo fmt to correct it" verify_format
+output_step "clippy" "correct the findings of the detail" verify_clippy
 if [ "$is_linux" -eq 0 ]; then
-  output_step "clippy x86_64" "corregí los avisos que muestra el detalle" \
+  output_step "clippy x86_64" "correct the findings of the detail" \
     cargo clippy --workspace --all-targets --all-features --target x86_64-unknown-linux-gnu -- -D warnings
-  output_step "check aarch64" "mirá el error de compilación en el detalle" \
+  output_step "check aarch64" "see the error of the compiler in the detail" \
     cargo check --workspace --all-targets --target aarch64-unknown-linux-gnu
   # It gives the same on any system, and the Linux machine does not need the tools.
-  output_step "scripts" "corregí lo que muestra el detalle; si falta una herramienta, dice cuál" \
+  output_step "scripts" "correct what the detail shows; if a tool is missing, it says which" \
     python3 -B scripts/check-scripts.py
 fi
-output_step "arquitectura" "revisá las capas, topes, guías y la deuda congelada" verify_architecture
-output_step "pruebas" "revisá fallos y casos que requieren Linux real" verify_behavior
+output_step "arquitectura" "check the layers, the limits, the guides and the frozen debt" verify_architecture
+output_step "pruebas" "check the failures and the cases that need a real Linux" verify_behavior
 if [ "$is_linux" -eq 1 ]; then
-  output_step "latencia" "mirá qué etapa o frase superó su tope en el detalle" \
+  output_step "latencia" "see in the detail which stage or phrase went over its limit" \
     verify_latency
 fi
-step_with_tool "audit" cargo-audit "actualizá o reemplazá la dependencia con aviso" verify_audit
-step_with_tool "deny" cargo-deny "revisá licencias, fuentes y dependencias" verify_deny
-output_step "duplicación" "revisá duplicación nueva o entradas corregidas de la lista congelada" \
+step_with_tool "audit" cargo-audit "update or replace the dependency that has an advisory" verify_audit
+step_with_tool "deny" cargo-deny "check licenses, sources and dependencies" verify_deny
+output_step "duplicación" "check new duplication, or corrected entries of the frozen list" \
   python3 scripts/estandar_global/verificar.py --modo duplicacion
 # Only a complete Linux run can publish evidence for another host.
 publish_evidence_linux() {
@@ -281,11 +281,11 @@ publish_evidence_linux
 evidence_code=$?
 if [ "$evidence_code" -ne 0 ]; then
   OUTPUT_TOTAL=$((OUTPUT_TOTAL + 1))
-  output_start_step "publicación de evidencia Linux"
+  output_start_step "publishing the Linux evidence"
   if [ "$evidence_code" -eq 2 ]; then
-    output_end_step evidencia salteada "la evidencia solo se emite desde Linux" ""
+    output_end_step evidencia salteada "the evidence is only issued on Linux" ""
   else
-    output_end_step evidencia fallo "no se pudo publicar la evidencia Linux; no se declara éxito compuesto" ""
+    output_end_step evidencia fallo "the Linux evidence could not be published, so the whole does not count as passed" ""
   fi
 fi
 output_final

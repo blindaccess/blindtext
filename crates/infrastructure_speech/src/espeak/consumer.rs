@@ -98,6 +98,25 @@ mod test_suite {
         assert_eq!(wakes(&registration), 0);
     }
 
+    // The thread that is registered is the one that wakes up, long before its limit.
+    #[test]
+    fn a_wake_reaches_the_registered_thread() {
+        const LIMIT: Duration = Duration::from_secs(20);
+        let registration = std::sync::Arc::new(ConsumerWakeable::default());
+        let (tell, told) = std::sync::mpsc::channel();
+        let consumer = std::sync::Arc::clone(&registration);
+        let sleeper = thread::spawn(move || {
+            consumer.register_entry(thread::current()).unwrap();
+            tell.send(()).unwrap();
+            let start = std::time::Instant::now();
+            thread::park_timeout(LIMIT);
+            start.elapsed() < LIMIT
+        });
+        told.recv_timeout(LIMIT).unwrap();
+        registration.wake();
+        assert!(sleeper.join().unwrap(), "nobody woke the consumer");
+    }
+
     #[test]
     fn publishing_pcm_and_end_wakes_consumer() {
         let shared_value = Shared::capacity_limited(8).unwrap();
@@ -108,7 +127,7 @@ mod test_suite {
         let order = OrderText::new(
             1,
             "a",
-            shared_value.epoch.current_item(),
+            shared_value.epoch.current(),
             ModeSynthesis::TextContent,
         )
         .unwrap();

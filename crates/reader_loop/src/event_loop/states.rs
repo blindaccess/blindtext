@@ -28,7 +28,7 @@ use application_layer::{
 /// state changes of a batch handled at most: all of them may be of the focused object.
 const MAXIMUM_CHANGES: usize = EVENTS_PER_BATCH;
 
-/// the states that changed in the object of `bus` and `file_path` in the batch, in presentation order,
+/// the states that changed in the object of `bus` and `path` in the batch, in presentation order,
 /// and the time the bus received the last one. each state appears once: the batch already discarded
 /// the events that a later one cancels.
 fn states_changed(

@@ -7,8 +7,8 @@ pub(crate) use fixed::validate_long_total;
 pub use fixed::{Flags, HeaderFixed, TypeMessage};
 
 use crate::alignment::Alignment;
+use crate::amount::Values;
 use crate::faults::ErrorCable;
-use crate::input_value::Values;
 use crate::names::{validate_interface, validate_member, validate_name_bus, validate_name_error};
 use crate::screen_reader::Reader;
 use crate::signature::{MethodSignature, TypeUnique};
@@ -40,7 +40,7 @@ pub(crate) const FIELD_DESCRIPTORS: u8 = 9;
 /// The header fields. They serve equally for reading and for building a message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DataFields<'a> {
-    pub file_path: Option<DirectoryPath<'a>>,
+    pub path: Option<DirectoryPath<'a>>,
     pub interface: Option<StringValue<'a>>,
     pub member: Option<StringValue<'a>>,
     pub name_error: Option<StringValue<'a>>,
@@ -56,13 +56,13 @@ impl<'a> DataFields<'a> {
     #[must_use]
     pub fn call_method(
         destination: Option<&'a str>,
-        file_path: DirectoryPath<'a>,
+        path: DirectoryPath<'a>,
         interface: &'a str,
         member: &'a str,
         signature: MethodSignature<'a>,
     ) -> Self {
         Self {
-            file_path: Some(file_path),
+            path: Some(path),
             interface: Some(StringValue::of_text(interface)),
             member: Some(StringValue::of_text(member)),
             destination: destination.map(StringValue::of_text),
@@ -74,13 +74,13 @@ impl<'a> DataFields<'a> {
     /// Fields of a signal.
     #[must_use]
     pub fn event_signal(
-        file_path: DirectoryPath<'a>,
+        path: DirectoryPath<'a>,
         interface: &'a str,
         member: &'a str,
         signature: MethodSignature<'a>,
     ) -> Self {
         Self {
-            file_path: Some(file_path),
+            path: Some(path),
             interface: Some(StringValue::of_text(interface)),
             member: Some(StringValue::of_text(member)),
             signature: Some(signature),
@@ -121,11 +121,11 @@ impl<'a> DataFields<'a> {
         };
         match value_type {
             TypeMessage::CallMethod => {
-                require(self.file_path.is_some(), FIELD_PATH)?;
+                require(self.path.is_some(), FIELD_PATH)?;
                 require(self.member.is_some(), FIELD_MEMBER)
             }
             TypeMessage::Signal => {
-                require(self.file_path.is_some(), FIELD_PATH)?;
+                require(self.path.is_some(), FIELD_PATH)?;
                 require(self.interface.is_some(), FIELD_INTERFACE)?;
                 require(self.member.is_some(), FIELD_MEMBER)
             }
@@ -148,10 +148,10 @@ impl<'a> DataFields<'a> {
             reader.line_up(Alignment::Eight)?;
             let source_code = reader.read_byte()?;
             // Inside the `(yv)` struct and its variant.
-            let mut input_value = reader.inside()?.inside()?;
-            let value_type = input_value.read_type_unique()?;
-            data_fields.read_field(source_code, value_type, &mut input_value, &mut indices)?;
-            reader.reach(&input_value);
+            let mut value = reader.inside()?.inside()?;
+            let value_type = value.read_type_unique()?;
+            data_fields.read_field(source_code, value_type, &mut value, &mut indices)?;
+            reader.reach(&value);
         }
         indices.check(data_fields.amount_descriptors())?;
         Ok(data_fields)
@@ -173,29 +173,29 @@ impl<'a> DataFields<'a> {
         &mut self,
         source_code: u8,
         value_type: TypeUnique<'a>,
-        input_value: &mut Reader<'a>,
+        value: &mut Reader<'a>,
         indices: &mut DescriptorRange,
     ) -> Result<(), ErrorCable> {
         if let Some(slot) = self.string_slot(source_code) {
-            return read_string(slot, source_code, value_type, input_value);
+            return read_string(slot, source_code, value_type, value);
         }
         let type_required = |anticipated| require_type(source_code, value_type, anticipated);
         match source_code {
             FIELD_INVALID => Err(ErrorCable::FieldInvalid),
             FIELD_PATH => type_required(b'o')
-                .and_then(|()| input_value.read_path())
-                .and_then(|path| set_item(&mut self.file_path, source_code, path)),
+                .and_then(|()| value.read_path())
+                .and_then(|path| set_item(&mut self.path, source_code, path)),
             FIELD_SERIAL_RESPONSE => type_required(b'u')
-                .and_then(|()| read_serial_response(input_value))
+                .and_then(|()| read_serial_response(value))
                 .and_then(|serial| set_item(&mut self.serial_response, source_code, serial)),
             FIELD_SIGNATURE => type_required(b'g')
-                .and_then(|()| input_value.read_signature())
+                .and_then(|()| value.read_signature())
                 .and_then(|signature| set_item(&mut self.signature, source_code, signature)),
             FIELD_DESCRIPTORS => type_required(b'u')
-                .and_then(|()| input_value.read_u32())
+                .and_then(|()| value.read_u32())
                 .and_then(|amount| set_item(&mut self.descriptors, source_code, amount)),
             // Check extension values even when their fields are ignored.
-            _ => input_value.validate_value(value_type, indices),
+            _ => value.validate_value(value_type, indices),
         }
     }
 }
@@ -216,13 +216,13 @@ fn inspect_state(
 }
 
 fn read_string<'a>(
-    data_field: &mut Option<StringValue<'a>>,
+    slot: &mut Option<StringValue<'a>>,
     source_code: u8,
     value_type: TypeUnique<'a>,
-    input_value: &mut Reader<'a>,
+    value: &mut Reader<'a>,
 ) -> Result<(), ErrorCable> {
     require_type(source_code, value_type, b's')?;
-    set_item(data_field, source_code, input_value.read_string()?)
+    set_item(slot, source_code, value.read_string()?)
 }
 
 fn require_type(
@@ -241,15 +241,11 @@ fn require_type(
 }
 
 /// A filter and a consumer can never read different values from the same message.
-fn set_item<T>(
-    data_field: &mut Option<T>,
-    source_code: u8,
-    input_value: T,
-) -> Result<(), ErrorCable> {
-    if data_field.is_some() {
+fn set_item<T>(slot: &mut Option<T>, source_code: u8, value: T) -> Result<(), ErrorCable> {
+    if slot.is_some() {
         return Err(ErrorCable::FieldRepeated { source_code });
     }
-    *data_field = Some(input_value);
+    *slot = Some(value);
     Ok(())
 }
 
@@ -351,24 +347,19 @@ impl<'a> MessageText<'a> {
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::input_value::Amount;
+    use crate::amount::Amount;
     use crate::order::OrderBytes;
 
     /// Adds a `(yv)` field with a value of 4-byte alignment, in little-endian order.
-    fn data_field(
-        output_result: &mut Vec<u8>,
-        source_code: u8,
-        value_type: u8,
-        input_value: &[u8],
-    ) {
+    fn field(output_result: &mut Vec<u8>, source_code: u8, value_type: u8, value: &[u8]) {
         while !output_result.len().is_multiple_of(8) {
             output_result.push(0);
         }
         output_result.extend_from_slice(&[source_code, 1, value_type, 0]);
-        output_result.extend_from_slice(input_value);
+        output_result.extend_from_slice(value);
     }
 
-    fn spoken_text(contents_value: &str) -> Vec<u8> {
+    fn encoded(contents_value: &str) -> Vec<u8> {
         let mut bytes = u32::try_from(contents_value.len())
             .unwrap()
             .to_le_bytes()
@@ -402,9 +393,9 @@ mod test_suite {
     /// Fields of a valid signal, with the three required ones.
     fn fields_of_signal() -> Vec<u8> {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, FIELD_PATH, b'o', &spoken_text("/a"));
-        data_field(&mut data_fields, FIELD_INTERFACE, b's', &spoken_text("a.b"));
-        data_field(&mut data_fields, FIELD_MEMBER, b's', &spoken_text("C"));
+        field(&mut data_fields, FIELD_PATH, b'o', &encoded("/a"));
+        field(&mut data_fields, FIELD_INTERFACE, b's', &encoded("a.b"));
+        field(&mut data_fields, FIELD_MEMBER, b's', &encoded("C"));
         data_fields.split_off(16)
     }
 
@@ -416,9 +407,9 @@ mod test_suite {
         assert_eq!(masthead.fixed.value_type, TypeMessage::Signal);
         assert_eq!(masthead.fixed.serial, 7);
         assert_eq!(masthead.fixed.order, OrderBytes::Small);
-        assert_eq!(masthead.data_fields.file_path.unwrap().spoken_text(), "/a");
+        assert_eq!(masthead.data_fields.path.unwrap().text(), "/a");
         assert_eq!(masthead.data_fields.interface.unwrap().bytes(), b"a.b");
-        assert_eq!(masthead.data_fields.member.unwrap().spoken_text(), Ok("C"));
+        assert_eq!(masthead.data_fields.member.unwrap().text(), Ok("C"));
         assert_eq!(masthead.data_fields.sender, None);
         assert!(masthead.data_fields.signature_body().is_empties());
         assert_eq!(masthead.data_fields.amount_descriptors(), 0);
@@ -428,30 +419,20 @@ mod test_suite {
     #[test]
     fn reads_all_fields() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, FIELD_PATH, b'o', &spoken_text("/a"));
-        data_field(&mut data_fields, FIELD_INTERFACE, b's', &spoken_text("a.b"));
-        data_field(&mut data_fields, FIELD_MEMBER, b's', &spoken_text("C"));
-        data_field(
-            &mut data_fields,
-            FIELD_NAME_ERROR,
-            b's',
-            &spoken_text("e.f"),
-        );
-        data_field(
+        field(&mut data_fields, FIELD_PATH, b'o', &encoded("/a"));
+        field(&mut data_fields, FIELD_INTERFACE, b's', &encoded("a.b"));
+        field(&mut data_fields, FIELD_MEMBER, b's', &encoded("C"));
+        field(&mut data_fields, FIELD_NAME_ERROR, b's', &encoded("e.f"));
+        field(
             &mut data_fields,
             FIELD_SERIAL_RESPONSE,
             b'u',
             &3_u32.to_le_bytes(),
         );
-        data_field(
-            &mut data_fields,
-            FIELD_DESTINATION,
-            b's',
-            &spoken_text(":1.2"),
-        );
-        data_field(&mut data_fields, FIELD_SENDER, b's', &spoken_text(":1.3"));
-        data_field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("u"));
-        data_field(
+        field(&mut data_fields, FIELD_DESTINATION, b's', &encoded(":1.2"));
+        field(&mut data_fields, FIELD_SENDER, b's', &encoded(":1.3"));
+        field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("u"));
+        field(
             &mut data_fields,
             FIELD_DESCRIPTORS,
             b'u',
@@ -460,7 +441,7 @@ mod test_suite {
         let project_data = correspondence(1, &data_fields.split_off(16), &9_u32.to_le_bytes());
         let fetched_value = MessageText::decode_message(&project_data).unwrap();
         let data_fields = fetched_value.masthead().data_fields;
-        assert_eq!(data_fields.file_path.unwrap().spoken_text(), "/a");
+        assert_eq!(data_fields.path.unwrap().text(), "/a");
         assert_eq!(data_fields.name_error.unwrap().bytes(), b"e.f");
         assert_eq!(data_fields.serial_response, Some(3));
         assert_eq!(data_fields.destination.unwrap().bytes(), b":1.2");
@@ -478,9 +459,9 @@ mod test_suite {
     #[test]
     fn signature_field_is_unaligned_and_header_pads_to_eight() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, FIELD_PATH, b'o', &spoken_text("/a"));
-        data_field(&mut data_fields, FIELD_MEMBER, b's', &spoken_text("C"));
-        data_field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("yy"));
+        field(&mut data_fields, FIELD_PATH, b'o', &encoded("/a"));
+        field(&mut data_fields, FIELD_MEMBER, b's', &encoded("C"));
+        field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("yy"));
         let project_data = correspondence(1, &data_fields.split_off(16), &[1, 2]);
         let fetched_value = MessageText::decode_message(&project_data).unwrap();
         assert!(fetched_value.masthead().fixed.start_body.is_multiple_of(8));
@@ -490,9 +471,9 @@ mod test_suite {
     #[test]
     fn does_not_read_body_when_parsing_header() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, FIELD_PATH, b'o', &spoken_text("/a"));
-        data_field(&mut data_fields, FIELD_MEMBER, b's', &spoken_text("C"));
-        data_field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("s"));
+        field(&mut data_fields, FIELD_PATH, b'o', &encoded("/a"));
+        field(&mut data_fields, FIELD_MEMBER, b's', &encoded("C"));
+        field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("s"));
         let project_data = correspondence(1, &data_fields.split_off(16), &[0xff; 32]);
         let fetched_value = MessageText::decode_message(&project_data).unwrap();
         assert!(fetched_value.message_body().read_string().is_err());
@@ -501,9 +482,9 @@ mod test_suite {
     #[test]
     fn accepts_data_through_body_start() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, FIELD_PATH, b'o', &spoken_text("/a"));
-        data_field(&mut data_fields, FIELD_MEMBER, b's', &spoken_text("C"));
-        data_field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("ay"));
+        field(&mut data_fields, FIELD_PATH, b'o', &encoded("/a"));
+        field(&mut data_fields, FIELD_MEMBER, b's', &encoded("C"));
+        field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("ay"));
         let project_data = correspondence(1, &data_fields.split_off(16), &[0; 64]);
         let startup_state = HeaderFixed::read_from(&project_data).unwrap().start_body;
         assert!(Header::decode_message(&project_data[..startup_state]).is_ok());
@@ -601,7 +582,7 @@ mod test_suite {
     #[test]
     fn requires_each_type_mandatory_fields() {
         let mut only_path = vec![0_u8; 16];
-        data_field(&mut only_path, FIELD_PATH, b'o', &spoken_text("/a"));
+        field(&mut only_path, FIELD_PATH, b'o', &encoded("/a"));
         let only_path = only_path.split_off(16);
         let read_from = |value_type| {
             MessageText::decode_message(&correspondence(value_type, &only_path, &[])).map(|_| ())
@@ -639,7 +620,7 @@ mod test_suite {
     fn validates_nested_input() {
         let validate_input = |signature_body: &str, bytes: &[u8]| {
             let mut fields = Vec::new();
-            data_field(
+            field(
                 &mut fields,
                 FIELD_SIGNATURE,
                 b'g',
@@ -676,8 +657,8 @@ mod test_suite {
     #[test]
     fn validates_extension_descriptors() {
         let mut fields = Vec::new();
-        data_field(&mut fields, 200, b'h', &1_u32.to_le_bytes());
-        data_field(&mut fields, FIELD_DESCRIPTORS, b'u', &2_u32.to_le_bytes());
+        field(&mut fields, 200, b'h', &1_u32.to_le_bytes());
+        field(&mut fields, FIELD_DESCRIPTORS, b'u', &2_u32.to_le_bytes());
         assert!(MessageText::decode_message(&correspondence(9, &fields, &[])).is_ok());
         fields[4] = 2;
         assert!(matches!(
@@ -692,12 +673,12 @@ mod test_suite {
     #[test]
     fn ignores_unknown_field_and_requires_well_formed_payload() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, 200, b's', &spoken_text("nuevo"));
+        field(&mut data_fields, 200, b's', &encoded("nuevo"));
         let project_data = correspondence(9, &data_fields.split_off(16), &[]);
         assert!(MessageText::decode_message(&project_data).is_ok());
 
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, 200, b's', &[0xff, 0xff, 0xff, 0x7f, 0]);
+        field(&mut data_fields, 200, b's', &[0xff, 0xff, 0xff, 0x7f, 0]);
         let project_data = correspondence(9, &data_fields.split_off(16), &[]);
         assert!(matches!(
             MessageText::decode_message(&project_data),
@@ -708,7 +689,7 @@ mod test_suite {
     #[test]
     fn rejects_zero_field() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, FIELD_INVALID, b's', &spoken_text("x"));
+        field(&mut data_fields, FIELD_INVALID, b's', &encoded("x"));
         let project_data = correspondence(9, &data_fields.split_off(16), &[]);
         assert_eq!(
             MessageText::decode_message(&project_data).unwrap_err(),
@@ -719,7 +700,7 @@ mod test_suite {
     #[test]
     fn rejects_known_field_with_wrong_type() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(
+        field(
             &mut data_fields,
             FIELD_INTERFACE,
             b'u',
@@ -738,8 +719,8 @@ mod test_suite {
     #[test]
     fn rejects_duplicate_field() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, FIELD_INTERFACE, b's', &spoken_text("a.b"));
-        data_field(&mut data_fields, FIELD_INTERFACE, b's', &spoken_text("c.d"));
+        field(&mut data_fields, FIELD_INTERFACE, b's', &encoded("a.b"));
+        field(&mut data_fields, FIELD_INTERFACE, b's', &encoded("c.d"));
         let project_data = correspondence(9, &data_fields.split_off(16), &[]);
         assert_eq!(
             MessageText::decode_message(&project_data).unwrap_err(),
@@ -752,7 +733,7 @@ mod test_suite {
     #[test]
     fn rejects_zero_response_serial() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(
+        field(
             &mut data_fields,
             FIELD_SERIAL_RESPONSE,
             b'u',
@@ -777,7 +758,7 @@ mod test_suite {
     #[test]
     fn rejects_garbage_in_header_padding() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("y"));
+        field(&mut data_fields, FIELD_SIGNATURE, b'g', &signature("y"));
         let mut project_data = correspondence(9, &data_fields.split_off(16), &[]);
         // The fields end at position 23, and byte 23 is padding.
         assert_eq!(project_data.len(), 24);
@@ -791,7 +772,7 @@ mod test_suite {
     #[test]
     fn rejects_invalid_path_in_header() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(&mut data_fields, FIELD_PATH, b'o', &spoken_text("no/ruta"));
+        field(&mut data_fields, FIELD_PATH, b'o', &encoded("no/ruta"));
         let project_data = correspondence(9, &data_fields.split_off(16), &[]);
         assert_eq!(
             MessageText::decode_message(&project_data).unwrap_err(),
@@ -802,11 +783,11 @@ mod test_suite {
     #[test]
     fn names_are_validated_only_on_request() {
         let mut data_fields = vec![0_u8; 16];
-        data_field(
+        field(
             &mut data_fields,
             FIELD_INTERFACE,
             b's',
-            &spoken_text("sinpuntos"),
+            &encoded("sinpuntos"),
         );
         let project_data = correspondence(9, &data_fields.split_off(16), &[]);
         let fetched_value = MessageText::decode_message(&project_data).unwrap();

@@ -3,10 +3,10 @@
 # session on Wayland, with a GTK4 and a GTK3 application. Linux only. It brings everything up on a
 # throwaway session bus, with a deadline, and kills it on exit.
 #
-# Usage: scripts/atspi-tree-tests.sh [--segundos N] [--salida ARCHIVO] [--binario RUTA]
-# [--prefijo-atspi DIR] [--argumentos "opciones de diagnostico arbol"] [--congelar N]
+# Usage: scripts/atspi-tree-tests.sh [--segundos N] [--salida FILE] [--binario PATH]
+# [--prefijo-atspi DIR] [--argumentos "options of diagnostico arbol"] [--congelar N]
 # [--p2p-apagado] [--espera-gnome N] [--vida N] [--intentos N] [--tardias] [--aplicacion
-# "COMANDO"]... [--sin-gtk] [--espera-lector N] [--reiniciar-registro N] [--matar-bus N]. With
+# "COMMAND"]... [--sin-gtk] [--espera-lector N] [--reiniciar-registro N] [--matar-bus N]. With
 # --orden foco|eventos it runs `blindtext diagnostico foco` (or eventos) instead of `arbol`;
 # --segundos and --argumentos work the same way. With --testigo-desregistro an independent
 # dbus-monitor records the DeregisterEvent calls that pass through the bus in the notes output. With
@@ -15,7 +15,7 @@
 # the deadline. With --vida N the GTK applications close by themselves after N seconds: it checks
 # that they are removed from the mirror. With --tardias the applications start after the reader: it
 # tests live additions (the desktop's children-changed and Socket.Available) instead of the initial
-# discovery. With --aplicacion "COMANDO" it also launches that application (repeatable; setsid,
+# discovery. With --aplicacion "COMMAND" it also launches that application (repeatable; setsid,
 # deadline, log in $XDG_RUNTIME_DIR/extra-N.log) and it respects --tardias. With --sin-gtk the two
 # test GTK applications are not launched. With --espera-lector N it waits N seconds (3 by default)
 # between launching the applications and launching the reader: it lets a huge Firefox page finish
@@ -84,16 +84,17 @@ while [ "$#" -gt 0 ]; do
     --aplicacion) applications="${applications:+$applications
 }$2"; shift 2 ;;
     --ayuda | -h) sed -n "2,26p" "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
-case "$wait_reader" in '' | *[!0-9]*) echo "error: --espera-lector pide un entero" >&2; exit 2 ;; esac
-case "$attempts" in '' | *[!0-9]* | ???*) echo "error: --intentos pide un entero de hasta dos cifras" >&2; exit 2 ;; esac
-case "$seconds" in '' | *[!0-9]*) echo "error: --segundos pide un entero" >&2; exit 2 ;; esac
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
+case "$wait_reader" in '' | *[!0-9]*) echo "error: --espera-lector needs an integer" >&2; exit 2 ;; esac
+case "$attempts" in '' | *[!0-9]* | ???*) echo "error: --intentos needs an integer of up to two digits" >&2; exit 2 ;; esac
+case "$seconds" in '' | *[!0-9]*) echo "error: --segundos needs an integer" >&2; exit 2 ;; esac
+[ -z "$freeze" ] || [ "$without_gtk" -eq 0 ] || { echo "error: --congelar stops the gtk3 application, which --sin-gtk leaves out" >&2; exit 2; }
 [ -n "$binary" ] || binary="$directory_script/../target/debug/blindtext"
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
+[ -x "$binary" ] || { echo "error: the program $binary is missing; build it first" >&2; exit 2; }
 
 if [ "$internal" -eq 0 ]; then
   # The folder of the session is removed at the end, so the output is not there.
@@ -111,8 +112,8 @@ if [ "$internal" -eq 0 ]; then
   base=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-arbol.XXXXXXXX") || exit 2
   chmod 700 "$base"
   mkdir "$base/runtime" && chmod 700 "$base/runtime"
-  # The notes are only the ones of this run.
-  : >"$output_absolute.notas" || exit 2
+  # The report and the notes are only the ones of this run.
+  : >"$output_absolute" && : >"$output_absolute.notas" || exit 2
   if [ -n "$name_prefix" ]; then
     export LD_LIBRARY_PATH="$name_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export XDG_DATA_DIRS="$name_prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
@@ -142,15 +143,20 @@ if [ "$internal" -eq 0 ]; then
     if grep -q 'toolkit=clutter' "$output_absolute" 2>/dev/null || [ "$attempt" -ge "$attempts" ] || [ "$order" != arbol ]; then
       break
     fi
-    echo "aviso: gnome-shell no respondió a at-spi en el intento $attempt de $attempts; se repite la sesión" >&2
+    echo "notice: gnome-shell did not answer at-spi in attempt $attempt of $attempts; the session is repeated" >&2
     attempt=$((attempt + 1))
     : >"$output_absolute"
     : >"$output_absolute.notas"
     sleep 2
   done
-  echo "intentos: $attempt" >>"$output_absolute.notas"
+  echo "attempts: $attempt" >>"$output_absolute.notas"
   rm -rf "$base" 2>/dev/null
-  echo "salida guardada en $output_absolute (código $current_status)"
+  if [ -s "$output_absolute" ]; then
+    echo "output saved in $output_absolute (code $current_status)"
+  else
+    echo "error: the session ended without a diagnostic (code $current_status)" >&2
+    [ "$current_status" -ne 0 ] || current_status=1
+  fi
   exit "$current_status"
 fi
 
@@ -187,12 +193,12 @@ while [ ! -S "$XDG_RUNTIME_DIR/wayland-0" ] && [ "$anticipated" -lt 200 ]; do
   sleep 0.1
   anticipated=$((anticipated + 1))
 done
-[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell no abrió wayland-0" >&2; tail -5 "$XDG_RUNTIME_DIR/gnome-shell.log" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell did not open wayland-0" >&2; tail -5 "$XDG_RUNTIME_DIR/gnome-shell.log" >&2; exit 1; }
 export WAYLAND_DISPLAY=wayland-0
 # gnome-shell takes time to serve AT-SPI after opening the Wayland socket.
 sleep "$wait_gnome"
 {
-  echo "--- at-spi en uso"
+  echo "--- at-spi in use"
   pgrep -a -f 'at-spi' | while read -r pid remainder; do
     echo "$remainder -> $(readlink "/proc/$pid/exe" 2>/dev/null)"
   done
@@ -211,7 +217,7 @@ launch_extras() {
     number=$((number + 1))
     setsid timeout $((seconds + 40)) sh -c "$reader_command" >"$XDG_RUNTIME_DIR/extra-$number.log" 2>&1 &
     groups="$groups $!"
-    echo "aplicación extra $number: $reader_command" >>"$output_result.notas"
+    echo "extra application $number: $reader_command" >>"$output_result.notas"
     sleep 2
   done <"$XDG_RUNTIME_DIR/extras.lista"
 }
@@ -248,7 +254,7 @@ if [ "$delayed_items" -eq 1 ]; then
   launch_diagnostic
   sleep "$wait_reader"
   launch_applications
-  echo "aplicaciones lanzadas después del lector" >>"$output_result.notas"
+  echo "applications started after the reader" >>"$output_result.notas"
 else
   # Applications first: the mirror finds them on discovery.
   launch_applications
@@ -258,9 +264,18 @@ fi
 if [ -n "$freeze" ] && [ -n "$gtk3" ]; then
   sleep "$freeze"
   # It stops the gtk3 Python process of this run, not the `timeout` that wraps it.
-  frozen=$(pgrep -P "$gtk3") || { echo "error: la aplicación gtk3 ya no está" >&2; exit 1; }
-  kill -STOP "$frozen"
-  echo "congelada la aplicación gtk3 a los $freeze s" >>"$output_result.notas"
+  frozen=$(pgrep -P "$gtk3") || { echo "error: the gtk3 application is gone" >&2; exit 1; }
+  kill -STOP "$frozen" || { echo "error: the gtk3 application could not be stopped" >&2; exit 1; }
+  # the note is only of an application that is stopped while the diagnostic still asks
+  state=
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    state=$(sed 's/^.*) //; s/ .*//' "/proc/$frozen/stat" 2>/dev/null)
+    [ "$state" != T ] || break
+    sleep 0.1
+  done
+  [ "$state" = T ] || { echo "error: the gtk3 application did not stop" >&2; exit 1; }
+  kill -0 "$diagnostics" 2>/dev/null || { echo "error: the diagnostic ended before the application was frozen" >&2; exit 1; }
+  echo "gtk3 application frozen after $freeze s" >>"$output_result.notas"
 fi
 
 stopped=
@@ -273,19 +288,19 @@ if [ -n "$restart_record" ]; then
   for pid in $(pgrep -f at-spi2-registryd); do
     if tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; then
       /bin/kill -KILL "$pid" 2>/dev/null && stopped="$stopped $pid" &&
-        echo "registro $pid matado a los $restart_record s" >>"$output_result.notas"
+        echo "registry $pid killed after $restart_record s" >>"$output_result.notas"
     fi
   done
-  [ -n "$stopped" ] || { echo "error: no se pudo detener el registro de esta sesión" >&2; exit 1; }
+  [ -n "$stopped" ] || { echo "error: the registry of this session could not be stopped" >&2; exit 1; }
   sleep 2
   # The bus reactivates it on the first request for its name, as any client would.
   busctl --address="unix:path=$XDG_RUNTIME_DIR/at-spi/bus" call org.a11y.atspi.Registry \
     /org/a11y/atspi/accessible/root org.freedesktop.DBus.Peer Ping >>"$output_result.notas" 2>&1
   sleep 3
   {
-    echo "--- registro después de matarlo"
+    echo "--- registry after it was killed"
     pgrep -a -f at-spi2-registryd
-    echo "--- señales Socket vistas por el testigo (todas, con sus remitentes)"
+    echo "--- Socket signals that the witness saw (all, with their senders)"
     grep -A6 'member=Available' "$XDG_RUNTIME_DIR/monitor-socket.log"
   } >>"$output_result.notas"
 fi
@@ -294,30 +309,30 @@ if [ -n "$kill_bus" ]; then
   stopped=
   sleep "$kill_bus"
   {
-    echo "--- procesos de at-spi antes de matar el bus"
+    echo "--- at-spi processes before the bus is killed"
     pgrep -a -f 'at-spi|accessibility.conf'
   } >>"$output_result.notas"
   # Only this session's bus: it is recognized by its XDG_RUNTIME_DIR.
   for pid in $(pgrep -f accessibility.conf); do
     if tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; then
       /bin/kill -KILL "$pid" 2>/dev/null && stopped="$stopped $pid" &&
-        echo "bus de accesibilidad $pid matado a los $kill_bus s" >>"$output_result.notas"
+        echo "accessibility bus $pid killed after $kill_bus s" >>"$output_result.notas"
     fi
   done
-  [ -n "$stopped" ] || { echo "error: no se pudo detener el bus de esta sesión" >&2; exit 1; }
+  [ -n "$stopped" ] || { echo "error: the bus of this session could not be stopped" >&2; exit 1; }
   sleep 2
   {
-    echo "--- procesos de at-spi justo después"
+    echo "--- at-spi processes right after"
     pgrep -a -f 'at-spi|accessibility.conf'
     # The session bus reactivates org.a11y.Bus (the launcher) on the first request.
     busctl --user call org.a11y.Bus /org/a11y/bus org.a11y.Bus GetAddress 2>&1
     sleep 3
-    echo "--- procesos de at-spi después de pedir la dirección"
+    echo "--- at-spi processes after asking for the address"
     pgrep -a -f 'at-spi|accessibility.conf'
     # What remains on the new bus: connected names and applications the registry knows.
-    echo "--- nombres en el bus de accesibilidad nuevo"
+    echo "--- names on the new accessibility bus"
     busctl --address="unix:path=$XDG_RUNTIME_DIR/at-spi/bus" list --no-pager 2>&1
-    echo "--- hijos del escritorio (aplicaciones) en el bus nuevo"
+    echo "--- children of the desktop (applications) on the new bus"
     busctl --address="unix:path=$XDG_RUNTIME_DIR/at-spi/bus" call org.a11y.atspi.Registry \
       /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible GetChildren 2>&1
   } >>"$output_result.notas"
@@ -327,7 +342,7 @@ wait "$diagnostics"
 current_status=$?
 if [ "$witness" -eq 1 ]; then
   {
-    echo "--- DeregisterEvent vistos por el testigo: $(grep -c 'member=DeregisterEvent' "$XDG_RUNTIME_DIR/monitor-desregistro.log")"
+    echo "--- DeregisterEvent that the witness saw: $(grep -c 'member=DeregisterEvent' "$XDG_RUNTIME_DIR/monitor-desregistro.log")"
     grep -A2 'member=DeregisterEvent' "$XDG_RUNTIME_DIR/monitor-desregistro.log" | grep 'string' | sort | uniq -c | head -30
   } >>"$output_result.notas"
 fi
@@ -341,7 +356,7 @@ done
 # The reader has to say that it lost the bus, and that it found the new one.
 if [ -n "$kill_bus" ] && [ "$current_status" -eq 0 ]; then
   for mark in 'bus_perdidos?=[1-9]' 'bus_reconectados?=[1-9]'; do
-    grep -Eq "$mark" "$output_result" || { echo "error: falta $mark en la salida" >&2; exit 1; }
+    grep -Eq "$mark" "$output_result" || { echo "error: $mark is missing in the output" >&2; exit 1; }
   done
 fi
 exit "$current_status"

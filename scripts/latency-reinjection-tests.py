@@ -117,12 +117,12 @@ class Tests(unittest.TestCase):
         start = int(rows[last][6])
         greatest = l.MAX_DELTA_NS
         refuse(last, start, start + greatest, greatest, None)
-        refuse(last, start, start + greatest + 1, greatest + 1, "intervalo permitido")
-        refuse(last, start, start + 100, 0, "intervalo permitido")
-        refuse(last, start, start + 100, 99, "incoherente")
+        refuse(last, start, start + greatest + 1, greatest + 1, "allowed interval")
+        refuse(last, start, start + 100, 0, "allowed interval")
+        refuse(last, start, start + 100, 99, "contradict each other")
         end = int(rows[middle][7])
         refuse(middle, end_before + 1, end, end - end_before - 1, None)
-        refuse(middle, end_before, end, end - end_before, "superpuestos")
+        refuse(middle, end_before, end, end - end_before, "overlap")
 
     def test_rejects_file_greater_to_a_mib(self) -> None:
         with self.assertRaises(ValueError):

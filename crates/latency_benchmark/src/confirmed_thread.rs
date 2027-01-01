@@ -4,23 +4,25 @@ use std::io;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
-/// Starts a thread and returns once it has prepared itself, or with why it could not.
+/// Starts a thread that prepares itself and then takes turns while they give `true`. It returns once the
+/// first turn is over, or with why the thread could not prepare itself.
 ///
 /// # Errors
 /// The thread cannot be created, or its preparation fails.
 pub fn spawn_confirmed(
     name: &str,
     prepare: impl FnOnce() -> Result<(), String> + Send + 'static,
-    run: impl FnOnce() + Send + 'static,
+    mut turn: impl FnMut() -> bool + Send + 'static,
 ) -> io::Result<JoinHandle<()>> {
     let (ready, confirmation) = mpsc::channel();
     let thread = thread::Builder::new().name(name.into()).spawn(move || {
         let prepared = prepare();
-        let is_ready = prepared.is_ok();
+        // a thread that is ready but has not run yet is no company for what is measured
+        let mut goes_on = prepared.is_ok() && turn();
         // the caller waits for this answer, so it is always there to take it
         let _ = ready.send(prepared);
-        if is_ready {
-            run();
+        while goes_on {
+            goes_on = turn();
         }
     })?;
     let prepared = confirmation
@@ -42,14 +44,50 @@ mod test_suite {
     #[test]
     fn the_caller_waits_for_the_preparation() {
         let (release, held) = mpsc::channel::<()>();
+        let (began, beginning) = mpsc::channel();
         let (returned, result) = mpsc::channel();
         thread::spawn(move || {
-            let prepare = move || held.recv().map_err(|error| error.to_string());
-            let _ = returned.send(spawn_confirmed("held", prepare, || ()).is_ok());
+            let prepare = move || {
+                let _ = began.send(());
+                held.recv().map_err(|error| error.to_string())
+            };
+            let _ = returned.send(spawn_confirmed("held", prepare, || false).is_ok());
         });
+        // the time counts since the preparation began, however late that thread was
+        assert_eq!(beginning.recv_timeout(Duration::from_secs(30)), Ok(()));
         assert!(result.recv_timeout(Duration::from_millis(200)).is_err());
         assert!(release.send(()).is_ok());
         assert_eq!(result.recv_timeout(Duration::from_secs(30)), Ok(true));
+    }
+
+    // A thread that is held between its preparation and its first turn is not running yet.
+    #[test]
+    fn the_caller_waits_for_the_first_turn() {
+        let (release, held) = mpsc::channel::<()>();
+        let (began, beginning) = mpsc::channel();
+        let (returned, result) = mpsc::channel();
+        let (ended, end) = mpsc::channel();
+        thread::spawn(move || {
+            let mut turns = 0;
+            let turn = move || {
+                if turns == 0 {
+                    let _ = began.send(());
+                    let _ = held.recv();
+                }
+                turns += 1;
+                turns < 3
+            };
+            let started = spawn_confirmed("held", || Ok(()), turn);
+            let _ = returned.send(started.is_ok());
+            // the three turns end by themselves
+            let _ = ended.send(started.is_ok_and(|thread| thread.join().is_ok()));
+        });
+        assert_eq!(beginning.recv_timeout(Duration::from_secs(30)), Ok(()));
+        assert!(result.recv_timeout(Duration::from_millis(200)).is_err());
+        assert!(release.send(()).is_ok());
+        for told in [result, end] {
+            assert_eq!(told.recv_timeout(Duration::from_secs(30)), Ok(true));
+        }
     }
 
     #[test]
@@ -60,6 +98,7 @@ mod test_suite {
             || Err("no affinity".into()),
             move || {
                 let _ = ran.send(());
+                false
             },
         );
         assert!(started.is_err());

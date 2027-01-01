@@ -245,6 +245,9 @@ pub const HELP_POPUP_AVAILABLE: &str = "ayuda emergente disponible";
 /// «Where am I» notice when the object is armed to activate its action.
 pub const ACTION_LIST_FOR_ACTIVATE: &str = "acción lista para activar";
 
+/// What `blindtext --help` says of the program.
+pub const HELP_PROGRAM: &str = "lector de pantalla para Linux.";
+
 /// Help for the `blindtext` command without a subcommand and for its synonym `blindtext reader`.
 pub const HELP_READER: &str = "Arranca el lector de pantalla. Dice el nombre y el rol del objeto que recibe el foco y corta lo anterior. Es el modo por omisión cuando `blindtext` no lleva subcomando.";
 

@@ -168,8 +168,8 @@ impl<P: ProcessAudio> Resources<P> {
 
 pub(super) struct Published<T>(pub(super) NonNull<T>);
 impl<T> Published<T> {
-    pub(super) fn new(input_value: Box<T>) -> Self {
-        Self(NonNull::from(Box::leak(input_value)))
+    pub(super) fn new(value: Box<T>) -> Self {
+        Self(NonNull::from(Box::leak(value)))
     }
 }
 impl<T> Published<T> {

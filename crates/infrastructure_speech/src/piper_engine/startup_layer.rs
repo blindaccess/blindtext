@@ -111,7 +111,7 @@ impl Piper {
         let (hint_orders, hints) = create_ring(COMMANDS)?;
         let (pcm_producer, pcm) = create_pcm()?;
         let shared_value = Shared::new();
-        let mark_audio = shared_value.generations.current_item();
+        let mark_audio = shared_value.generations.current();
         let traded = shared_value.traded_value(
             (commands_consumer, hints),
             (pcm_producer, Arc::clone(&pcm.replaced)),
@@ -213,7 +213,7 @@ fn fire(
 impl Drop for Piper {
     fn drop(&mut self) {
         self.closed_item.store(true, Ordering::Release);
-        let mark = self.generations.current_item();
+        let mark = self.generations.current();
         let _ = self.generations.advance_from(mark);
         drop_hint(&self.hints, &self.canceller);
         if let Some(threadlet) = self.threadlet.take() {

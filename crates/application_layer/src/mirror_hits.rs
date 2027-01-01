@@ -6,6 +6,7 @@
 //! on the path of each focus.
 
 use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use domain::TextFixed;
 use messages::speak_focus::{NAME_OTHERS_TOOLKITS, NAME_TOOLKIT_UNKNOWN};
@@ -15,7 +16,7 @@ use crate::queries::{LabelApplication, ResultBatch, SourceLabel};
 /// distinct toolkits counted separately; the following ones are added to `others`.
 pub const SLOTS_TOOLKIT: usize = 8;
 /// bytes of a toolkit's name; a longer one is truncated.
-pub const LONG_NAME_TOOLKIT: usize = 32;
+pub const LONG_NAME_TOOLKIT: usize = 128;
 
 /// where the name used to group a focus came from.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -48,6 +49,8 @@ impl Count {
 /// the count for a toolkit.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HitsToolkit {
+    /// what tells its whole name from the others, although only a part of it is kept.
+    mark: u64,
     pub object_name: TextFixed<LONG_NAME_TOOLKIT>,
     pub origin_state: SourceName,
     pub item_count: Count,
@@ -91,15 +94,18 @@ impl HitsMirror {
 
     /// the name's slot, creating it if there is room; `None` if the table is full.
     fn slot_of(&mut self, object_name: &str, origin_state: SourceName) -> Option<&mut HitsToolkit> {
-        let new_item = clean_up(object_name);
-        let existing_state = self.slots[..self.consumed].iter().position(|r| {
-            r.origin_state == origin_state && r.object_name.as_str() == new_item.as_str()
-        });
+        let mark = mark_of(object_name);
+        let existing_state = self.slots[..self.consumed]
+            .iter()
+            .position(|r| r.origin_state == origin_state && r.mark == mark);
         let item_position = match existing_state {
             Some(item_position) => item_position,
             None if self.consumed < SLOTS_TOOLKIT => {
+                let mut kept = TextFixed::new();
+                let _ = kept.write_str(object_name);
                 self.slots[self.consumed] = HitsToolkit {
-                    object_name: new_item,
+                    mark,
+                    object_name: kept,
                     origin_state,
                     item_count: Count::default(),
                 };
@@ -125,6 +131,7 @@ impl HitsMirror {
         let mut object_name = TextFixed::new();
         let _ = object_name.write_str(NAME_OTHERS_TOOLKITS);
         Some(HitsToolkit {
+            mark: 0,
             object_name,
             origin_state: SourceName::NothingSelected,
             item_count: self.others,
@@ -132,16 +139,11 @@ impl HitsMirror {
     }
 }
 
-/// the name without spaces, quotes or control characters, so the output line can be read back field
-/// by field; a name longer than the buffer is truncated.
-fn clean_up(object_name: &str) -> TextFixed<LONG_NAME_TOOLKIT> {
-    let mut spoken_text = TextFixed::new();
-    for letter in object_name.chars() {
-        let validates =
-            !(letter.is_whitespace() || letter == '"' || letter == '\\' || letter.is_control());
-        let _ = spoken_text.write_char(if validates { letter } else { '_' });
-    }
-    spoken_text
+/// a number for a whole name, without reserving memory.
+fn mark_of(object_name: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    object_name.hash(&mut hasher);
+    hasher.finish()
 }
 
 #[cfg(test)]
@@ -212,10 +214,40 @@ mod test_suite {
         table.count_items(app, &batch(0, true, false));
         table.count_items(None, &batch(0, true, false));
         let listing: Vec<_> = table.toolkits().collect();
-        assert_eq!(listing[0].object_name.as_str(), "Mi_app__rara_");
+        assert_eq!(listing[0].object_name.as_str(), "Mi app \"rara\"");
         assert_eq!(listing[0].origin_state, SourceName::ApplicationInstance);
         assert_eq!(listing[1].object_name.as_str(), NAME_TOOLKIT_UNKNOWN);
         assert_eq!(listing[1].origin_state, SourceName::NothingSelected);
+    }
+
+    // Names that look alike when they are written or cut are of different applications.
+    #[test]
+    fn similar_names_are_counted_apart() {
+        let long = "n".repeat(32);
+        let pairs = [
+            ("Mi app".to_owned(), "Mi_app".to_owned()),
+            (format!("{long}a"), format!("{long}b")),
+        ];
+        for (one, other) in pairs {
+            let mut table = HitsMirror::default();
+            for (name, round_trips) in [(&one, 1), (&other, 0), (&one, 1)] {
+                let label = LabelApplication {
+                    object_name: name,
+                    origin_state: SourceLabel::ApplicationInstance,
+                };
+                table.count_items(Some(label), &batch(round_trips, true, false));
+            }
+            let listing: Vec<_> = table.toolkits().collect();
+            let counted = listing.iter().map(|group| {
+                let Count {
+                    focuses,
+                    zero_round_trips,
+                } = group.item_count;
+                (group.object_name.as_str(), focuses, zero_round_trips)
+            });
+            let expected = [(one.as_str(), 2, 0), (other.as_str(), 1, 1)];
+            assert!(counted.eq(expected), "{listing:?}");
+        }
     }
 
     #[test]

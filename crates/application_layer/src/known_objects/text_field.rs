@@ -16,10 +16,10 @@ use crate::navigation_keys::MASK_CONTROL;
 pub fn current_object<'a>(
     mirror: &'a Mirror,
     bus: &str,
-    file_path: &str,
+    path: &str,
 ) -> Option<AccessibleObject<'a>> {
     let view = mirror
-        .id_of(bus, file_path)
+        .id_of(bus, path)
         .and_then(|id| mirror.accessible_object(id))?;
     if !object_current(view.states)
         || (view.states.includes(State::Transient) && view.obsolete(option_flags::OBSOLETE_STATES))
@@ -36,8 +36,8 @@ pub fn current_object<'a>(
 
 /// Tells whether the text of an object can be read: what can be written, and also what can only be selected.
 #[must_use]
-pub fn allows_reading(mirror: &Mirror, bus: &str, file_path: &str) -> bool {
-    let Some(accessible_object) = current_object(mirror, bus, file_path) else {
+pub fn allows_reading(mirror: &Mirror, bus: &str, path: &str) -> bool {
+    let Some(accessible_object) = current_object(mirror, bus, path) else {
         return false;
     };
     if in_password(mirror, accessible_object.id) {

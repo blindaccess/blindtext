@@ -99,7 +99,7 @@ fn refuses(end_point: EndRequest, message: &Result<MessageText<'_>, ErrorCable>)
         return false;
     };
     let name = message.masthead().data_fields.name_error;
-    name.and_then(|name| name.spoken_text().ok())
+    name.and_then(|name| name.text().ok())
         .is_some_and(|name| name == MISSING_CHILD)
 }
 
@@ -272,7 +272,7 @@ impl ServiceMirror {
             .ok_or(ErrorSession::WithoutResponse(EndRequest::ClosedState))?;
         let requests = [RequestBatch {
             destination: Some(bus),
-            file_path: accessible_object.path.as_bytes(),
+            path: accessible_object.path.as_bytes(),
             interface: method.interface,
             member: method.member,
             call_arguments: method.call_arguments,
@@ -381,11 +381,11 @@ pub(crate) mod test_suite {
             let destinations_mark = message_body
                 .open_list(TypeUnique::new(b"(so)").unwrap())
                 .unwrap();
-            for (bus, file_path) in *destinations {
+            for (bus, path) in *destinations {
                 message_body.open_structure().unwrap();
                 message_body.write_string(bus).unwrap();
                 message_body
-                    .write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
+                    .write_path(DirectoryPath::new(path.as_bytes()).unwrap())
                     .unwrap();
                 message_body.close_structure();
             }

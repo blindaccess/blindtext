@@ -62,10 +62,10 @@ impl<const N: usize> ProducerAudio<N> {
     /// # Errors
     /// returns an error if the mark is no longer current or the stream was exhausted.
     pub fn prepare_generation(&mut self, mark: &MarkAudio) -> Result<(), ErrorStreamAudio> {
-        let Some(current_item) = self.control.generation_current() else {
+        let Some(current) = self.control.generation_current() else {
             return Err(ErrorStreamAudio::GenerationExhausted);
         };
-        if !Arc::ptr_eq(&self.control.0, &mark.current_status) || current_item != mark.generation {
+        if !Arc::ptr_eq(&self.control.0, &mark.current_status) || current != mark.generation {
             return Err(ErrorStreamAudio::GenerationObsolete);
         }
         if self.generation != Some(mark.generation) {
@@ -95,9 +95,7 @@ impl<const N: usize> ProducerAudio<N> {
     fn error_of_generation(&self, mark: MarkGeneration) -> Option<ErrorStreamAudio> {
         match self.control.generation_current() {
             None => Some(ErrorStreamAudio::GenerationExhausted),
-            Some(current_item) if current_item != mark => {
-                Some(ErrorStreamAudio::GenerationObsolete)
-            }
+            Some(current) if current != mark => Some(ErrorStreamAudio::GenerationObsolete),
             Some(_) => None,
         }
     }

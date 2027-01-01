@@ -12,14 +12,14 @@ const ITERATIONS: usize = if cfg!(miri) { 8 } else { 128 };
 
 #[test]
 fn producer_close_does_not_hide_final_publication() {
-    for input_value in 0..ITERATIONS {
+    for number in 0..ITERATIONS {
         let barrier = Arc::new(Barrier::new(2));
         let (mut producer, mut consumer) = create_ring(1).unwrap();
 
         let barrier_producer = Arc::clone(&barrier);
         let thread_producer = thread::spawn(move || {
             barrier_producer.wait();
-            producer.transmit_message(input_value).unwrap();
+            producer.transmit_message(number).unwrap();
             drop(producer);
         });
 
@@ -27,7 +27,7 @@ fn producer_close_does_not_hide_final_publication() {
         let mut incoming = 0;
         match consumer.receive() {
             Reading::Element(obtained) => {
-                assert_eq!(obtained, input_value);
+                assert_eq!(obtained, number);
                 incoming += 1;
             }
             Reading::Blank => {}
@@ -37,7 +37,7 @@ fn producer_close_does_not_hide_final_publication() {
         thread_producer.join().unwrap();
         match consumer.receive() {
             Reading::Element(obtained) => {
-                assert_eq!(obtained, input_value);
+                assert_eq!(obtained, number);
                 incoming += 1;
             }
             Reading::Disconnected => {}
@@ -70,8 +70,8 @@ fn consumer_close_and_competing_send_destroy_value_exactly_once() {
             let outcome = producer.transmit_message(CountDrop(counter_producer));
             let accepted = match outcome {
                 Ok(()) => true,
-                Err(ErrorSending::ConsumerClosed(input_value)) => {
-                    drop(input_value);
+                Err(ErrorSending::ConsumerClosed(rejected)) => {
+                    drop(rejected);
                     false
                 }
                 Err(ErrorSending::Filled(_)) => panic!("el anillo empezó vacío"),

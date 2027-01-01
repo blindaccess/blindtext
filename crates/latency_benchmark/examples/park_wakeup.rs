@@ -24,6 +24,9 @@
 //! Prints p50, p95, p99 and maximum in microseconds, how many wake-ups fell during the spin, and
 //! the CPU the sleeping thread spent, in total and per wake-up.
 
+#[path = "support/signal_wait.rs"]
+mod signal_wait;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -31,10 +34,7 @@ use std::time::{Duration, Instant};
 
 use latency_benchmark::confirmed_thread::spawn_confirmed;
 use latency_benchmark::percentiles::calculate;
-
-/// Cap for each `park_timeout` of the sleeping thread: it only prevents hanging if something goes
-/// wrong.
-const LIMIT_PARK: Duration = Duration::from_secs(2);
+use signal_wait::{Measurement, Quote, wait_signal};
 
 /// What was requested on the command line.
 #[derive(Clone, Copy)]
@@ -48,33 +48,8 @@ struct Options {
     time_slice: Option<Duration>,
 }
 
-/// What the two threads share.
-struct Quote {
-    base: Instant,
-    /// Time (ns since `base`) at which the waker did `unpark`.
-    output_ns: AtomicU64,
-    /// The sleeping thread is about to enter its wait.
-    armed: AtomicBool,
-    /// The waker has already taken its time and called `unpark`.
-    event_signal: AtomicBool,
-}
-
-impl Quote {
-    fn now_ns(&self) -> u64 {
-        u64::try_from(self.base.elapsed().as_nanos()).unwrap_or(u64::MAX)
-    }
-}
-
 /// The samples of a day at the longest usual pause fit well below this.
 const MAXIMUM_REPETITIONS: usize = 100_000_000;
-
-/// What the sleeping thread measures.
-struct Measurement {
-    wakeups: Vec<u64>,
-    in_rotation: usize,
-    cpu: Duration,
-    wall: Duration,
-}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = read_options(std::env::args().skip(1))?;
@@ -85,18 +60,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         event_signal: AtomicBool::new(false),
     });
     let (identity_send, identity_receive) = mpsc::channel();
+    let (begin, beginning) = mpsc::channel();
     let sleeping = {
         let quotation = Arc::clone(&quotation);
         thread::Builder::new()
             .name("dormido".into())
-            .spawn(move || sleep_thread(&quotation, options, &identity_send))?
+            .spawn(move || sleep_thread(&quotation, options, &identity_send, &beginning))?
     };
     let goal = identity_receive.recv()?;
     let occupant = Occupant::fire(options)?;
     if let Some((_, cpu)) = options.cpus {
         set_item(cpu)?;
     }
-    wake(&quotation, &goal, options);
+    wake(&quotation, &goal, options, &begin);
     occupant.stop_operation()?;
     let mut metric = sleeping.join().map_err(|_| "el hilo dormido murió")??;
     print_output(&mut metric, options)
@@ -119,10 +95,8 @@ fn read_options(
     let mut call_arguments = call_arguments.peekable();
     while let Some(selection_option) = call_arguments.next() {
         let mut input_values = Vec::new();
-        while let Some(input_value) =
-            call_arguments.next_if(|spoken_text| !spoken_text.starts_with("--"))
-        {
-            input_values.push(input_value.parse::<u64>()?);
+        while let Some(argument) = call_arguments.next_if(|argument| !argument.starts_with("--")) {
+            input_values.push(argument.parse::<u64>()?);
         }
         apply(&mut options, &selection_option, &input_values)?;
     }
@@ -198,16 +172,15 @@ impl Occupant {
     }
 }
 
-/// A thread that spins on the given CPU until asked to stop; returns once it is pinned there.
+/// A thread that spins on the given CPU until asked to stop; returns once it spins there.
 fn turn_in(
     cpu: u64,
     stop_operation: Arc<AtomicBool>,
 ) -> Result<thread::JoinHandle<()>, Box<dyn std::error::Error>> {
     let pin = move || set_item(cpu).map_err(|error| error.to_string());
     let spin = move || {
-        while !stop_operation.load(Ordering::Acquire) {
-            std::hint::spin_loop();
-        }
+        std::hint::spin_loop();
+        !stop_operation.load(Ordering::Acquire)
     };
     Ok(spawn_confirmed("ocupante", pin, spin)?)
 }
@@ -250,7 +223,16 @@ fn print_output(
     options: Options,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let summary = calculate(&mut metric.wakeups)?;
-    let repetitions = u32::try_from(metric.wakeups.len().max(1)).unwrap_or(u32::MAX);
+    let whole = metric.wakeups.len() + metric.without_wait.len();
+    let repetitions = u32::try_from(whole.max(1)).unwrap_or(u32::MAX);
+    let skipped = match metric.without_wait.len() {
+        0 => "0".to_owned(),
+        count => {
+            let apart = calculate(&mut metric.without_wait)?;
+            let [p50, most] = [apart.p50, apart.greatest].map(micros);
+            format!("{count} (p50 {p50:.1} us, máximo {most:.1} us)")
+        }
+    };
     let cpus = options.cpus.map_or_else(
         || "libres".to_owned(),
         |(sleeping, alarm)| format!("{sleeping}/{alarm}"),
@@ -265,7 +247,7 @@ fn print_output(
         "sin medir".to_owned()
     };
     println!(
-        "despertar de park_timeout: {} repeticiones, giro {} us, cpus {cpus}, pausa {}-{} us, trabajo {} us, ocupante {}, porción {} us; p50 {:.1} us, p95 {:.1} us, p99 {:.1} us, máximo {:.1} us; en giro {}; cpu del dormido {cpu}",
+        "despertar de park_timeout: {} repeticiones, giro {} us, cpus {cpus}, pausa {}-{} us, trabajo {} us, ocupante {}, porción {} us; p50 {:.1} us, p95 {:.1} us, p99 {:.1} us, máximo {:.1} us; en giro {}; sin esperar {skipped}; cpu del dormido {cpu}",
         metric.wakeups.len(),
         options.rotation.as_micros(),
         options.pause_us.0,
@@ -290,6 +272,7 @@ fn sleep_thread(
     quotation: &Quote,
     options: Options,
     identity: &mpsc::Sender<thread::Thread>,
+    beginning: &mpsc::Receiver<()>,
 ) -> Result<Measurement, String> {
     if let Some((cpu, _)) = options.cpus {
         set_item(cpu).map_err(|error| error.to_string())?;
@@ -300,6 +283,7 @@ fn sleep_thread(
     let mut metric = Measurement {
         wakeups: Vec::with_capacity(options.repetitions),
         in_rotation: 0,
+        without_wait: Vec::with_capacity(options.repetitions),
         cpu: Duration::ZERO,
         wall: Duration::ZERO,
     };
@@ -307,43 +291,20 @@ fn sleep_thread(
     identity
         .send(thread::current())
         .map_err(|error| error.to_string())?;
+    beginning.recv().map_err(|error| error.to_string())?;
     let cpu_initial = cpu_of_thread();
     let startup_state = Instant::now();
     for _ in 0..options.repetitions {
         quotation.armed.store(true, Ordering::Release);
-        if rotate(quotation, options.rotation) {
-            metric.in_rotation += 1;
-        }
-        while !quotation.event_signal.load(Ordering::Acquire) {
-            thread::park_timeout(LIMIT_PARK);
-        }
+        let way = wait_signal(quotation, options.rotation);
         let turnaround = quotation.now_ns();
         let output_result = quotation.output_ns.load(Ordering::Relaxed);
-        metric
-            .wakeups
-            .push(turnaround.saturating_sub(output_result));
+        metric.note(way, turnaround.saturating_sub(output_result));
         quotation.event_signal.store(false, Ordering::Release);
     }
     metric.wall = startup_state.elapsed();
     metric.cpu = cpu_of_thread().saturating_sub(cpu_initial);
     Ok(metric)
-}
-
-/// Spins until `rotation`, watching the signal; `true` if the signal arrived while spinning.
-fn rotate(quotation: &Quote, rotation: Duration) -> bool {
-    if rotation.is_zero() {
-        return false;
-    }
-    let startup_state = Instant::now();
-    while startup_state.elapsed() < rotation {
-        if quotation.event_signal.load(Ordering::Acquire) {
-            return true;
-        }
-        for _ in 0..32 {
-            std::hint::spin_loop();
-        }
-    }
-    false
 }
 
 /// The CPU spent by the calling thread, according to the thread's CPU clock.
@@ -359,7 +320,11 @@ const fn cpu_of_thread() -> Duration {
 }
 
 /// The waker: random pause, time, signal, `unpark` and the requested work.
-fn wake(quotation: &Quote, goal: &thread::Thread, options: Options) {
+fn wake(quotation: &Quote, goal: &thread::Thread, options: Options, begin: &mpsc::Sender<()>) {
+    // everybody is in place, so the clocks of the sleeping thread may start, if it is still there
+    if begin.send(()).is_err() {
+        return;
+    }
     let (minimum_state, maximum_limit) = options.pause_us;
     let mut randomness = 0x9E37_79B9_7F4A_7C15_u64;
     for _ in 0..options.repetitions {

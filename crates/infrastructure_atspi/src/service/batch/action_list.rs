@@ -213,7 +213,7 @@ fn read_action_name<'a>(message: &MessageText<'a>) -> Option<&'a str> {
     let Amount::StringValue(name) = only_value(message)? else {
         return None;
     };
-    name.spoken_text().ok()
+    name.text().ok()
 }
 
 /// Extracts the name, which occupies the first field of the `(sss)` tuple.
@@ -224,7 +224,7 @@ fn action_name(entry: Option<Amount<'_>>) -> Option<&str> {
     let Amount::StringValue(name) = fields.next()?.ok()? else {
         return None;
     };
-    name.spoken_text().ok()
+    name.text().ok()
 }
 
 #[cfg(test)]

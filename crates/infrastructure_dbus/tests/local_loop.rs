@@ -36,9 +36,9 @@ mod linux {
     /// One production end and the other, a test end.
     fn couple() -> Outcome<(ConnectionUnix, UnixStream)> {
         let folder = tempfile::tempdir()?;
-        let file_path = folder.path().join("loop.sock");
-        let server = UnixListener::bind(&file_path)?;
-        let direction_value = super::common::address::unix_path_address(&file_path);
+        let socket_path = folder.path().join("loop.sock");
+        let server = UnixListener::bind(&socket_path)?;
+        let direction_value = super::common::address::unix_path_address(&socket_path);
         let mut connection = ConnectionUnix::establish_connection(
             &direction_value,
             Instant::now() + Duration::from_secs(2),
@@ -132,7 +132,7 @@ mod linux {
         let destination = format!("org.blindtext.{}", "Largo".repeat(40));
         let accessible_object = ObjectDiagnostic {
             destination: Some(&destination),
-            file_path: DirectoryPath::new(b"/org/blindtext")?,
+            path: DirectoryPath::new(b"/org/blindtext")?,
         };
         let accepted: Result<Vec<u32>, ErrorLoop> = (0..u64::from(MESSAGES))
             .map(|context| {
@@ -164,8 +164,6 @@ mod linux {
         peer: UnixStream,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Outcome<(T, UnixStream)> {
-        // the loop goes back to sleep before it is asked to stop
-        thread::sleep(Duration::from_millis(20));
         let (done, ended) = mpsc::channel();
         thread::spawn(move || done.send(work()));
         if let Ok(value) = ended.recv_timeout(TIMEOUT) {
@@ -174,6 +172,43 @@ mod linux {
         drop(peer);
         let _ = ended.recv_timeout(TIMEOUT);
         Err("the loop did not end in time".into())
+    }
+
+    // Where the kernel tells what the thread of a loop does.
+    type Turns = mpsc::Receiver<std::path::PathBuf>;
+
+    // Start a loop that tells its thread in each turn, the last thing before it goes to sleep.
+    fn fire_watched(
+        connection: ConnectionUnix,
+        input_entry: &InputConnection<'_>,
+    ) -> Outcome<(ThreadLoop, ClientLoop, Turns)> {
+        let (told, turns) = mpsc::channel();
+        let guard = move || {
+            let thread = std::fs::read_link("/proc/thread-self").unwrap_or_default();
+            let _ = told.send(std::path::Path::new("/proc").join(thread).join("stat"));
+            (None, false)
+        };
+        let (threadlet, client) =
+            LoopDbus::launch_with_guard(SMALL, connection, input_entry, |_| {}, guard)?;
+        Ok((threadlet, client, turns))
+    }
+
+    // Wait until the loop sleeps with nothing left to do. Only then a stop needs its own notice.
+    fn wait_asleep(turns: &Turns) -> Outcome<()> {
+        let mut stat = turns.recv_timeout(TIMEOUT)?;
+        let limit = Instant::now() + TIMEOUT;
+        loop {
+            let state = std::fs::read_to_string(&stat)?;
+            let is_asleep = state
+                .rsplit_once(") ")
+                .is_some_and(|(_, rest)| rest.starts_with('S'));
+            match turns.try_recv() {
+                Ok(next) => stat = next,
+                Err(_) if is_asleep => return Ok(()),
+                Err(_) if Instant::now() >= limit => return Err("the loop never slept".into()),
+                Err(_) => thread::yield_now(),
+            }
+        }
     }
 
     /// Small configuration for the tests that do not need volume.
@@ -188,7 +223,7 @@ mod linux {
     fn accessible_object() -> Outcome<ObjectDiagnostic<'static>> {
         Ok(ObjectDiagnostic {
             destination: Some("org.blindtext.Test"),
-            file_path: DirectoryPath::new(b"/org/blindtext")?,
+            path: DirectoryPath::new(b"/org/blindtext")?,
         })
     }
 
@@ -408,7 +443,7 @@ mod linux {
         let length = format!("org.blindtext.{}", "Largo".repeat(40));
         let large = ObjectDiagnostic {
             destination: Some(&length),
-            file_path: DirectoryPath::new(b"/org/blindtext")?,
+            path: DirectoryPath::new(b"/org/blindtext")?,
         };
         assert!(matches!(
             ping(&mut client, &large, 1, None),
@@ -418,7 +453,7 @@ mod linux {
         // The same client keeps serving calls that do fit.
         let small_item = ObjectDiagnostic {
             destination: None,
-            file_path: DirectoryPath::new(b"/a")?,
+            path: DirectoryPath::new(b"/a")?,
         };
         ping(&mut client, &small_item, 2, Some(Duration::from_millis(20)))?;
         assert_eq!(gather(&mut client, 1)?, [(2, EndRequest::Deadline)]);
@@ -432,12 +467,13 @@ mod linux {
         let (connection, peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
         let input_entry = InputConnection::new(Reception::new(&mut storage), false);
-        let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
+        let (threadlet, mut client, turns) = fire_watched(connection, &input_entry)?;
         let accessible_object = accessible_object()?;
         // The other end never answers, and the requests have no deadline.
         for context in 0..3 {
             ping(&mut client, &accessible_object, context, None)?;
         }
+        wait_asleep(&turns)?;
         let (ended, _peer) = within(peer, move || {
             threadlet.halt()?;
             threadlet.wait_until_ready()
@@ -465,9 +501,10 @@ mod linux {
         let (connection, peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
         let input_entry = InputConnection::new(Reception::new(&mut storage), false);
-        let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
+        let (threadlet, mut client, turns) = fire_watched(connection, &input_entry)?;
         let accessible_object = accessible_object()?;
         // Dropping the thread stops it and waits for it: no thread is left alive.
+        wait_asleep(&turns)?;
         within(peer, move || drop(threadlet))?;
         assert!(matches!(
             ping(&mut client, &accessible_object, 1, None),
@@ -475,7 +512,8 @@ mod linux {
         ));
 
         let (connection, peer) = couple()?;
-        let (threadlet, client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
+        let (threadlet, client, turns) = fire_watched(connection, &input_entry)?;
+        wait_asleep(&turns)?;
         // With no client, nobody collects results: the loop ends on its own.
         let (ended, _peer) = within(peer, move || {
             drop(client);
@@ -785,7 +823,6 @@ mod linux {
                 bytes_output: SMALL.bytes_message - 1,
                 ..SMALL
             },
-            // What was left of the authentication would not fit in the reception.
             ConfigurationLoop {
                 bytes_reception: 0,
                 ..SMALL
@@ -793,15 +830,40 @@ mod linux {
         ];
         let mut connection = Some(connection);
         for configuration in unacceptable {
-            let Some(current_item) = connection.take() else {
+            let Some(taken) = connection.take() else {
                 break;
             };
-            let outcome = LoopDbus::new(configuration, current_item, &input_entry);
+            let outcome = LoopDbus::new(configuration, taken, &input_entry);
             assert!(matches!(
                 outcome.err(),
                 Some(ErrorLoop::ConfigurationInvalidates)
             ));
             connection = Some(couple()?.0);
+        }
+        Ok(())
+    }
+
+    // What was left of the authentication has to fit in the reception of the loop.
+    #[test]
+    fn leftovers_of_the_authentication_need_their_room() -> Outcome<()> {
+        let mut storage = vec![0_u8; 4096];
+        let mut reception = Reception::new(&mut storage);
+        let left = super::common::signal_state_changed(OrderBytes::Small);
+        reception.attach(&left)?;
+        let input_entry = InputConnection::new(reception, false);
+        assert_eq!(input_entry.bytes_pending().len(), left.len());
+        for (bytes_reception, fits) in [(left.len() - 1, false), (left.len(), true)] {
+            let (connection, _peer) = couple()?;
+            let configuration = ConfigurationLoop {
+                bytes_reception,
+                ..SMALL
+            };
+            let outcome = LoopDbus::new(configuration, connection, &input_entry);
+            assert_eq!(outcome.is_ok(), fits);
+            assert!(matches!(
+                outcome.err(),
+                None | Some(ErrorLoop::ConfigurationInvalidates)
+            ));
         }
         Ok(())
     }

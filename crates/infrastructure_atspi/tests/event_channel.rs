@@ -7,8 +7,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{EventValue, signal_event};
+use infrastructure_atspi::atspi_event::{AtspiEvent, decode_event};
 use infrastructure_atspi::event_channel::create_channel_events;
-use infrastructure_atspi::input_event::{AtspiEvent, decode_event};
 use infrastructure_dbus::{MessageText, OrderBytes};
 
 #[test]
@@ -17,8 +17,8 @@ fn event_is_forwarded_intact_and_decoded_by_peer() {
     let bytes = signal_event(OrderBytes::Small, &EventValue::default());
     emitter.publish_value(&MessageText::decode_message(&bytes).unwrap());
     let raw_bytes = receiver.receive().unwrap();
-    let input_event = decode_event(&raw_bytes.correspondence().unwrap()).unwrap();
-    assert_eq!(input_event.detail, "focused");
+    let event = decode_event(&raw_bytes.correspondence().unwrap()).unwrap();
+    assert_eq!(event.detail, "focused");
     assert!(receiver.receive().is_none());
     assert_eq!((receiver.incoming(), receiver.discarded_items()), (1, 0));
 }
@@ -54,12 +54,20 @@ fn cache_signals_and_owner_change_are_forwarded() {
         member: "NameAcquired",
         ..EventValue::default()
     };
-    for input_event in [&cache, &possessor, &other_of_bus] {
-        let bytes = signal_event(OrderBytes::Small, input_event);
+    for event in [&cache, &possessor, &other_of_bus] {
+        let bytes = signal_event(OrderBytes::Small, event);
         emitter.publish_value(&MessageText::decode_message(&bytes).unwrap());
     }
-    assert!(receiver.receive().is_some());
-    assert!(receiver.receive().is_some());
+    for expected in [&cache, &possessor] {
+        let raw_bytes = receiver.receive().unwrap();
+        let message = raw_bytes.correspondence().unwrap();
+        let data_fields = &message.masthead().data_fields;
+        let names = [data_fields.interface, data_fields.member];
+        assert_eq!(
+            names.map(|name| name.unwrap().bytes()),
+            [expected.interface, expected.member].map(str::as_bytes)
+        );
+    }
     assert!(
         receiver.receive().is_none(),
         "NameAcquired no le sirve a nadie"
@@ -71,16 +79,16 @@ fn cache_signals_and_owner_change_are_forwarded() {
 fn full_ring_preserves_latest_focus_and_counts_replacements() {
     let (mut emitter, mut receiver) = create_channel_events(2).unwrap();
     for path in ["/1", "/2", "/3", "/4", "/5"] {
-        let input_event = EventValue {
+        let event = EventValue {
             path: path.as_bytes(),
             ..EventValue::default()
         };
-        let bytes = signal_event(OrderBytes::Small, &input_event);
+        let bytes = signal_event(OrderBytes::Small, &event);
         emitter.publish_value(&MessageText::decode_message(&bytes).unwrap());
     }
     let mut arrived = Vec::new();
-    while let Some(input_event) = receiver.receive() {
-        let correspondence = input_event.correspondence().unwrap();
+    while let Some(event) = receiver.receive() {
+        let correspondence = event.correspondence().unwrap();
         let focus = decode_event(&correspondence).unwrap();
         arrived.push(focus.accessible_object.path.to_owned());
     }
@@ -107,9 +115,9 @@ fn event_larger_than_slot_is_discarded() {
 }
 
 // Publish one large event and check what the consumer receives.
-fn check_delivery(input_event: &EventValue<'_>, check: impl FnOnce(&AtspiEvent<'_>)) {
+fn check_delivery(event: &EventValue<'_>, check: impl FnOnce(&AtspiEvent<'_>)) {
     let (mut emitter, mut receiver) = create_channel_events(2).unwrap();
-    let bytes = signal_large(input_event);
+    let bytes = signal_large(event);
     let original = MessageText::decode_message(&bytes).unwrap();
     emitter.publish_value(&original);
     let delivered = receiver.receive().unwrap();
@@ -131,13 +139,13 @@ fn check_delivery(input_event: &EventValue<'_>, check: impl FnOnce(&AtspiEvent<'
 fn long_text_change_keeps_its_two_ends() {
     let text = format!("first{}last", "ñ".repeat(4000));
     for (member, detail) in [("TextChanged", "insert"), ("Announcement", "")] {
-        let input_event = EventValue {
+        let event = EventValue {
             member,
             detail,
             text: Some(&text),
             ..EventValue::default()
         };
-        check_delivery(&input_event, |shortened| {
+        check_delivery(&event, |shortened| {
             let kept = shortened.text_of_value().unwrap();
             assert!(kept.starts_with("firstñ") && kept.ends_with("ñlast"));
             assert_eq!(kept.matches('\n').count(), 1);
@@ -153,14 +161,14 @@ fn short_text_with_huge_properties_stays_whole() {
         ("TextChanged", "insert"),
         ("PropertyChange", "accessible-name"),
     ] {
-        let input_event = EventValue {
+        let event = EventValue {
             member,
             detail,
             text: Some("whole"),
             properties: &[("Name", name.as_str())],
             ..EventValue::default()
         };
-        check_delivery(&input_event, |shortened| {
+        check_delivery(&event, |shortened| {
             assert_eq!(shortened.text_of_value(), Some("whole"));
         });
     }
@@ -170,13 +178,13 @@ fn short_text_with_huge_properties_stays_whole() {
 #[test]
 fn long_property_arrives_without_its_value() {
     let name = "a".repeat(5000);
-    let input_event = EventValue {
+    let event = EventValue {
         member: "PropertyChange",
         detail: "accessible-name",
         text: Some(&name),
         ..EventValue::default()
     };
-    check_delivery(&input_event, |shortened| {
+    check_delivery(&event, |shortened| {
         assert_eq!(shortened.text_of_value(), None);
     });
 }
@@ -237,6 +245,6 @@ fn wait_returns_when_another_thread_sends_an_event() {
     threadlet.join().unwrap();
 }
 
-fn signal_large(input_event: &EventValue<'_>) -> Vec<u8> {
-    common::signal_event_with_place(OrderBytes::Small, input_event, 16 * 1024)
+fn signal_large(event: &EventValue<'_>) -> Vec<u8> {
+    common::signal_event_with_place(OrderBytes::Small, event, 16 * 1024)
 }

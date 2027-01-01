@@ -286,15 +286,21 @@ OPENED, MASKED, SESSIONS = [], [], []
 CREATED = []
 
 
+# Tell whether a login prompt is masked. Without an answer nobody knows whose it is.
+def is_masked(prompt: str) -> bool:
+    command = ["systemctl", "is-enabled", prompt]
+    state = subprocess.run(command, check=False, capture_output=True, text=True).stdout.strip()
+    if not state:
+        raise SystemExit(f"the state of {prompt} is not known")
+    return state.startswith("masked")
+
+
 # Keep the login prompts away from the terminal, and remember the ones that were not masked before.
 def mask_prompts() -> None:
-    for prompt in PROMPTS:
-        state = subprocess.run(
-            ["systemctl", "is-enabled", prompt], check=False, capture_output=True, text=True
-        )
-        if not state.stdout.startswith("masked"):
-            MASKED.append(prompt)
-    subprocess.run(["systemctl", "mask", "--quiet", "--runtime", "--now", *MASKED], check=False)
+    free = [prompt for prompt in PROMPTS if not is_masked(prompt)]
+    MASKED.extend(free)
+    if free:
+        subprocess.run(["systemctl", "mask", "--quiet", "--runtime", "--now", *free], check=True)
 
 
 # Copy the reader with a name of this run, so that only this one is stopped.
@@ -333,15 +339,40 @@ def stop_session() -> None:
             check=False,
             stderr=subprocess.DEVNULL,
         )
+    wait_for(has_ended, 10, "the end of the session of the test")
 
 
+# Tell whether nothing of this run is left: neither its units nor its session.
+def has_ended() -> bool:
+    command = ["systemctl", "is-active", "--quiet"]
+    active = [
+        unit for unit in CREATED if subprocess.run([*command, unit], check=False).returncode == 0
+    ]
+    return not active and not (SESSIONS and set(SESSIONS) & set(sessions_there()))
+
+
+# Give the login prompts back. One that stays masked would leave its terminal closed.
 def unmask_prompts() -> None:
-    if MASKED:
-        subprocess.run(["systemctl", "unmask", "--quiet", "--runtime", *MASKED], check=False)
+    if not MASKED:
+        return
+    subprocess.run(["systemctl", "unmask", "--quiet", "--runtime", *MASKED], check=False)
+    closed = [prompt for prompt in MASKED if is_masked(prompt)]
+    if closed:
+        raise SystemExit(f"still masked: {' '.join(closed)}")
+
+
+# What was said in each step, from the lines of the reader with their times. What came before the
+# first step has no name.
+def said_by_step(lines: list[str], marks: list[tuple[str, int]]) -> dict[str, list[str]]:
+    said = {"": []} | {name: [] for name, _ in marks}
+    for line in lines:
+        at, _, text = line.partition("\t")
+        said[next((name for name, start in reversed(marks) if start <= int(at)), "")].append(text)
+    return said
 
 
 # Compare what each key did and what was said with what they have to be.
-def judge(results: dict[str, str]) -> int:
+def judge(results: dict[str, str], said: dict[str, list[str]]) -> int:
     ctrl_s = "press Control_L press s release s release Control_L"
     expected = {
         "typing": "press a release a press Shift_L press S release S release Shift_L",
@@ -355,9 +386,12 @@ def judge(results: dict[str, str]) -> int:
     wrong = {
         name: results.get(name) for name, keys in expected.items() if results.get(name) != keys
     }
-    said = results.get("speech", "").split(" | ")
-    wrong.update({key: "not said" for key in "ad" if key not in said})
-    wrong.update({key: "said" for key in "xy" if key in said})
+    # each letter is said in its own step, and the ones of the other terminal never
+    for name, key in (("typing", "a"), ("return", "d")):
+        if key not in said.get(name, []):
+            wrong[f"{name} said"] = said.get(name)
+    everything = [text for texts in said.values() for text in texts]
+    wrong.update({key: "said" for key in "xy" if key in everything})
     print("wrong:", wrong or "nothing")
     return 1 if wrong else 0
 
@@ -371,12 +405,13 @@ def main() -> int:
     first, second = Keyboard("First keyboard"), Keyboard("Second keyboard")
     wait_for(lambda: first.path() and second.path(), 5, "the keyboards")
     time.sleep(0.5)
-    results = {}
+    results, marks, said = {}, [], {}
     log = output / "keys.log"
 
     # Do something and give what the window received meanwhile.
     def received(name: str, action: Callable[..., Any]) -> None:
         start = log.stat().st_size
+        marks.append((name, time.monotonic_ns()))
         action()
         time.sleep(0.6)
         results[name] = " ".join(log.read_text()[start:].split())
@@ -417,7 +452,7 @@ def main() -> int:
         wait_for(lambda: not first.is_captured(), 5, "the keyboard for the other terminal")
         results["freed"] = f"{(time.monotonic() - start) * 1000:.0f} ms"
         received("elsewhere", lambda: first.tap(LETTERS["x"], LETTERS["y"]))
-        results["other"] = "".join(sorted(other.read_text()))
+        results["other"] = other.read_text()
         show_terminal(HOME_TERMINAL)
         wait_for(first.is_captured, 5, "the keyboard after coming back")
         time.sleep(1)
@@ -427,14 +462,13 @@ def main() -> int:
         speech = output / "reader.speech"
         wait_for(speech.exists, 10, "what the reader said")
         time.sleep(0.5)
-        results["speech"] = " | ".join(
-            line.partition("\t")[2] for line in speech.read_text().splitlines()
-        )
+        said = said_by_step(Path(f"{speech}.times").read_text().splitlines(), marks)
     finally:
         close_session()
         for name, result in results.items():
             print(f"{name}: {result}")
-    return judge(results)
+        print("speech:", said)
+    return judge(results, said)
 
 
 if __name__ == "__main__":

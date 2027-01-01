@@ -1,15 +1,19 @@
 //! Encodes and decodes the Wayland messages that the seat needs.
 
+use std::collections::VecDeque;
 use std::io;
 
 const HEADER: usize = 8;
 const DISPLAY: u32 = 1;
 pub(super) const REGISTRY: u32 = 2;
 const SEAT_INTERFACE: &[u8] = b"wl_seat";
-/// The version that announces the repetition delay.
-pub(super) const SEAT_VERSION: u32 = 4;
+/// The version whose seats can also be given back. The repetition delay comes from the one before.
+pub(super) const SEAT_VERSION: u32 = 5;
 /// The version from which a keyboard can be given back.
 pub(super) const RELEASE_VERSION: u32 = 3;
+/// Seats that went away and are remembered. What they said before is read in order, so nothing of the
+/// ones from long ago is still on its way.
+const OLD_SEATS: usize = 16;
 
 /// The numbers of the objects in use, which tell what each event is about.
 #[derive(Debug, Default)]
@@ -17,7 +21,25 @@ pub(super) struct Objects {
     pub(super) seat: Option<u32>,
     pub(super) keyboard: Option<u32>,
     /// The seats that went away. Whatever else came from them is old.
-    pub(super) old_seats: Vec<u32>,
+    old_seats: VecDeque<u32>,
+}
+
+impl Objects {
+    /// Leaves the seat in use, whose events are old from now on.
+    pub(super) fn retire_seat(&mut self) {
+        let Some(seat) = self.seat.take() else {
+            return;
+        };
+        if self.old_seats.len() == OLD_SEATS {
+            self.old_seats.pop_front();
+        }
+        self.old_seats.push_back(seat);
+    }
+
+    /// Forgets an object that the compositor has deleted. It says nothing else.
+    pub(super) fn forget(&mut self, id: u32) {
+        self.old_seats.retain(|seat| *seat != id);
+    }
 }
 
 /// What the compositor said, already without its framing.
@@ -32,6 +54,10 @@ pub(super) enum Event {
         name: u32,
     },
     Capabilities(u32),
+    /// An object of this client that was given back is gone.
+    Deleted {
+        id: u32,
+    },
     Layout {
         format: u32,
         size: u32,
@@ -64,6 +90,9 @@ pub(super) enum Request {
     ReleaseKeyboard {
         id: u32,
     },
+    ReleaseSeat {
+        id: u32,
+    },
 }
 
 impl Request {
@@ -73,6 +102,7 @@ impl Request {
             Self::GetRegistry { id } => message(DISPLAY, 1, &id.to_ne_bytes()),
             Self::GetKeyboard { seat, id } => message(seat, 1, &id.to_ne_bytes()),
             Self::ReleaseKeyboard { id } => message(id, 0, &[]),
+            Self::ReleaseSeat { id } => message(id, 3, &[]),
             Self::BindSeat {
                 registry,
                 name,
@@ -122,6 +152,7 @@ pub(super) fn next_event(bytes: &[u8], objects: &Objects) -> io::Result<Option<(
 fn decode(object: u32, opcode: u32, body: &[u8], objects: &Objects) -> Option<Event> {
     match (object, opcode) {
         (DISPLAY, 0) => Some(Event::Failed),
+        (DISPLAY, 1) => word(body, 0).map(|id| Event::Deleted { id }),
         (DISPLAY, _) => Some(Event::Other),
         (REGISTRY, _) => decode_registry(opcode, body),
         (id, _) if objects.old_seats.contains(&id) => Some(Event::Other),
@@ -204,6 +235,7 @@ mod test_suite {
             [3, 12 << 16 | 1, 4]
         );
         assert_eq!(words(Request::ReleaseKeyboard { id: 4 }), [4, 8 << 16]);
+        assert_eq!(words(Request::ReleaseSeat { id: 3 }), [3, 8 << 16 | 3]);
         let bind = words(Request::BindSeat {
             registry: 2,
             name: 9,
@@ -258,7 +290,7 @@ mod test_suite {
         Objects {
             seat: Some(3),
             keyboard: Some(keyboard),
-            old_seats: Vec::new(),
+            old_seats: VecDeque::new(),
         }
     }
 
@@ -269,7 +301,7 @@ mod test_suite {
         let objects = Objects {
             seat: Some(6),
             keyboard: Some(7),
-            old_seats: vec![3],
+            old_seats: VecDeque::from([3]),
         };
         for (id, expected) in [(3, Event::Other), (6, Event::Capabilities(2))] {
             let (event, _) = next_event(&capabilities(id), &objects).unwrap().unwrap();
@@ -304,5 +336,22 @@ mod test_suite {
             next_event(&repeat, &with_keyboard(6)).unwrap(),
             Some((Event::Other, 16))
         );
+    }
+
+    // However many seats come and go, only a few are remembered, and none once it is deleted.
+    #[test]
+    fn the_old_seats_have_a_limit() {
+        let mut objects = Objects::default();
+        for id in 3..1_000 {
+            objects.seat = Some(id);
+            objects.retire_seat();
+            assert!(objects.old_seats.len() <= OLD_SEATS);
+        }
+        assert_eq!(objects.old_seats.back(), Some(&999));
+        let deleted = message(DISPLAY, 1, &999_u32.to_ne_bytes());
+        let (event, _) = next_event(&deleted, &objects).unwrap().unwrap();
+        assert_eq!(event, Event::Deleted { id: 999 });
+        objects.forget(999);
+        assert!(!objects.old_seats.contains(&999));
     }
 }

@@ -83,7 +83,7 @@ impl FormatCache {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReferenceObject<'a> {
     pub name_bus: &'a str,
-    pub file_path: DirectoryPath<'a>,
+    pub path: DirectoryPath<'a>,
 }
 
 /// An object of the cache.
@@ -113,21 +113,21 @@ fn following<'a>(input_values: &mut Values<'a>) -> Result<Amount<'a>, ErrorCache
 
 fn string<'a>(input_values: &mut Values<'a>) -> Result<&'a str, ErrorCache> {
     match following(input_values)? {
-        Amount::StringValue(string) => Ok(string.spoken_text()?),
+        Amount::StringValue(string) => Ok(string.text()?),
         _ => Err(ErrorCache::FieldUnexpected),
     }
 }
 
 fn integer(input_values: &mut Values<'_>) -> Result<i32, ErrorCache> {
     match following(input_values)? {
-        Amount::I32(input_value) => Ok(input_value),
+        Amount::I32(number) => Ok(number),
         _ => Err(ErrorCache::FieldUnexpected),
     }
 }
 
 fn natural(input_values: &mut Values<'_>) -> Result<u32, ErrorCache> {
     match following(input_values)? {
-        Amount::U32(input_value) => Ok(input_value),
+        Amount::U32(number) => Ok(number),
         _ => Err(ErrorCache::FieldUnexpected),
     }
 }
@@ -145,10 +145,7 @@ fn reference<'a>(input_values: &mut Values<'a>) -> Result<ReferenceObject<'a>, E
     };
     let name_bus = string(&mut data_fields)?;
     match following(&mut data_fields)? {
-        Amount::DirectoryPath(file_path) => Ok(ReferenceObject {
-            name_bus,
-            file_path,
-        }),
+        Amount::DirectoryPath(path) => Ok(ReferenceObject { name_bus, path }),
         _ => Err(ErrorCache::FieldUnexpected),
     }
 }
@@ -179,8 +176,8 @@ impl<'a> ElementCache<'a> {
         set_from_list(self.states.clone())
     }
 
-    fn from_value(input_value: Amount<'a>, value_format: FormatCache) -> Result<Self, ErrorCache> {
-        let Amount::Structure(mut data_fields) = input_value else {
+    fn from_value(value: Amount<'a>, value_format: FormatCache) -> Result<Self, ErrorCache> {
+        let Amount::Structure(mut data_fields) = value else {
             return Err(ErrorCache::FieldUnexpected);
         };
         let reference_object = reference(&mut data_fields)?;
@@ -210,11 +207,11 @@ impl<'a> ElementCache<'a> {
         let value_format =
             FormatCache::of_element(correspondence.masthead().data_fields.signature_body())
                 .ok_or(ErrorCache::SignatureUnknown)?;
-        let input_value = correspondence
+        let value = correspondence
             .input_values()
             .next()
             .ok_or(ErrorCache::FieldMissing)??;
-        Self::from_value(input_value, value_format)
+        Self::from_value(value, value_format)
     }
 }
 
@@ -282,10 +279,10 @@ impl<'a> Iterator for ItemsCache<'a> {
     type Item = Result<ElementCache<'a>, ErrorCache>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let input_value = match self.elements.next()? {
-            Ok(input_value) => input_value,
+        let value = match self.elements.next()? {
+            Ok(value) => value,
             Err(error) => return Some(Err(error.into())),
         };
-        Some(ElementCache::from_value(input_value, self.value_format))
+        Some(ElementCache::from_value(value, self.value_format))
     }
 }

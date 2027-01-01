@@ -17,6 +17,10 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Call {
     pub serial: u32,
     pub member: String,
+    pub destination: String,
+    pub interface: String,
+    /// Types of its arguments.
+    pub signature: String,
     /// First argument, if it is a text.
     pub text: String,
 }
@@ -58,14 +62,20 @@ pub fn read_call(stream: &mut UnixStream) -> Option<Call> {
     bytes.resize(length, 0);
     stream.read_exact(&mut bytes[16..]).ok()?;
     let call = MessageText::decode_message(&bytes).unwrap();
-    let member = call.masthead().data_fields.member.unwrap();
+    let fields = &call.masthead().data_fields;
+    let name = |field: Option<StringValue<'_>>| {
+        field.map_or_else(String::new, |name| name.text().unwrap().to_owned())
+    };
     let text = match call.input_values().next() {
-        Some(Ok(Amount::StringValue(text))) => text.spoken_text().unwrap().to_owned(),
+        Some(Ok(Amount::StringValue(text))) => text.text().unwrap().to_owned(),
         _ => String::new(),
     };
     Some(Call {
         serial: call.masthead().fixed.serial,
-        member: member.spoken_text().unwrap().to_owned(),
+        member: name(fields.member),
+        destination: name(fields.destination),
+        interface: name(fields.interface),
+        signature: fields.signature_body().text().to_owned(),
         text,
     })
 }

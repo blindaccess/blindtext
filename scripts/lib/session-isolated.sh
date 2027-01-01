@@ -17,7 +17,7 @@ session_output_apart() { # OUTPUT FILE...
     # a link may lead to a file that does not exist yet
     if [ "$output_apart" -ef "$file_apart" ] ||
       [ "$(readlink -f -- "$output_apart")" = "$(readlink -f -- "$file_apart")" ]; then
-      session_error "--salida no puede apuntar a $file_apart"
+      session_error "--salida cannot point to $file_apart"
     fi
   done
 }
@@ -26,23 +26,23 @@ session_validate_resolution() {
   input_value=$1
   case "$input_value" in
     *x*) width=${input_value%x*}; high=${input_value#*x} ;;
-    *) session_error "resolución inválida: use ANCHOxALTO, por ejemplo 1280x720" ;;
+    *) session_error "invalid resolution: use WIDTHxHEIGHT, such as 1280x720" ;;
   esac
   for dimension in "$width" "$high"; do
     case "$dimension" in
-      '' | *[!0-9]*) session_error "resolución inválida: use dos enteros positivos separados por x" ;;
+      '' | *[!0-9]*) session_error "invalid resolution: use two positive integers separated by x" ;;
     esac
   done
-  case "$width" in *[1-9]*) ;; *) session_error "el ancho debe ser mayor que cero" ;; esac
-  case "$high" in *[1-9]*) ;; *) session_error "el alto debe ser mayor que cero" ;; esac
+  case "$width" in *[1-9]*) ;; *) session_error "the width has to be above zero" ;; esac
+  case "$high" in *[1-9]*) ;; *) session_error "the height has to be above zero" ;; esac
   while [ "${width#0}" != "$width" ]; do width=${width#0}; done
   while [ "${high#0}" != "$high" ]; do high=${high#0}; done
-  [ "${#width}" -le 10 ] && [ "${#high}" -le 10 ] || session_error "resolución fuera de rango: cada dimensión debe ser como máximo 2147483647"
+  [ "${#width}" -le 10 ] && [ "${#high}" -le 10 ] || session_error "resolution out of range: each dimension can be at most 2147483647"
   if [ "${#width}" -eq 10 ] && [ "$width" -gt 2147483647 ]; then
-    session_error "resolución fuera de rango: cada dimensión debe ser como máximo 2147483647"
+    session_error "resolution out of range: each dimension can be at most 2147483647"
   fi
   if [ "${#high}" -eq 10 ] && [ "$high" -gt 2147483647 ]; then
-    session_error "resolución fuera de rango: cada dimensión debe ser como máximo 2147483647"
+    session_error "resolution out of range: each dimension can be at most 2147483647"
   fi
 }
 
@@ -80,7 +80,7 @@ session_pgid_exists() {
   # `kill -0` also counts zombies, which can no longer run work or receive useful signals. Waiting
   # for their reaping may be out of our control when the parent is init or an external subreaper.
   processes_group=$(ps -eo pgid=,stat=) || return 0
-  if printf '%s\n' "$processes_group" | awk -v grupo="$1" '$1 == grupo && $2 !~ /^Z/ { activo = 1 } END { exit !activo }'; then
+  if printf '%s\n' "$processes_group" | awk -v group="$1" '$1 == group && $2 !~ /^Z/ { active = 1 } END { exit !active }'; then
     return 0
   else
     state_inspection=$?
@@ -91,7 +91,7 @@ session_pgid_exists() {
 
 session_isolated_recover_group() {
   [ -n "${directory:-}" ] && [ -n "${file_group:-}" ] || return 1
-  [ "$file_group" = "$directory/grupo" ] || return 1
+  [ "$file_group" = "$directory/group" ] || return 1
   rounds=0
   while [ ! -s "$file_group" ] && [ "$rounds" -lt 100 ]; do
     sleep 0.01
@@ -144,16 +144,16 @@ session_isolated_clear() {
 
 session_isolated_prepare() {
   object_name=$1
-  [ "$(uname -s 2>/dev/null || true)" = Linux ] || session_error "esta sesión solo se puede ejecutar en linux"
-  [ -x /bin/kill ] || session_error "falta /bin/kill para cerrar el grupo de procesos aislado"
+  [ "$(uname -s 2>/dev/null || true)" = Linux ] || session_error "this session only runs on Linux"
+  [ -x /bin/kill ] || session_error "/bin/kill, which closes the isolated group of processes, is missing"
   for reader_command in dbus-run-session setsid mktemp chmod mkdir rm ps tr sleep cat dirname ln awk; do
-    command -v "$reader_command" >/dev/null 2>&1 || session_error "falta el comando requerido: $reader_command"
+    command -v "$reader_command" >/dev/null 2>&1 || session_error "missing command: $reader_command"
   done
   base=${TMPDIR:-/tmp}
-  directory=$(mktemp -d "${base%/}/blindtext-sesion-${object_name}.XXXXXXXX") || session_error "no se pudo crear el directorio temporal en ${TMPDIR:-/tmp}"
+  directory=$(mktemp -d "${base%/}/blindtext-sesion-${object_name}.XXXXXXXX") || session_error "the temporary folder could not be created in ${TMPDIR:-/tmp}"
   chmod 700 "$directory" || {
     rm -rf "$directory"
-    session_error "no se pudieron proteger los permisos del directorio temporal"
+    session_error "the temporary folder could not be made private"
   }
   # What the environment brings is of somebody else, and would be stopped.
   group_session=
@@ -163,8 +163,8 @@ session_isolated_prepare() {
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  mkdir "$directory/runtime" "$directory/config" "$directory/cache" "$directory/data" "$directory/state" || session_error "no se pudieron crear los directorios aislados"
-  chmod 700 "$directory/runtime" || session_error "no se pudo proteger el directorio runtime"
+  mkdir "$directory/runtime" "$directory/config" "$directory/cache" "$directory/data" "$directory/state" || session_error "the isolated folders could not be created"
+  chmod 700 "$directory/runtime" || session_error "the runtime folder could not be made private"
   export XDG_RUNTIME_DIR="$directory/runtime"
   export XDG_CONFIG_HOME="$directory/config"
   export XDG_CACHE_HOME="$directory/cache"
@@ -179,8 +179,8 @@ session_isolated_prepare() {
 session_isolated_launch() {
   object_name=$1
   shift
-  command -v "$1" >/dev/null 2>&1 || session_error "falta el compositor requerido: $1"
-  file_group=$directory/grupo
+  command -v "$1" >/dev/null 2>&1 || session_error "missing compositor: $1"
+  file_group=$directory/group
   # setsid may fork if its caller is already a group leader; the process inside the new session logs
   # its pid and then is replaced by d-bus.
   setsid --wait sh -c 'printf "%s\n" "$$" > "$1" || exit 125; shift; exec "$@"' blindtext "$file_group" dbus-run-session -- "$@" &
@@ -190,8 +190,8 @@ session_isolated_launch() {
     sleep 0.01
     attempts=$((attempts + 1))
   done
-  [ -s "$file_group" ] || session_error "no se pudo iniciar el grupo aislado de procesos"
+  [ -s "$file_group" ] || session_error "the isolated group of processes could not be started"
   group_session=$(cat "$file_group")
-  printf 'iniciando sesión aislada: %s\n' "$object_name"
+  printf 'starting an isolated session: %s\n' "$object_name"
   wait "$process_session"
 }

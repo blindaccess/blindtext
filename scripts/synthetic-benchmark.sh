@@ -2,11 +2,11 @@
 # synthetic latency bench (f01.030): a run of `blindtext diagnostico hablar-foco` against a private
 # accessibility bus with a fake app, no desktop, no gtk and no compositor. Linux only.
 #
-# Usage: scripts/synthetic-benchmark.sh --salida ARCHIVO [--binario RUTA] [--eventos N] [--escenario
+# Usage: scripts/synthetic-benchmark.sh --salida FILE [--binario PATH] [--eventos N] [--escenario
 # caliente|frio|relaciones] [--semilla N] [--pausa-ms MS] [--jitter-ms MS] [--prefijo-pipewire DIR]
-# [--opciones "TEXTO"] ARCHIVO receives the output of `hablar-foco` (the raw marks);
-# ARCHIVO.emitidos receives what the fake app printed when emitting each event, with its
-# CLOCK_MONOTONIC time, and ARCHIVO.notas the rest. Pass ARCHIVO through `blindtext diagnostico
+# [--opciones "TEXT"] FILE receives the output of `hablar-foco` (the raw marks);
+# FILE.emitidos receives what the fake app printed when emitting each event, with its
+# CLOCK_MONOTONIC time, and FILE.notas the rest. Pass FILE through `blindtext diagnostico
 # latencia` to see the percentiles, or use scripts/latency-benchmark.sh, which repeats the run and
 # compares with the baseline.
 #
@@ -44,24 +44,24 @@ while [ "$#" -gt 0 ]; do
     --opciones) options_extra=$2; shift 2 ;;
     --interno) internal=1; shift ;;
     --ayuda | -h) sed -n '2,20p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
 for input_value in "$events" "$seed" "$pause_ms" "$jitter_ms"; do
-  case "$input_value" in '' | *[!0-9]*) echo "error: las opciones numéricas piden enteros" >&2; exit 2 ;; esac
+  case "$input_value" in '' | *[!0-9]*) echo "error: the numeric options need integers" >&2; exit 2 ;; esac
 done
 case "$scenario" in
   caliente | frio | relaciones | grupo-relacion | error-relacion | etiqueta-inversa | control-relacion) ;;
   nivel-logico | raiz-logica | raiz-logica-incompleta | referencia-ausente | ciclo-logico | ambiguo-logico | cancelacion-logica) ;;
-  *) echo "error: escenario desconocido: $scenario" >&2; exit 2 ;;
+  *) echo "error: unknown scenario: $scenario" >&2; exit 2 ;;
 esac
-[ -n "$output_result" ] || { echo "error: falta --salida ARCHIVO" >&2; exit 2; }
+[ -n "$output_result" ] || { echo "error: --salida FILE is missing" >&2; exit 2; }
 [ -n "$binary" ] || binary="$directory_script/../target/debug/blindtext"
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
+[ -x "$binary" ] || { echo "error: the program $binary is missing; build it first" >&2; exit 2; }
 for reader_command in dbus-daemon python3; do
-  command -v "$reader_command" >/dev/null 2>&1 || { echo "error: falta $reader_command" >&2; exit 2; }
+  command -v "$reader_command" >/dev/null 2>&1 || { echo "error: $reader_command is missing" >&2; exit 2; }
 done
 # A folder that is not there must not leave the name alone, which would be a file of the root.
 output_folder=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd) || exit 2
@@ -70,11 +70,11 @@ binary_folder=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd) || exit 2
 binary_absolute=$binary_folder/$(basename -- "$binary")
 # Opening an output empties it, so none may be the program under any name.
 for output_file in "$output_result" "$output_result.errores" "$output_result.emitidos" "$output_result.notas"; do
-  [ ! "$output_file" -ef "$binary" ] || { echo "error: --salida no puede apuntar a $binary" >&2; exit 2; }
+  [ ! "$output_file" -ef "$binary" ] || { echo "error: --salida cannot point to $binary" >&2; exit 2; }
 done
 
 if [ "$internal" -eq 0 ]; then
-  [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: falta el prefijo de pipewire $prefix_pipewire" >&2; exit 2; }
+  [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: the pipewire prefix $prefix_pipewire is missing" >&2; exit 2; }
   PATH="$prefix_pipewire/bin:$PATH"
   LD_LIBRARY_PATH="$prefix_pipewire/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   SPA_PLUGIN_DIR="$prefix_pipewire/lib/spa-0.2"
@@ -116,7 +116,7 @@ while [ ! -S "$XDG_RUNTIME_DIR/banco-a11y.sock" ] && [ "$anticipated" -lt 100 ];
   sleep 0.1
   anticipated=$((anticipated + 1))
 done
-[ -S "$XDG_RUNTIME_DIR/banco-a11y.sock" ] || { echo "error: dbus-daemon no abrió su socket" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/banco-a11y.sock" ] || { echo "error: dbus-daemon did not open its socket" >&2; exit 1; }
 unset DBUS_SESSION_BUS_ADDRESS
 export AT_SPI_BUS_ADDRESS="$bus"
 # no direct connections between processes: the fake app only serves through the bus.
@@ -131,8 +131,8 @@ false_flag=$!
 groups="$groups $false_flag"
 anticipated=0
 until grep -q '^listo:' "$dispatched" 2>/dev/null; do
-  kill -0 "$false_flag" 2>/dev/null || { echo "error: la aplicación falsa terminó antes de estar lista" >&2; cat "$notes" >&2; exit 1; }
-  [ "$anticipated" -lt 100 ] || { echo "error: la aplicación falsa no estuvo lista en 10 segundos" >&2; exit 1; }
+  kill -0 "$false_flag" 2>/dev/null || { echo "error: the fake application ended before it was ready" >&2; cat "$notes" >&2; exit 1; }
+  [ "$anticipated" -lt 100 ] || { echo "error: the fake application was not ready in 10 seconds" >&2; exit 1; }
   sleep 0.1
   anticipated=$((anticipated + 1))
 done
@@ -144,13 +144,13 @@ groups="$groups $screen_reader"
 anticipated=0
 until grep -q '^listo:' "$output_result" 2>/dev/null; do
   # it may have been ready and ended since the last look
-  kill -0 "$screen_reader" 2>/dev/null || grep -q '^listo:' "$output_result" || { echo "error: hablar-foco terminó antes de estar listo" >&2; cat "$output_result.errores" >&2; exit 1; }
-  [ "$anticipated" -lt 300 ] || { echo "error: hablar-foco no estuvo listo en 30 segundos" >&2; exit 1; }
+  kill -0 "$screen_reader" 2>/dev/null || grep -q '^listo:' "$output_result" || { echo "error: hablar-foco ended before it was ready" >&2; cat "$output_result.errores" >&2; exit 1; }
+  [ "$anticipated" -lt 300 ] || { echo "error: hablar-foco was not ready in 30 seconds" >&2; exit 1; }
   sleep 0.1
   anticipated=$((anticipated + 1))
 done
 python3 "$directory_script/link-null-stream.py" "$screen_reader" >>"$notes" 2>&1 || {
-  echo "error: no se pudo enlazar el flujo al sumidero nulo" >&2
+  echo "error: the stream could not be linked to the null sink" >&2
   cat "$notes" >&2
   exit 1
 }
@@ -161,13 +161,17 @@ anticipated=0
 upper_bound=$(( (events * (pause_ms + jitter_ms)) / 100 + 300 ))
 while kill -0 "$screen_reader" 2>/dev/null; do
   # The groups are stopped on the way out, also a reader that does not end by itself.
-  [ "$anticipated" -lt "$upper_bound" ] || { echo "error: hablar-foco no terminó a tiempo" >&2; cat "$output_result.errores" >&2; exit 1; }
+  [ "$anticipated" -lt "$upper_bound" ] || { echo "error: hablar-foco did not end in time" >&2; cat "$output_result.errores" >&2; exit 1; }
   sleep 0.1
   anticipated=$((anticipated + 1))
 done
 wait "$screen_reader"
 current_status=$?
-# The application goes on answering until the reader has ended.
+# The application goes on answering until the reader has ended. One that left before did not answer the end.
+grep -q '^fin:' "$dispatched" && {
+  echo "error: the fake application ended before the reader" >&2
+  current_status=1
+}
 kill -TERM "$false_flag" 2>/dev/null
 anticipated=0
 while kill -0 "$false_flag" 2>/dev/null && [ "$anticipated" -lt 100 ]; do
@@ -175,19 +179,19 @@ while kill -0 "$false_flag" 2>/dev/null && [ "$anticipated" -lt 100 ]; do
   anticipated=$((anticipated + 1))
 done
 if kill -0 "$false_flag" 2>/dev/null; then
-  echo "error: la aplicación falsa no terminó a tiempo" >&2
+  echo "error: the fake application did not end in time" >&2
   current_status=1
 else
-  wait "$false_flag" || { echo "error: la aplicación falsa falló" >&2; current_status=1; }
+  wait "$false_flag" || { echo "error: the fake application failed" >&2; current_status=1; }
 fi
 focuses=$(sed -n 's/^hablar_foco_fin:.* focos=\([0-9][0-9]*\).*/\1/p' "$output_result" | tail -1)
 # A focus that another one replaced before it was read is counted apart.
 replaced=$(sed -n 's/^hablar_foco_fin:.* reemplazados=\([0-9][0-9]*\).*/\1/p' "$output_result" | tail -1)
 [ "$((${focuses:-0} + ${replaced:-0}))" -ge "$events" ] || {
-  echo "error: hablar-foco informó ${focuses:-0} focos y hacían falta $events" >&2
+  echo "error: hablar-foco told ${focuses:-0} focuses and $events were needed" >&2
   current_status=1
 }
-grep -q "^fin: eventos=$events\$" "$dispatched" || { echo "error: la aplicación falsa no terminó de emitir" >&2; current_status=1; }
+grep -q "^fin: eventos=$events\$" "$dispatched" || { echo "error: the fake application did not finish emitting" >&2; current_status=1; }
 if [ "$current_status" -ne 0 ]; then
   cat "$output_result.errores" >&2
 fi

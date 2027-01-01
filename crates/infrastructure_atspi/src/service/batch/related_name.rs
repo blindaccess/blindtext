@@ -36,8 +36,8 @@ impl RequestNameRelated {
     }
 
     // Keep whose name it is.
-    fn address(&mut self, bus: &str, file_path: &str) {
-        for (kept, text) in self.place.iter_mut().zip([bus, file_path]) {
+    fn address(&mut self, bus: &str, path: &str) {
+        for (kept, text) in self.place.iter_mut().zip([bus, path]) {
             kept.clear();
             let _ = std::fmt::Write::write_str(kept, text);
         }

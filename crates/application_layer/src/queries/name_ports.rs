@@ -26,7 +26,7 @@ pub trait NameQueries {
         &mut self,
         request: &mut Self::Question,
         bus: &str,
-        file_path: &str,
+        path: &str,
     ) -> Result<(), QueryRefusal>;
 
     /// Takes the name that the mirror already has of a public object, and notes whose it is.

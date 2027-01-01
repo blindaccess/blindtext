@@ -327,10 +327,9 @@ fn next_wait<V: CutoffImmediate, A: CutoffImmediate>(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
-    use super::publishing::{cut_if_new, publish_frame};
+    use super::publishing::{cut_if_new, publish_event_physical};
     use super::*;
     use crate::ConfigurationMonitor;
-    use crate::exit_notice::NoticeOutput;
     use crate::input_cutoff::cut_per_event;
     use crate::repetition::ErrorRepetition;
     use concurrency::Reading;
@@ -352,21 +351,76 @@ mod test_suite {
             if self.error { Err(self.step) } else { Ok(()) }
         }
     }
-    /// Cuts with a key and publishes it, as the worker does.
-    fn cut_and_publish<V: CutoffImmediate, A: CutoffImmediate>(
-        (voice, audio): (&V, &A),
-        output_result: &mut Producer<EventWithCutoff<V::Error, A::Error>>,
-        notice: &NoticeOutput,
-    ) -> Result<(), EndWork<V::Error, A::Error>> {
-        let policy = PolicyCutoffKeyboard::AnyKeystroke;
-        publish_frame(
-            cut_per_event(input_event(), policy, voice, audio),
-            output_result,
-            notice,
-        )
+    /// The ways of a key to the loop, which cut and publish each on its own.
+    #[derive(Clone, Copy, Debug)]
+    enum Route {
+        Physical,
+        Repetition,
     }
 
-    fn input_event() -> KeyEvent {
+    /// What the worker needs to publish by a route, with the peer that keeps its monitor open.
+    struct Work<V: CutoffImmediate, A: CutoffImmediate> {
+        resources: Resources<V, A>,
+        shared: Shared,
+        route: Route,
+        _peer: std::os::unix::net::UnixStream,
+    }
+
+    impl<V: CutoffImmediate, A: CutoffImmediate> Work<V, A> {
+        fn new(
+            route: Route,
+            (voice, audio): (V, A),
+            output_result: Producer<EventWithCutoff<V::Error, A::Error>>,
+        ) -> Self {
+            let (monitor, peer) = crate::monitor::shortcut_update_tests::scenario();
+            let repeater = matches!(route, Route::Repetition).then(|| {
+                // the reader key and the letter have been down for a long time
+                let mut repeater = repeater();
+                let long_ago = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+                let reader_key = KeyEvent {
+                    symbol: 0xFF63,
+                    source_code: 118,
+                    ..key_event()
+                };
+                for event in [reader_key, key_event()] {
+                    assert!(repeater.execute_processing(event, long_ago).unwrap());
+                }
+                repeater
+            });
+            let resources = Resources {
+                monitor,
+                voice,
+                audio,
+                output_result,
+                repeater,
+                navigation_grabs: None,
+            };
+            Self {
+                resources,
+                shared: Shared::new().unwrap(),
+                route,
+                _peer: peer,
+            }
+        }
+
+        fn publish(&mut self) -> Result<(), EndWork<V::Error, A::Error>> {
+            let (resources, shared) = (&mut self.resources, &self.shared);
+            let policy = PolicyCutoffKeyboard::AnyKeystroke;
+            match self.route {
+                Route::Physical => publish_event_physical(key_event(), resources, shared, policy),
+                Route::Repetition => {
+                    let due = resources.repeater.as_ref().unwrap().next_expiration();
+                    let left = due.unwrap().saturating_duration_since(Instant::now());
+                    thread::sleep(left);
+                    publish_repetition(resources, shared, policy)
+                }
+            }
+        }
+    }
+
+    const ROUTES: [Route; 2] = [Route::Physical, Route::Repetition];
+
+    fn key_event() -> KeyEvent {
         KeyEvent {
             released_resource: false,
             symbol: 97,
@@ -441,7 +495,7 @@ mod test_suite {
         };
         let original = KeyEvent {
             source_code: 0,
-            ..input_event()
+            ..key_event()
         };
         let cut = || cut_per_event(original, PolicyCutoffKeyboard::AnyKeystroke, &voice, &audio);
         let key = (original, OperatingMode::Focus);
@@ -455,7 +509,7 @@ mod test_suite {
             Some(DetailEndInput::Repetition(ErrorRepetition::CodeAbsent))
         ));
         let plot = end_point.no_published.unwrap();
-        assert_eq!(plot.input_event, original);
+        assert_eq!(plot.key, original);
         assert_eq!(
             plot.result_cutoff,
             Some(Err(application_layer::ErrorCutoff {
@@ -482,7 +536,7 @@ mod test_suite {
                 symbol,
                 source_code,
                 released_resource,
-                ..input_event()
+                ..key_event()
             };
             let cut = || cut_per_event(event, PolicyCutoffKeyboard::AnyKeystroke, &voice, &audio);
             sequence_cuts.store(0, Ordering::SeqCst);
@@ -501,38 +555,40 @@ mod test_suite {
 
     #[test]
     fn publishes_after_both_cutoffs_preserves_errors_and_cuts_with_full_queue() {
-        for error_audio in [false, true] {
-            for error_speech in [false, true] {
-                let sequence_cuts = Arc::new(AtomicUsize::new(0));
-                let control = |step, error| Control {
-                    sequence_cuts: Arc::clone(&sequence_cuts),
-                    step,
-                    error,
-                };
-                let (audio, voice) = (control(1, error_audio), control(2, error_speech));
-                let (mut producer, mut consumer) = create_ring(1).unwrap();
-                let notice = NoticeOutput::new().unwrap();
-                assert!(cut_and_publish((&voice, &audio), &mut producer, &notice).is_ok());
-                assert_eq!(sequence_cuts.load(Ordering::SeqCst), 12);
-                let Err(end_point) = cut_and_publish((&voice, &audio), &mut producer, &notice)
-                else {
-                    panic!("cola llena");
-                };
-                assert_eq!(sequence_cuts.load(Ordering::SeqCst), 1212);
-                assert_eq!(end_point.reason_code, ReasonEndInput::QueueFull);
-                assert_eq!(end_point.no_published.unwrap().input_event, input_event());
-                let Reading::Element(delivered_value) = consumer.receive() else {
-                    panic!("trama publicada");
-                };
-                assert_eq!(delivered_value.input_event, input_event());
-                let outcome = delivered_value.result_cutoff.unwrap();
-                if error_audio || error_speech {
-                    let failure = outcome.unwrap_err();
-                    assert_eq!(failure.audio, error_audio.then_some(1));
-                    assert_eq!(failure.voice, error_speech.then_some(2));
-                } else {
-                    assert!(outcome.is_ok());
-                }
+        let errors = [(false, false), (false, true), (true, false), (true, true)];
+        for (route, errors) in ROUTES
+            .into_iter()
+            .flat_map(|route| errors.map(|e| (route, e)))
+        {
+            let (error_audio, error_speech) = errors;
+            let sequence_cuts = Arc::new(AtomicUsize::new(0));
+            let control = |step, error| Control {
+                sequence_cuts: Arc::clone(&sequence_cuts),
+                step,
+                error,
+            };
+            let controls = (control(2, error_speech), control(1, error_audio));
+            let (producer, mut consumer) = create_ring(1).unwrap();
+            let mut work = Work::new(route, controls, producer);
+            assert!(work.publish().is_ok(), "{route:?}");
+            assert_eq!(sequence_cuts.load(Ordering::SeqCst), 12, "{route:?}");
+            let Err(end_point) = work.publish() else {
+                panic!("cola llena");
+            };
+            assert_eq!(sequence_cuts.load(Ordering::SeqCst), 1212, "{route:?}");
+            assert_eq!(end_point.reason_code, ReasonEndInput::QueueFull);
+            assert_eq!(end_point.no_published.unwrap().key, key_event());
+            let Reading::Element(delivered_value) = consumer.receive() else {
+                panic!("trama publicada");
+            };
+            assert_eq!(delivered_value.key, key_event());
+            let outcome = delivered_value.result_cutoff.unwrap();
+            if error_audio || error_speech {
+                let failure = outcome.unwrap_err();
+                assert_eq!(failure.audio, error_audio.then_some(1));
+                assert_eq!(failure.voice, error_speech.then_some(2));
+            } else {
+                assert!(outcome.is_ok());
             }
         }
     }
@@ -543,7 +599,7 @@ mod test_suite {
         let (mut producer, consumer) = create_ring::<EventWithCutoff<u8, u8>>(1).unwrap();
         producer
             .transmit_message(EventWithCutoff {
-                input_event: input_event(),
+                key: key_event(),
                 captured_mode: domain::OperatingMode::Focus,
                 result_cutoff: None,
                 answered: false,
@@ -556,10 +612,7 @@ mod test_suite {
             events: consumer,
             shared_value,
         };
-        assert_eq!(
-            client.next_event().unwrap().unwrap().input_event,
-            input_event()
-        );
+        assert_eq!(client.next_event().unwrap().unwrap().key, key_event());
         assert_eq!(client.next_event(), Err(ReasonEndInput::QueueFull));
         assert_eq!(client.next_event(), Err(ReasonEndInput::QueueFull));
     }
@@ -630,6 +683,7 @@ mod test_suite {
     #[test]
     fn no_cutoff_observes_already_published_event() {
         use std::cell::RefCell;
+        #[derive(Clone, Copy)]
         struct Observer<'a>(&'a RefCell<Consumer<EventWithCutoff<(), ()>>>);
         impl CutoffImmediate for Observer<'_> {
             type Error = ();
@@ -641,14 +695,16 @@ mod test_suite {
                 Ok(())
             }
         }
-        let (mut producer, consumer) = create_ring(1).unwrap();
-        let screen_reader = RefCell::new(consumer);
-        let observer = Observer(&screen_reader);
-        let notice = NoticeOutput::new().unwrap();
-        assert!(cut_and_publish((&observer, &observer), &mut producer, &notice).is_ok());
-        let Reading::Element(delivered_value) = screen_reader.borrow_mut().receive() else {
-            panic!("falta el evento posterior al corte");
-        };
-        assert_eq!(delivered_value.result_cutoff, Some(Ok(())));
+        for route in ROUTES {
+            let (producer, consumer) = create_ring(1).unwrap();
+            let screen_reader = RefCell::new(consumer);
+            let observer = Observer(&screen_reader);
+            let mut work = Work::new(route, (observer, observer), producer);
+            assert!(work.publish().is_ok());
+            let Reading::Element(delivered_value) = screen_reader.borrow_mut().receive() else {
+                panic!("falta el evento posterior al corte");
+            };
+            assert_eq!(delivered_value.result_cutoff, Some(Ok(())), "{route:?}");
+        }
     }
 }

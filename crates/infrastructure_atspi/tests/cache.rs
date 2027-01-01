@@ -11,14 +11,14 @@ use infrastructure_dbus::{
 const NEW: &str = "a((so)(so)(so)iiassusau)";
 const OLD: &str = "a((so)(so)(so)a(so)assusau)";
 
-fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-    TypeUnique::new(spoken_text.as_bytes()).unwrap()
+fn value_type(signature: &str) -> TypeUnique<'_> {
+    TypeUnique::new(signature.as_bytes()).unwrap()
 }
 
-fn reference(e: &mut Writer<'_>, object_name: &str, file_path: &str) {
+fn reference(e: &mut Writer<'_>, object_name: &str, path: &str) {
     e.open_structure().unwrap();
     e.write_string(object_name).unwrap();
-    e.write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
+    e.write_path(DirectoryPath::new(path.as_bytes()).unwrap())
         .unwrap();
     e.close_structure();
 }
@@ -85,11 +85,8 @@ fn reads_new_signature() {
     let elements: Vec<_> = items.map(Result::unwrap).collect();
     assert_eq!(elements.len(), 2);
     let first_element = &elements[0];
-    assert_eq!(first_element.reference.file_path.spoken_text(), "/obj/uno");
-    assert_eq!(
-        first_element.parent_node.file_path.spoken_text(),
-        "/obj/padre"
-    );
+    assert_eq!(first_element.reference.path.text(), "/obj/uno");
+    assert_eq!(first_element.parent_node.path.text(), "/obj/padre");
     assert_eq!(first_element.index_in_parent, Some(3));
     assert_eq!(first_element.amount_children, 2);
     assert_eq!(first_element.object_name, "uno");

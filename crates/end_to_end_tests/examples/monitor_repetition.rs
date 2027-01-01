@@ -212,7 +212,7 @@ mod linux {
             let Some(event) = event else {
                 return Ok(None);
             };
-            let received = event.input_event;
+            let received = event.key;
             let was_cut = event.result_cutoff.transpose()?.is_some();
             let is_expected = was_cut != received.released_resource && received.source_code != 0;
             require(is_expected, "teclado.repeticion.corte_o_codigo")?;
@@ -227,7 +227,7 @@ mod linux {
     }
 
     const fn original(event: &EventResolved) -> KeyEvent {
-        event.input_event.input_event
+        event.event.key
     }
 
     const fn released(press: KeyEvent) -> KeyEvent {
@@ -244,13 +244,13 @@ mod linux {
         virtual_devices: u32,
         reader_command: Option<ReaderCommand>,
     ) -> Outcome<()> {
-        let original = delivered_value.input_event.input_event;
+        let original = delivered_value.event.key;
         let unichar = if symbol == 0xff63 { 0 } else { symbol };
         if original.symbol != symbol
             || original.released_resource != released_resource
             || original.unichar != unichar
             || original.current_status != 0
-            || delivered_value.input_event.modifiers_virtual != virtual_devices
+            || delivered_value.event.modifiers_virtual != virtual_devices
             || delivered_value.operation_mode != OperatingMode::Focus
             || delivered_value.reader_command != reader_command
         {

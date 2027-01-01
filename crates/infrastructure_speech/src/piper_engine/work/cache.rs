@@ -10,7 +10,7 @@ pub(in crate::piper_engine) const TEXT_MAX: usize = 160;
 const SAMPLES_MAX: usize = 512 * SAMPLES_PER_FRAME;
 
 struct Input {
-    spoken_text: [u8; TEXT_MAX],
+    text: [u8; TEXT_MAX],
     length: usize,
     pcm: Vec<f32>,
 }
@@ -42,7 +42,7 @@ impl Cache {
     pub(super) fn new() -> Self {
         Self {
             entries: std::array::from_fn(|_| Input {
-                spoken_text: [0; TEXT_MAX],
+                text: [0; TEXT_MAX],
                 length: 0,
                 pcm: Vec::with_capacity(SAMPLES_MAX),
             }),
@@ -97,14 +97,14 @@ impl Cache {
         if order.clip.is_some() || order.length == 0 || order.length > TEXT_MAX {
             return None;
         }
-        order.spoken_text.get(..order.length)
+        order.text.get(..order.length)
     }
 
     pub(super) fn look_up(&self, order: &Order) -> Option<&[f32]> {
         let keycode = Self::keycode(order)?;
         self.entries
             .iter()
-            .find(|e| e.length == keycode.len() && &e.spoken_text[..e.length] == keycode)
+            .find(|e| e.length == keycode.len() && &e.text[..e.length] == keycode)
             .map(|e| e.pcm.as_slice())
     }
 
@@ -125,7 +125,7 @@ impl Cache {
             return;
         }
         let input_entry = &mut self.entries[self.following];
-        input_entry.spoken_text[..keycode.len()].copy_from_slice(keycode);
+        input_entry.text[..keycode.len()].copy_from_slice(keycode);
         input_entry.length = keycode.len();
         std::mem::swap(&mut input_entry.pcm, &mut self.capture.pcm);
         self.following = (self.following + 1) % ENTRIES;
@@ -137,10 +137,10 @@ mod test_suite {
     use super::*;
     use concurrency::CounterGeneration;
 
-    fn order(spoken_text: &str) -> Order {
-        let mut order = Order::blank(1, CounterGeneration::new().current_item());
-        order.length = spoken_text.len();
-        order.spoken_text[..order.length].copy_from_slice(spoken_text.as_bytes());
+    fn order(text: &str) -> Order {
+        let mut order = Order::blank(1, CounterGeneration::new().current());
+        order.length = text.len();
+        order.text[..order.length].copy_from_slice(text.as_bytes());
         order
     }
 
@@ -184,8 +184,8 @@ mod test_suite {
     #[test]
     fn replaces_in_fifo_order_and_compares_exact_bytes() {
         let mut cache = Cache::new();
-        for spoken_text in ["uno", "dos", "tres", "cuatro", "cinco"] {
-            let order = order(spoken_text);
+        for text in ["uno", "dos", "tres", "cuatro", "cinco"] {
+            let order = order(text);
             cache.begin_operation(&order).unwrap().add_to_end(&[3.0]);
             cache.complete(&order, true);
         }

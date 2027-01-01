@@ -61,16 +61,16 @@ impl Duplicate {
 
 impl Duplicate {
     pub(super) fn text_confirmed(&self) -> Option<&str> {
-        let spoken_text = self.copied.as_str();
+        let copied = self.copied.as_str();
         let selected = self.selected.as_str();
         // Each browser separates the paragraphs and marks the items of a list in its own way.
         let is_same = if self.selection.difference().is_some() {
             // The objects that could not be read are not in the clipboard.
-            same_words(spoken_text, &selected.replace(OBJECT, ""))
+            same_words(copied, &selected.replace(OBJECT, ""))
         } else {
-            spoken_text == selected
+            copied == selected
         };
-        is_same.then_some(spoken_text)
+        is_same.then_some(copied)
     }
 
     // Whether all the selected text could be read.

@@ -6,64 +6,25 @@
 use application_layer::queries::{CardQueries, QueryRefusal, ResultBatch, StateBatchFocus};
 use std::time::{Duration, Instant};
 
-use accessible_mirror::{ErrorMirror, Mirror, Question};
-use infrastructure_dbus::{EndRequest, ErrorCable, MessageText};
+use accessible_mirror::ErrorMirror;
+use infrastructure_dbus::EndRequest;
 
-use crate::batch::{ModeToken, Query, apply_response};
+use crate::batch::ModeToken;
 use crate::health::StateHealth;
 use crate::session::ErrorSession;
 
 use super::super::{HEIGHT_MAXIMUM, ROUNDS_MAXIMUM, ServiceMirror};
-use super::processing_round::{BatchFocus, RoundAdvanced};
+use super::processing_round::{BatchFocus, DestinationRound, RoundAdvanced};
 use super::requests::{RequestsRound, session_for};
 use super::scheduling::{PlanOfRound, ends_here, known, plan_round, repeats_role};
 use super::{CAPACITY_REFERENCE, PATIENT_TIMEOUT};
 
-/// What is needed to apply a round's replies to the mirror.
-struct DestinationRound<'a, 'e> {
-    tasks: &'a [super::requests::Task],
-    destinations: &'a [(usize, Query)],
-    question: Question,
-    mirror: &'e mut Mirror,
-    draft: &'e mut Vec<u8>,
-}
-
-impl DestinationRound<'_, '_> {
-    /// Applies to the mirror the reply of a request in the round.
-    fn apply(
-        &mut self,
-        item_position: usize,
-        end_point: EndRequest,
-        correspondence: &Result<MessageText<'_>, ErrorCable>,
-    ) {
-        let (Some((item_index, search_query)), EndRequest::Response, Ok(correspondence)) = (
-            self.destinations.get(item_position),
-            end_point,
-            correspondence,
-        ) else {
-            return;
-        };
-        let Some(task) = self.tasks.get(*item_index) else {
-            return;
-        };
-        if let Ok(editor) = self.mirror.edit(task.bus(), task.file_path()) {
-            let mut editor = editor.of_question(self.question);
-            // A malformed reply leaves the data stale, and the batch continues.
-            let _ = apply_response(*search_query, correspondence, &mut editor, self.draft);
-        }
-    }
-}
-
 impl CardQueries for ServiceMirror {
     type CardQuestion = BatchFocus;
 
-    fn start_batch_focus(
-        &mut self,
-        bus: &str,
-        file_path: &str,
-    ) -> Result<BatchFocus, QueryRefusal> {
+    fn start_batch_focus(&mut self, bus: &str, path: &str) -> Result<BatchFocus, QueryRefusal> {
         let mut batch = BatchFocus::new();
-        self.restart_batch_focus(&mut batch, bus, file_path)?;
+        self.restart_batch_focus(&mut batch, bus, path)?;
         Ok(batch)
     }
 
@@ -71,14 +32,14 @@ impl CardQueries for ServiceMirror {
         &mut self,
         batch: &mut BatchFocus,
         bus: &str,
-        file_path: &str,
+        path: &str,
     ) -> Result<(), QueryRefusal> {
-        self.check_object(bus, file_path)?;
+        self.check_object(bus, path)?;
         self.cancel_batch_focus(batch);
         let startup_state = Instant::now();
         let deadline = self.timeout_of_next_batch(bus);
-        self.mirror.invalidate_token_transient(bus, file_path);
-        batch.restart_service(bus, file_path, startup_state, deadline);
+        self.mirror.invalidate_token_transient(bus, path);
+        batch.restart_service(bus, path, startup_state, deadline);
         if let Some(latency) = self
             .latencies
             .iter_mut()
@@ -96,11 +57,11 @@ impl CardQueries for ServiceMirror {
         &mut self,
         batch: &mut BatchFocus,
         bus: &str,
-        file_path: &str,
+        path: &str,
     ) -> Result<StateBatchFocus, QueryRefusal> {
-        self.check_object(bus, file_path)?;
+        self.check_object(bus, path)?;
         self.cancel_batch_focus(batch);
-        batch.restart_service(bus, file_path, Instant::now(), PATIENT_TIMEOUT);
+        batch.restart_service(bus, path, Instant::now(), PATIENT_TIMEOUT);
         self.advance_batch_focus(batch)
     }
 
@@ -147,8 +108,8 @@ impl ServiceMirror {
     ///
     /// # Errors
     /// The application is not registered, or the loop was closed.
-    pub fn batch_focus(&mut self, bus: &str, file_path: &str) -> Result<ResultBatch, QueryRefusal> {
-        let mut batch = self.start_batch_focus(bus, file_path)?;
+    pub fn batch_focus(&mut self, bus: &str, path: &str) -> Result<ResultBatch, QueryRefusal> {
+        let mut batch = self.start_batch_focus(bus, path)?;
         loop {
             match self.advance_batch_focus(&mut batch)? {
                 StateBatchFocus::Completed(outcome) => return Ok(outcome),
@@ -160,11 +121,11 @@ impl ServiceMirror {
     }
 
     // Only a whole path of a known application can be asked.
-    fn check_object(&self, bus: &str, file_path: &str) -> Result<(), ErrorMirror> {
+    fn check_object(&self, bus: &str, path: &str) -> Result<(), ErrorMirror> {
         if self.mirror.application_layer(bus).is_none() {
             return Err(ErrorMirror::ApplicationUnknown);
         }
-        if file_path.len() > CAPACITY_REFERENCE {
+        if path.len() > CAPACITY_REFERENCE {
             return Err(ErrorMirror::PathTooLong);
         }
         Ok(())
@@ -233,7 +194,7 @@ impl ServiceMirror {
         batch.question = self.mirror.new_question();
         for task in &batch.tasks[..batch.amount_tasks] {
             self.mirror
-                .expect_answers(batch.question, task.bus(), task.file_path());
+                .expect_answers(batch.question, task.bus(), task.path());
         }
         let mut quantity = 0;
         for (item_index, task) in batch.tasks.iter().take(batch.amount_tasks).enumerate() {
@@ -285,6 +246,7 @@ impl ServiceMirror {
             question: batch.question,
             mirror: &mut self.mirror,
             draft: &mut self.draft,
+            rejected: &mut batch.outcome.rejected_items,
         };
         let advance = session.collect_batch(
             &mut batch.batch,
@@ -383,3 +345,6 @@ impl ServiceMirror {
         StateBatchFocus::Completed(batch.outcome)
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod test_suite;

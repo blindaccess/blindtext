@@ -19,10 +19,7 @@ fn simple_reading(signature: &str) -> Option<(&'static str, String)> {
         Mapping::ScaleUp {
             rust, read_from, ..
         } => (rust, format!("reader.{read_from}()?")),
-        Mapping::StringValue => (
-            "&'a str",
-            "reader.read_string()?.spoken_text()?".to_string(),
-        ),
+        Mapping::StringValue => ("&'a str", "reader.read_string()?.text()?".to_string()),
         Mapping::DirectoryPath => ("DirectoryPath<'a>", "reader.read_path()?".to_string()),
         Mapping::MethodSignature => (
             "MethodSignature<'a>",

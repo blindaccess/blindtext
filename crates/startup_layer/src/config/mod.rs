@@ -185,18 +185,18 @@ fn set_at(
             ConfigFault::UnknownKey(call_arguments.keycode.clone()),
         )
     })?;
-    let input_value = value_from_text(keycode, &call_arguments.input_value)
+    let preference = value_from_text(keycode, &call_arguments.input_value)
         .map_err(|_| ConfigError(language, ConfigFault::InvalidValue(keycode)))?;
-    let input_value = check_voice(input_value, language)
+    let preference = check_voice(preference, language)
         .map_err(|text| ConfigError(language, ConfigFault::Voice(text)))?;
-    put_in_file(file_path, input_value)
+    put_in_file(file_path, preference)
         .map_err(|error| ConfigError(language, ConfigFault::File(error)))?;
     let messages = ConfigMessages::new(language);
     let object_name = key_name(keycode);
     writeln!(
         output_result,
         "{}",
-        messages.saved(object_name, &text_value(input_value))
+        messages.saved(object_name, &text_value(preference))
     )?;
     writeln!(output_result, "{}", messages.restart_instruction())?;
     write_warnings(output_result, &read_file(file_path), language)
@@ -225,10 +225,10 @@ mod test_suite {
     const SPANISH: SessionLanguage = SessionLanguage::Spanish;
     const ENGLISH: SessionLanguage = SessionLanguage::English;
 
-    fn call_arguments(keycode: &str, input_value: &str) -> SetPreferenceArgs {
+    fn call_arguments(keycode: &str, value: &str) -> SetPreferenceArgs {
         SetPreferenceArgs {
             keycode: keycode.to_owned(),
-            input_value: input_value.to_owned(),
+            input_value: value.to_owned(),
         }
     }
 
@@ -244,9 +244,9 @@ mod test_suite {
             SPANISH,
         )
         .unwrap();
-        let spoken_text = String::from_utf8(output_result).unwrap();
+        let said = String::from_utf8(output_result).unwrap();
         assert_eq!(
-            spoken_text,
+            said,
             format!(
                 "Guardado: maximum-pause-ms vale 80.\n{}\n",
                 ConfigMessages::new(SPANISH).restart_instruction()
@@ -346,8 +346,8 @@ mod test_suite {
             SPANISH,
         )
         .unwrap();
-        let spoken_text = String::from_utf8(output_result).unwrap();
-        assert!(spoken_text.ends_with(&format!(
+        let said = String::from_utf8(output_result).unwrap();
+        assert!(said.ends_with(&format!(
             "{}\n",
             ConfigIssues(SPANISH).unknown_key_warning("volumen")
         )));

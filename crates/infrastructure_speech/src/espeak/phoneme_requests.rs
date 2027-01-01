@@ -20,22 +20,22 @@ impl Espeak {
     /// Returns busy, validation, expired deadline, disconnection, full queue or exhausted id.
     pub fn request_phonemes(
         &mut self,
-        spoken_text: &str,
+        text: &str,
         deadline: Instant,
     ) -> Result<IdPhonemes, ErrorPhonemes> {
-        self.request_phonemes_mode(spoken_text, deadline, ModePhonemes::Original)
+        self.request_phonemes_mode(text, deadline, ModePhonemes::Original)
     }
 
     pub(super) fn request_phonemes_mode(
         &mut self,
-        spoken_text: &str,
+        text: &str,
         deadline: Instant,
         operation_mode: ModePhonemes,
     ) -> Result<IdPhonemes, ErrorPhonemes> {
         if self.phoneme_pending.is_some() {
             return Err(ErrorPhonemes::Busy);
         }
-        let contents_value = TextValidated::new(spoken_text).map_err(|error| match error {
+        let contents_value = TextValidated::new(text).map_err(|error| match error {
             ErrorValidationText::Long => ErrorPhonemes::TextLong,
             ErrorValidationText::Nul => ErrorPhonemes::TextWithNul,
         })?;
@@ -54,7 +54,7 @@ impl Espeak {
             id,
             contents_value,
             deadline,
-            self.shared_value.epoch.current_item(),
+            self.shared_value.epoch.current(),
             operation_mode,
         ));
         self.orders
@@ -63,7 +63,7 @@ impl Espeak {
                 ErrorSending::Filled(_) => ErrorPhonemes::QueueFull,
                 ErrorSending::ConsumerClosed(_) => ErrorPhonemes::Disconnected,
             })?;
-        self.last_id_phonemes = id.input_value();
+        self.last_id_phonemes = id.number();
         self.phoneme_pending = Some(submission);
         self.wake.unpark();
         Ok(id)

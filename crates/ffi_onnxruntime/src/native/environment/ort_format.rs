@@ -39,16 +39,15 @@ impl EnvironmentOnnx<'_> {
 }
 
 fn configure_ort(api: &Api, options: &Resource<'_, OrtSessionOptions>) -> Result<(), ErrorOnnx> {
-    for (keycode, input_value) in [
+    for (keycode, value) in [
         (c"session.load_model_format", c"ORT"),
         (c"session.use_ort_model_bytes_directly", c"1"),
         (c"session.use_ort_model_bytes_for_initializers", c"1"),
         (c"session.disable_prepacking", c"1"),
     ] {
         // SAFETY: the options belong to this live API and the two C strings are static.
-        let current_status = unsafe {
-            (api.configure_session)(options.pointer(), keycode.as_ptr(), input_value.as_ptr())
-        };
+        let current_status =
+            unsafe { (api.configure_session)(options.pointer(), keycode.as_ptr(), value.as_ptr()) };
         api.verify_project("AddSessionConfigEntry", current_status)?;
     }
     Ok(())

@@ -26,7 +26,7 @@ pub struct AssignmentModifier {
 /// Original event together with the virtual modifier mask after the event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EventWithModifiers {
-    pub input_event: KeyEvent,
+    pub key: KeyEvent,
     pub modifiers_virtual: u32,
 }
 
@@ -99,9 +99,9 @@ impl PreparationModifiersReader {
     /// Propagates the tracking errors of [`ModifiersVirtual::execute_processing`].
     pub fn execute_processing(
         &mut self,
-        input_event: KeyEvent,
+        key: KeyEvent,
     ) -> Result<EventWithModifiers, ErrorModifiersVirtual> {
-        self.virtual_devices.execute_processing(input_event)
+        self.virtual_devices.execute_processing(key)
     }
 
     /// Current virtual mask after the events processed.
@@ -253,28 +253,26 @@ impl ModifiersVirtual {
     /// Fails if a configured key has no code, or if there is no room for another press.
     pub fn execute_processing(
         &mut self,
-        input_event: KeyEvent,
+        key: KeyEvent,
     ) -> Result<EventWithModifiers, ErrorModifiersVirtual> {
-        if input_event.released_resource {
-            let configured_item = self.assignment(input_event.symbol).is_some();
-            if input_event.source_code == 0 && configured_item {
+        if key.released_resource {
+            let configured_item = self.assignment(key.symbol).is_some();
+            if key.source_code == 0 && configured_item {
                 return Err(ErrorModifiersVirtual::CodeAbsent);
             }
-            if input_event.source_code != 0
-                && let Some(item_index) = self.index_pressure(input_event.source_code)
+            if key.source_code != 0
+                && let Some(item_index) = self.index_pressure(key.source_code)
             {
                 self.presses[item_index] = PressureVirtual::default();
                 self.reconstruct();
             }
-            self.forget_plain(input_event.source_code);
+            self.forget_plain(key.source_code);
         } else {
-            if self.index_pressure(input_event.source_code).is_some()
-                || self.is_plain(input_event.source_code)
-            {
-                return Ok(self.event_current(input_event));
+            if self.index_pressure(key.source_code).is_some() || self.is_plain(key.source_code) {
+                return Ok(self.event_current(key));
             }
-            if let Some(assignment) = self.assignment(input_event.symbol) {
-                if input_event.source_code == 0 {
+            if let Some(assignment) = self.assignment(key.symbol) {
+                if key.source_code == 0 {
                     return Err(ErrorModifiersVirtual::CodeAbsent);
                 }
                 let Some(pressure) = self.presses.iter_mut().find(|pressure| !pressure.occupied)
@@ -284,16 +282,16 @@ impl ModifiersVirtual {
                     });
                 };
                 *pressure = PressureVirtual {
-                    source_code: input_event.source_code,
+                    source_code: key.source_code,
                     mask: assignment.mask,
                     occupied: true,
                 };
                 self.reconstruct();
             } else {
-                self.note_plain(input_event.source_code);
+                self.note_plain(key.source_code);
             }
         }
-        Ok(self.event_current(input_event))
+        Ok(self.event_current(key))
     }
 
     /// Discards the active presses and keeps the configuration.
@@ -353,9 +351,9 @@ impl ModifiersVirtual {
             .fold(0, |mask, pressure| mask | pressure.mask);
     }
 
-    fn event_current(&self, input_event: KeyEvent) -> EventWithModifiers {
+    fn event_current(&self, key: KeyEvent) -> EventWithModifiers {
         EventWithModifiers {
-            input_event,
+            key,
             modifiers_virtual: self.current_items,
         }
     }
@@ -375,7 +373,7 @@ mod test_suite {
         AssignmentModifier { symbol, mask }
     }
 
-    fn input_event(
+    fn key_event(
         released_resource: bool,
         symbol: u32,
         source_code: u16,
@@ -401,11 +399,11 @@ mod test_suite {
         );
         for (symbol, source_code) in [(LOCK_UPPERCASE, 20), (INSERT_DESKTOP, 21)] {
             let cramped = preparation
-                .execute_processing(input_event(false, symbol, source_code, 0, 0))
+                .execute_processing(key_event(false, symbol, source_code, 0, 0))
                 .unwrap();
             assert_eq!(cramped.modifiers_virtual, 1);
             let released_control = preparation
-                .execute_processing(input_event(true, symbol, source_code, 0, 0))
+                .execute_processing(key_event(true, symbol, source_code, 0, 0))
                 .unwrap();
             assert_eq!(released_control.modifiers_virtual, 0);
         }
@@ -415,7 +413,7 @@ mod test_suite {
     fn follow(preparation: &mut PreparationModifiersReader, steps: &[((bool, u32, u16), u32)]) {
         for (step, ((released, symbol, source_code), mask)) in steps.iter().enumerate() {
             let followed = preparation
-                .execute_processing(input_event(*released, *symbol, *source_code, 0, 0))
+                .execute_processing(key_event(*released, *symbol, *source_code, 0, 0))
                 .unwrap();
             assert_eq!(followed.modifiers_virtual, *mask, "step {step}");
         }
@@ -545,24 +543,24 @@ mod test_suite {
         let mut modifiers =
             ModifiersVirtual::new(&[assignment(10, 4), assignment(11, 4), assignment(12, 8)])
                 .unwrap();
-        let first_entry = input_event(false, 10, 20, 0x1234, 0xD800);
+        let first_entry = key_event(false, 10, 20, 0x1234, 0xD800);
         let outcome = modifiers.execute_processing(first_entry).unwrap();
-        assert_eq!(outcome.input_event, first_entry);
+        assert_eq!(outcome.key, first_entry);
         assert_eq!(outcome.modifiers_virtual, 4);
         assert_eq!(
             modifiers
-                .execute_processing(input_event(false, 11, 21, 0x5678, 0))
+                .execute_processing(key_event(false, 11, 21, 0x5678, 0))
                 .unwrap()
                 .modifiers_virtual,
             4
         );
-        let released_resource = input_event(true, 99, 20, 0xABCD, 0x11_0000);
+        let released_resource = key_event(true, 99, 20, 0xABCD, 0x11_0000);
         let outcome = modifiers.execute_processing(released_resource).unwrap();
-        assert_eq!(outcome.input_event, released_resource);
+        assert_eq!(outcome.key, released_resource);
         assert_eq!(outcome.modifiers_virtual, 4);
         assert_eq!(
             modifiers
-                .execute_processing(input_event(true, 11, 21, 0, 0))
+                .execute_processing(key_event(true, 11, 21, 0, 0))
                 .unwrap()
                 .modifiers_virtual,
             0
@@ -574,11 +572,11 @@ mod test_suite {
         let mut modifiers = ModifiersVirtual::new(&[assignment(10, 1)]).unwrap();
         for source_code in 8..25 {
             modifiers
-                .execute_processing(input_event(false, 0x61, source_code, 0, 0))
+                .execute_processing(key_event(false, 0x61, source_code, 0, 0))
                 .unwrap();
         }
         modifiers
-            .execute_processing(input_event(false, 10, 8, 0, 0))
+            .execute_processing(key_event(false, 10, 8, 0, 0))
             .unwrap();
         assert_eq!(modifiers.current_items(), 0);
     }
@@ -587,14 +585,14 @@ mod test_suite {
     fn repeat_with_different_keysym_preserves_first_assignment() {
         let mut modifiers = ModifiersVirtual::new(&[assignment(10, 1), assignment(11, 2)]).unwrap();
         modifiers
-            .execute_processing(input_event(false, 10, 30, 0, 0))
+            .execute_processing(key_event(false, 10, 30, 0, 0))
             .unwrap();
         modifiers
-            .execute_processing(input_event(false, 11, 30, 0x80, 0x41))
+            .execute_processing(key_event(false, 11, 30, 0x80, 0x41))
             .unwrap();
         assert_eq!(modifiers.current_items(), 1);
         modifiers
-            .execute_processing(input_event(true, 11, 30, 0x40, 0x42))
+            .execute_processing(key_event(true, 11, 30, 0x40, 0x42))
             .unwrap();
         assert_eq!(modifiers.current_items(), 0);
     }
@@ -603,11 +601,11 @@ mod test_suite {
     fn zero_code_and_overflow_do_not_change_pressed_keys() {
         let mut modifiers = ModifiersVirtual::new(&[assignment(1, 1)]).unwrap();
         assert_eq!(
-            modifiers.execute_processing(input_event(false, 1, 0, 7, 8)),
+            modifiers.execute_processing(key_event(false, 1, 0, 7, 8)),
             Err(ErrorModifiersVirtual::CodeAbsent)
         );
         assert_eq!(
-            modifiers.execute_processing(input_event(true, 1, 0, 9, 10)),
+            modifiers.execute_processing(key_event(true, 1, 0, 9, 10)),
             Err(ErrorModifiersVirtual::CodeAbsent)
         );
         let assignments = core::array::from_fn::<_, MAXIMUM_ASSIGNMENTS, _>(|item_index| {
@@ -621,12 +619,12 @@ mod test_suite {
             let symbol = u32::try_from(item_index + 1).unwrap();
             let source_code = u16::try_from(item_index + 1).unwrap();
             complete_values
-                .execute_processing(input_event(false, symbol, source_code, 0, 0))
+                .execute_processing(key_event(false, symbol, source_code, 0, 0))
                 .unwrap();
         }
         let mask_previous = complete_values.current_items();
         assert_eq!(
-            complete_values.execute_processing(input_event(false, 1, 100, 0, 0)),
+            complete_values.execute_processing(key_event(false, 1, 100, 0, 0)),
             Err(ErrorModifiersVirtual::CapacityPressures {
                 greatest: MAXIMUM_PRESSURES
             })
@@ -635,7 +633,7 @@ mod test_suite {
         for item_index in 0..MAXIMUM_PRESSURES {
             let source_code = u16::try_from(item_index + 1).unwrap();
             complete_values
-                .execute_processing(input_event(true, 99, source_code, 0, 0))
+                .execute_processing(key_event(true, 99, source_code, 0, 0))
                 .unwrap();
         }
         assert_eq!(complete_values.current_items(), 0);
@@ -645,20 +643,17 @@ mod test_suite {
     fn restart_clears_state_but_preserves_configuration_and_unrelated_events() {
         let mut modifiers = ModifiersVirtual::new(&[assignment(1, 0x8000_0000)]).unwrap();
         modifiers
-            .execute_processing(input_event(false, 1, 4, 0x20, 65))
+            .execute_processing(key_event(false, 1, 4, 0x20, 65))
             .unwrap();
-        let unrelated = input_event(false, 90, 0, 0xDEAD, 0x11_0000);
+        let unrelated = key_event(false, 90, 0, 0xDEAD, 0x11_0000);
         assert_eq!(
-            modifiers.execute_processing(unrelated).unwrap().input_event,
+            modifiers.execute_processing(unrelated).unwrap().key,
             unrelated
         );
         assert_eq!(modifiers.current_items(), 0x8000_0000);
-        let release_foreign = input_event(true, 91, 0, 0xBEEF, 0xD800);
+        let release_foreign = key_event(true, 91, 0, 0xBEEF, 0xD800);
         assert_eq!(
-            modifiers
-                .execute_processing(release_foreign)
-                .unwrap()
-                .input_event,
+            modifiers.execute_processing(release_foreign).unwrap().key,
             release_foreign
         );
         assert_eq!(modifiers.current_items(), 0x8000_0000);
@@ -666,7 +661,7 @@ mod test_suite {
         assert_eq!(modifiers.current_items(), 0);
         assert_eq!(
             modifiers
-                .execute_processing(input_event(false, 1, 5, 0, 0))
+                .execute_processing(key_event(false, 1, 5, 0, 0))
                 .unwrap()
                 .modifiers_virtual,
             0x8000_0000

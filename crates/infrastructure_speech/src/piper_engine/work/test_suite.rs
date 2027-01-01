@@ -42,7 +42,7 @@ impl Shared {
 fn reports_pending_pcm_only_for_current_generation() {
     let (mut producer, mut reader) = create_pcm().unwrap();
     let generations = CounterGeneration::new();
-    let mark = generations.current_item();
+    let mark = generations.current();
     let shared = Shared::default();
     let mut current_status = shared.state(&mut producer, &generations);
     let mut startup_state = Some(1);
@@ -84,12 +84,12 @@ fn borrows_maximum_text_and_order_until_its_terminator() {
     use super::{Order, text_c};
     use crate::piper_engine::TEXT_MAX;
 
-    let mut order = Order::blank(1, CounterGeneration::new().current_item());
+    let mut order = Order::blank(1, CounterGeneration::new().current());
     order.length = TEXT_MAX;
-    order.spoken_text[..TEXT_MAX].fill(b'a');
+    order.text[..TEXT_MAX].fill(b'a');
     assert_eq!(text_c(&order).unwrap().to_bytes(), &[b'a'; TEXT_MAX]);
     order.length = 2;
-    order.spoken_text[2] = 0;
+    order.text[2] = 0;
     assert_eq!(text_c(&order).unwrap().to_bytes(), b"aa");
 }
 
@@ -97,11 +97,11 @@ fn borrows_maximum_text_and_order_until_its_terminator() {
 fn rejects_embedded_nul_and_missing_terminator() {
     use super::{Order, text_c};
 
-    let mut order = Order::blank(1, CounterGeneration::new().current_item());
+    let mut order = Order::blank(1, CounterGeneration::new().current());
     order.length = 3;
-    order.spoken_text[..3].copy_from_slice(b"a\0b");
+    order.text[..3].copy_from_slice(b"a\0b");
     assert!(text_c(&order).is_err());
-    order.spoken_text[..4].copy_from_slice(b"abcd");
+    order.text[..4].copy_from_slice(b"abcd");
     assert!(text_c(&order).is_err());
 }
 
@@ -111,7 +111,7 @@ fn space_wait_failure_is_interrupted_by_cutoff() {
     for cancel in [false, true] {
         let (mut output_writer, mut reader) = create_pcm().unwrap();
         let generations = CounterGeneration::new();
-        let mark = generations.current_item();
+        let mark = generations.current();
         let pictures = fill_ring(&mut output_writer, mark);
         let order = Order::blank(7, mark);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -128,8 +128,10 @@ fn space_wait_failure_is_interrupted_by_cutoff() {
             }
             if cancel {
                 let new_instance = generations.move_ahead().unwrap();
-                rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                let ended = rx.recv_timeout(Duration::from_secs(2));
+                // the ring is emptied before anything fails, so that the writer always ends
                 assert_eq!(reader.read_from(&mut [0.0], new_instance).unwrap(), 0);
+                assert!(ended.is_ok(), "a cut order still waited for room");
             } else {
                 let mut destination = vec![0.0; pictures * SAMPLES_PER_FRAME];
                 assert_eq!(

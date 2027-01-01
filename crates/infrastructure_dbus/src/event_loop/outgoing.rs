@@ -227,9 +227,10 @@ mod tests {
         assert_eq!(outgoing.retire(2), Some(6..16));
     }
 
-    // Answers every call but the first one.
+    // Answers every call but the first one, and counts the answers that went out.
     #[cfg(target_os = "linux")]
-    struct Answering;
+    #[derive(Default)]
+    struct Answering(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
     #[cfg(target_os = "linux")]
     impl crate::MethodResponder for Answering {
@@ -246,7 +247,10 @@ mod tests {
             message_of(crate::TypeMessage::ReturnMethod, serial, Some(call), output)
         }
 
-        fn replies_sent(&mut self, _count: usize) {}
+        fn replies_sent(&mut self, count: usize) {
+            self.0
+                .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     // A message without a body.
@@ -262,7 +266,7 @@ mod tests {
             ..crate::DataFields::default()
         };
         if serial_response.is_none() {
-            fields.file_path = Some(crate::DirectoryPath::new(b"/").unwrap());
+            fields.path = Some(crate::DirectoryPath::new(b"/").unwrap());
             fields.member = Some(crate::StringValue::of_text("Ping"));
         }
         let (order, flags) = (crate::OrderBytes::Small, crate::Flags::default());
@@ -284,7 +288,7 @@ mod tests {
         let path = folder.path().join("bus.sock");
         let server = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let address = format!("unix:path={}", path.display());
+        let address = crate::direction_value::unix_path_address(&path);
         let mut connection =
             crate::ConnectionUnix::establish_connection(&address, deadline).unwrap();
         let (peer, _) = server.accept().unwrap();
@@ -331,6 +335,7 @@ mod tests {
             let expected = event_loop.output_result[..event_loop.ready_state].to_vec();
             let mut wire = Vec::new();
             while event_loop.ready_state > 0 {
+                let pending = event_loop.ready_state;
                 let mut is_full = false;
                 let state = event_loop.send_ready(|_, bytes| {
                     if std::mem::replace(&mut is_full, true) {
@@ -341,6 +346,7 @@ mod tests {
                     Ok(taken)
                 });
                 assert!(matches!(state, Ok(Output::Open)));
+                assert_eq!(event_loop.ready_state, pending - step.min(pending));
                 partial += usize::from(event_loop.outgoing.0.front().is_some_and(|f| !f.is_whole));
             }
             assert_eq!(wire, expected, "{step}");
@@ -465,7 +471,7 @@ mod tests {
     fn a_call_without_room_waits_for_its_answer() {
         let (mut event_loop, _client, _peer) = event_loop();
         event_loop.methods = Some(super::super::incoming_methods::IncomingMethods::new(
-            Answering,
+            Answering::default(),
         ));
         let full = event_loop.output_result.len();
         event_loop.note_queued(u32::MAX, full);
@@ -485,12 +491,29 @@ mod tests {
         assert_eq!(answer.masthead().data_fields.serial_response, Some(2));
     }
 
+    // Sends the 64 answers and then the refusals, of which the service knows nothing.
+    #[cfg(target_os = "linux")]
+    fn check_confirmed(event_loop: &mut LoopDbus, confirmed: &std::sync::atomic::AtomicUsize) {
+        let own: usize = event_loop.outgoing.0.iter().take(64).map(|f| f.left).sum();
+        let mut pieces = [Ok(own), Err(Errno::AGAIN)].into_iter();
+        for _ in 0..2 {
+            let state = event_loop.send_ready(|_, _| pieces.next().unwrap());
+            assert!(matches!(state, Ok(Output::Open)));
+            assert_eq!(confirmed.load(std::sync::atomic::Ordering::Relaxed), 64);
+            let refusals = event_loop.ready_state;
+            pieces = [Ok(refusals), Err(Errno::AGAIN)].into_iter();
+        }
+        assert_eq!(event_loop.ready_state, 0);
+    }
+
     // When too many calls wait, the next ones are refused in their turn, and nobody waits for ever.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_flood_of_calls_is_answered_whole() {
         let (mut event_loop, _client, _peer) = event_loop();
-        let methods = super::super::incoming_methods::IncomingMethods::new(Answering);
+        let confirmed = std::sync::Arc::default();
+        let responder = Answering(std::sync::Arc::clone(&confirmed));
+        let methods = super::super::incoming_methods::IncomingMethods::new(responder);
         event_loop.methods = Some(methods);
         let full = event_loop.output_result.len();
         event_loop.note_queued(u32::MAX, full);
@@ -526,6 +549,7 @@ mod tests {
         }
         let expected: Vec<_> = calls.map(|serial| (serial, serial >= 66)).collect();
         assert_eq!(answers, expected);
+        check_confirmed(&mut event_loop, &confirmed);
     }
 
     // Calls that nobody answers leave nothing in the queue, and the next answer goes out as usual.
@@ -534,7 +558,7 @@ mod tests {
     fn ignored_calls_leave_nothing_to_send() {
         let (mut event_loop, _client, _peer) = event_loop();
         event_loop.methods = Some(super::super::incoming_methods::IncomingMethods::new(
-            Answering,
+            Answering::default(),
         ));
         let mut call = [0_u8; 256];
         let mut dispatch = |event_loop: &mut LoopDbus, serial| {

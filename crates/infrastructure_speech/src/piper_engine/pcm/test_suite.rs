@@ -6,7 +6,7 @@ use concurrency::CounterGeneration;
 #[test]
 fn partial_reads_preserve_limit_and_wraparound_order() {
     let (mut output_writer, mut reader) = create_pcm().unwrap();
-    let mark = CounterGeneration::new().current_item();
+    let mark = CounterGeneration::new().current();
     let mut block_segment = BlockPcm {
         samples: [1.0; SAMPLES_PER_FRAME],
         mark,
@@ -58,7 +58,7 @@ fn partial_reads_preserve_limit_and_wraparound_order() {
 fn discards_stale_frame_published_after_cutoff_without_announcement() {
     let (mut output_writer, mut reader) = create_pcm().unwrap();
     let counter = CounterGeneration::new();
-    let old_item = counter.current_item();
+    let old_item = counter.current();
     let new_instance = counter.move_ahead().unwrap();
     reader.discard_obsolete(new_instance);
 
@@ -91,7 +91,7 @@ fn discards_stale_frame_published_after_cutoff_without_announcement() {
 fn failure_follows_pcm_and_does_not_hide_next_command() {
     use super::{ErrorPiperEngine, MessagePcm};
     let (mut output_writer, mut reader) = create_pcm().unwrap();
-    let mark = CounterGeneration::new().current_item();
+    let mark = CounterGeneration::new().current();
     let block_segment = BlockPcm {
         samples: [1.0; SAMPLES_PER_FRAME],
         mark,
@@ -122,7 +122,7 @@ fn failure_follows_pcm_and_does_not_hide_next_command() {
     assert!(
         large[..half.len()]
             .iter()
-            .all(|&input_value| input_value.to_bits() == 1.0_f32.to_bits())
+            .all(|&sample| sample.to_bits() == 1.0_f32.to_bits())
     );
     assert!(
         matches!(reader.read_from(&mut large, mark), Err(ErrorPiperEngine::AnnouncementFailed { id: 1, source_object }) if matches!(*source_object, ErrorPiperEngine::Model))
@@ -131,7 +131,7 @@ fn failure_follows_pcm_and_does_not_hide_next_command() {
     assert!(
         large
             .iter()
-            .all(|&input_value| input_value.to_bits() == 2.0_f32.to_bits())
+            .all(|&sample| sample.to_bits() == 2.0_f32.to_bits())
     );
 }
 
@@ -140,7 +140,7 @@ fn no_pcm_reports_status_and_cutoff_discards_stale_terminal() {
     use super::{ErrorPiperEngine, MessagePcm};
     let (mut output_writer, mut reader) = create_pcm().unwrap();
     let generations = CounterGeneration::new();
-    let old_item = generations.current_item();
+    let old_item = generations.current();
     assert!(
         output_writer
             .send_failure(MessagePcm::Failure {
@@ -176,11 +176,11 @@ fn no_pcm_reports_status_and_cutoff_discards_stale_terminal() {
 fn identified_starts_split_commands_and_preserve_partial_input() {
     let (mut output_writer, mut reader) = create_pcm().unwrap();
     reader.separate_commands(true);
-    let mark = CounterGeneration::new().current_item();
-    for (id, input_value) in [(7, 1.0), (8, 2.0)] {
+    let mark = CounterGeneration::new().current();
+    for (id, sample) in [(7, 1.0), (8, 2.0)] {
         output_writer
             .transmit_message(&BlockPcm {
-                samples: [input_value; SAMPLES_PER_FRAME],
+                samples: [sample; SAMPLES_PER_FRAME],
                 mark,
                 startup_state: Some(id),
             })
@@ -205,7 +205,7 @@ fn identified_starts_split_commands_and_preserve_partial_input() {
 fn continuing_without_start_query_preserves_latest_state() {
     let (mut output_writer, mut reader) = create_pcm().unwrap();
     reader.separate_commands(true);
-    let mark = CounterGeneration::new().current_item();
+    let mark = CounterGeneration::new().current();
     for id in [7, 8] {
         output_writer
             .transmit_message(&BlockPcm {
@@ -231,7 +231,7 @@ fn continuing_without_start_query_preserves_latest_state() {
 #[test]
 fn normal_reading_mixes_commands_and_remembers_last_start() {
     let (mut output_writer, mut reader) = create_pcm().unwrap();
-    let mark = CounterGeneration::new().current_item();
+    let mark = CounterGeneration::new().current();
     for id in [7, 8] {
         output_writer
             .transmit_message(&BlockPcm {

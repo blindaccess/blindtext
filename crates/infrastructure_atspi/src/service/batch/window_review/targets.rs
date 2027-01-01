@@ -191,8 +191,8 @@ mod test_suite {
     use infrastructure_dbus::MessageText;
 
     use super::*;
-    use crate::input_event::decode_event;
-    use crate::tests_common::input_event;
+    use crate::atspi_event::decode_event;
+    use crate::tests_common::event_bytes;
 
     // The clear text that hangs from a password is not part of its window.
     #[test]
@@ -222,7 +222,7 @@ mod test_suite {
         // what is around the focus may be a password once its role has changed
         for path in ["/public", "/secret"] {
             let detail = "accessible-role";
-            let bytes = input_event(
+            let bytes = event_bytes(
                 ["Object", "PropertyChange"],
                 [":1.1", path],
                 detail,

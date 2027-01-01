@@ -121,10 +121,10 @@ pub(super) fn sequence_length(correspondence: &MessageText<'_>) -> Option<i32> {
         return None;
     }
     let mut input_values = correspondence.input_values();
-    let Amount::Alternative(input_value) = input_values.next()?.ok()? else {
+    let Amount::Alternative(value) = input_values.next()?.ok()? else {
         return None;
     };
-    let quantity = integer(&input_value.input_value().ok()?)?;
+    let quantity = integer(&value.value().ok()?)?;
     (quantity >= 0 && input_values.next().is_none()).then_some(quantity)
 }
 
@@ -164,7 +164,7 @@ fn assemble_bounded(listing: List<'_>) -> Option<(Vec<FragmentReview>, StateRevi
         }) {
             return None;
         }
-        let trimmed = fragment.spoken_text.trimmed();
+        let trimmed = fragment.text.trimmed();
         fragments.push(fragment);
         if trimmed {
             return Some((fragments, StateReview::Partial));
@@ -173,8 +173,8 @@ fn assemble_bounded(listing: List<'_>) -> Option<(Vec<FragmentReview>, StateRevi
     Some((fragments, StateReview::CompleteState))
 }
 
-fn read_bounded(input_value: Amount<'_>) -> Option<FragmentReview> {
-    let Amount::Structure(mut data_fields) = input_value else {
+fn read_bounded(value: Amount<'_>) -> Option<FragmentReview> {
+    let Amount::Structure(mut data_fields) = value else {
         return None;
     };
     let (
@@ -186,19 +186,19 @@ fn read_bounded(input_value: Amount<'_>) -> Option<FragmentReview> {
         return None;
     };
     let range_extent = range_extent(startup_state, end_point, end_point)?;
-    let mut spoken_text = TextFixed::new();
-    let text = string.spoken_text().ok()?;
-    spoken_text.write_str(text).ok()?;
+    let mut buffer = TextFixed::new();
+    let text = string.text().ok()?;
+    buffer.write_str(text).ok()?;
     Some(FragmentReview {
         range_extent,
-        spoken_text,
+        text: buffer,
         strip_off: None,
         is_wide: counts_in_utf16(text, range_extent.sequence_length()),
     })
 }
 
-fn integer(input_value: &Amount<'_>) -> Option<i32> {
-    match input_value {
+fn integer(value: &Amount<'_>) -> Option<i32> {
+    match value {
         Amount::I32(integer) => Some(*integer),
         _ => None,
     }

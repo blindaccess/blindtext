@@ -9,7 +9,8 @@ Date: 2026-12-29. It goes on from [0137](0137-where-each-part-of-the-reader-goes
 - `scripts/compare-with-previous.py` moves the focus with the previous reader and with this one, in turns, and compares
   the medians and the 95th percentiles of the reader's own work and of the first sound. `verify_project.sh` runs it in
   the step `latencia`.
-- The previous reader comes in `BLINDTEXT_PREVIOUS_READER`. `scripts/vm/gate.sh` takes the last package of the machine.
+- The previous reader comes in `BLINDTEXT_PREVIOUS_READER`. `scripts/vm/gate.sh` takes the package of the version that
+  the tree still has, and no other.
   Without it the step is skipped, and a skipped step gives no evidence.
 - The first one is [1.08.21 against 1.08.22](../mediciones/2026-12-29-against-the-previous-version/README.md).
 - A loss is repeated once with other seeds. The limits are above the noise between two rounds of one reader.

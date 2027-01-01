@@ -22,16 +22,15 @@ pub(super) struct Arguments {
     pub(super) json: PathBuf,
     pub(super) serializer: PathBuf,
     pub(super) message_decoder: PathBuf,
-    pub(super) spoken_text: Option<OsString>,
+    pub(super) text: Option<OsString>,
 }
 
 pub(super) fn call_arguments() -> Result<Arguments, &'static str> {
     let call_arguments: Vec<_> = std::env::args_os().skip(1).take(6).collect();
-    let [library, json, serializer, message_decoder, spoken_text @ ..] = call_arguments.as_slice()
-    else {
+    let [library, json, serializer, message_decoder, text @ ..] = call_arguments.as_slice() else {
         return Err(USE);
     };
-    if spoken_text.len() > 1 {
+    if text.len() > 1 {
         return Err(USE);
     }
     Ok(Arguments {
@@ -39,34 +38,34 @@ pub(super) fn call_arguments() -> Result<Arguments, &'static str> {
         json: json.into(),
         serializer: serializer.into(),
         message_decoder: message_decoder.into(),
-        spoken_text: spoken_text.first().cloned(),
+        text: text.first().cloned(),
     })
 }
 
 pub(super) fn phonemes(
-    spoken_text: Option<&OsStr>,
+    text: Option<&OsStr>,
     configuration: &ConfigurationPiper,
 ) -> Result<Cow<'static, str>, Box<dyn Error>> {
-    let Some(spoken_text) = spoken_text else {
+    let Some(text) = text else {
         return Ok(Cow::Borrowed(PHONEMES_FIXED));
     };
-    let spoken_text = spoken_text.to_str().ok_or("piper.sonda_texto_no_utf8")?;
-    if spoken_text.len() > MAXIMUM_TEXT || spoken_text.trim().is_empty() {
+    let text = text.to_str().ok_or("piper.sonda_texto_no_utf8")?;
+    if text.len() > MAXIMUM_TEXT || text.trim().is_empty() {
         return Err("piper.sonda_tamano_texto_invalido".into());
     }
     if configuration.speech_espeak() != "es-419" {
         return Err("piper.sonda_requiere_espeak_es_419".into());
     }
-    phonemize(&CString::new(spoken_text)?).map(Cow::Owned)
+    phonemize(&CString::new(text)?).map(Cow::Owned)
 }
 
-fn phonemize(spoken_text: &CStr) -> Result<String, Box<dyn Error>> {
+fn phonemize(text: &CStr) -> Result<String, Box<dyn Error>> {
     let mut engine = PreparationEspeak::new()?.adopt();
     let mut area = [0; AREA_PHONEMES];
     let mut phrase = String::new();
     let mut end_point = false;
     let outcome = engine.phonemize_clauses(
-        spoken_text,
+        text,
         &mut area,
         || true,
         |clause| {

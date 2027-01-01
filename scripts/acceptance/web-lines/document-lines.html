@@ -25,7 +25,7 @@ const start = document.querySelector("button");
 const status = document.querySelector("#focus-status");
 let arrows = 0;
 
-// Anuncia el foco real del navegador cuando el botón recibe F8.
+// Tells the real focus of the browser when the button gets F8.
 start.addEventListener("keydown", event => {
   if (event.key === "F8" && document.activeElement === start) {
     event.preventDefault();

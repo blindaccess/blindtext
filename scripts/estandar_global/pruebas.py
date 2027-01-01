@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Árbol trampa y garantías del trinquete. No compila código Rust."""
+"""Trap tree and guarantees of the ratchet. It builds no Rust code."""
 
 import copy
 import json
@@ -13,85 +13,87 @@ from typing import Any
 from unittest.mock import patch
 
 import comun
-import lista
+import frozen_list
 
 
-def infraccion(medida: int = 60) -> dict[str, Any]:
+def violation(measure: int = 60) -> dict[str, Any]:
     return {
         "regla": "lineas_funcion",
         "archivo": "crates/ejemplo/src/lib.rs",
         "sujeto": "::ejemplo@1",
-        "medida": medida,
+        "medida": measure,
         "tope": 50,
         "linea": 1,
     }
 
 
-def contenido(entradas: list[Any]) -> dict[str, Any]:
+def content(entries: list[Any]) -> dict[str, Any]:
     return {
-        "protocolo": comun.PROTOCOLO,
-        "reglas": comun.REGLAS,
-        "configuracion": comun.CONFIGURACION,
-        "entradas": entradas,
+        "protocolo": comun.PROTOCOL,
+        "reglas": comun.LIMITS,
+        "configuracion": comun.CONFIGURATION,
+        "entradas": entries,
     }
 
 
-class Trinquete(unittest.TestCase):
-    def test_deuda_nueva_crecimiento_obsoleta_y_linea_movida(self) -> None:
-        item = infraccion()
-        identidad = comun.clave(item)
-        self.assertEqual(comun.comparar({identidad: item}, contenido([item])), [])
-        movida = dict(item, linea=80)
-        self.assertEqual(comun.comparar({identidad: movida}, contenido([item])), [])
-        self.assertEqual(comun.comparar({identidad: item}, contenido([]))[0][0], "nuevo")
-        self.assertEqual(
-            comun.comparar({identidad: infraccion(61)}, contenido([item]))[0][0], "crecio"
-        )
-        self.assertEqual(comun.comparar({}, contenido([item]))[0][0], "obsoleto")
+class Ratchet(unittest.TestCase):
+    def test_new_debt_growth_what_is_gone_and_a_moved_line(self) -> None:
+        item = violation()
+        identity = comun.identity_of(item)
+        self.assertEqual(comun.compare({identity: item}, content([item])), [])
+        moved = dict(item, linea=80)
+        self.assertEqual(comun.compare({identity: moved}, content([item])), [])
+        self.assertEqual(comun.compare({identity: item}, content([]))[0][0], "nuevo")
+        self.assertEqual(comun.compare({identity: violation(61)}, content([item]))[0][0], "crecio")
+        self.assertEqual(comun.compare({}, content([item]))[0][0], "obsoleto")
 
-    def test_modos_no_ocultan_obsoletos_de_su_regla(self) -> None:
-        item = infraccion()
-        self.assertEqual(comun.comparar({}, contenido([item]), "duplicacion"), [])
-        self.assertEqual(comun.comparar({}, contenido([item]), "topes")[0][0], "obsoleto")
+    def test_a_mode_does_not_hide_what_is_gone_of_its_rule(self) -> None:
+        item = violation()
+        self.assertEqual(comun.compare({}, content([item]), "duplicacion"), [])
+        self.assertEqual(comun.compare({}, content([item]), "topes")[0][0], "obsoleto")
 
-    def test_achicar_no_agrega_ni_aumenta_y_conserva_motivo(self) -> None:
+    def test_shrinking_adds_and_raises_nothing_and_keeps_the_reason(self) -> None:
         item = dict(
-            infraccion(),
+            violation(),
             excepcion=True,
-            motivo="Contrato externo estable",
+            motivo="Stable external contract",
             decision="docs/decisiones/x.md",
         )
-        original = contenido([item])
+        original = content([item])
         with (
-            patch.object(lista, "cargar", return_value=copy.deepcopy(original)),
-            patch.object(lista, "analizar", return_value={comun.clave(item): infraccion(61)}),
-            patch.object(lista, "fuentes_actuales", return_value=[]),
-            patch.object(lista, "guardar") as guardar,
+            patch.object(frozen_list, "load", return_value=copy.deepcopy(original)),
+            patch.object(
+                frozen_list, "analyze", return_value={comun.identity_of(item): violation(61)}
+            ),
+            patch.object(frozen_list, "current_sources", return_value=[]),
+            patch.object(frozen_list, "save") as save,
         ):
-            lista.achicar(Path("/tmp"))  # noqa: S108 # only a name, nothing is written there
-        self.assertEqual(guardar.call_args.args[1]["entradas"], [item])
+            frozen_list.shrink(Path("/tmp"))  # noqa: S108 # only a name, nothing is written there
+        self.assertEqual(save.call_args.args[1]["entradas"], [item])
 
     # A corrected entry leaves the list, and a smaller one keeps only what is left.
-    def test_achicar_saca_lo_corregido_y_baja_lo_que_queda(self) -> None:
-        original = infraccion()
-        gone = dict(infraccion(), sujeto="::otro@1")
+    def test_shrinking_takes_out_what_is_corrected_and_lowers_the_rest(self) -> None:
+        original = violation()
+        gone = dict(violation(), sujeto="::otro@1")
         with (
-            patch.object(lista, "cargar", return_value=contenido([original, gone])),
+            patch.object(frozen_list, "load", return_value=content([original, gone])),
             patch.object(
-                lista, "analizar", return_value={comun.clave(original): dict(original, medida=55)}
+                frozen_list,
+                "analyze",
+                return_value={comun.identity_of(original): dict(original, medida=55)},
             ),
-            patch.object(lista, "fuentes_actuales", return_value=[]),
-            patch.object(lista, "guardar") as guardar,
+            patch.object(frozen_list, "current_sources", return_value=[]),
+            patch.object(frozen_list, "save") as save,
         ):
-            lista.achicar(Path("/tmp"))  # noqa: S108 # only a name, nothing is written there
-        self.assertEqual(guardar.call_args.args[1]["entradas"], [dict(original, medida=55)])
+            frozen_list.shrink(Path("/tmp"))  # noqa: S108 # only a name, nothing is written there
+        self.assertEqual(save.call_args.args[1]["entradas"], [dict(original, medida=55)])
 
     # What the limits measure, and what counts as productive code.
-    def test_alcance_de_las_rutas(self) -> None:
-        self.assertFalse(comun.seleccionar("crates/infrastructure_atspi/src/generated/a.rs"))
-        self.assertFalse(comun.seleccionar("docs/mediciones/a.rs"))
-        self.assertTrue(comun.seleccionar("crates/domain/src/lib.rs"))
-        productivos = {
+    def test_the_scope_of_the_paths(self) -> None:
+        self.assertFalse(comun.is_measured("crates/infrastructure_atspi/src/generated/a.rs"))
+        self.assertFalse(comun.is_measured("docs/mediciones/a.rs"))
+        self.assertTrue(comun.is_measured("crates/domain/src/lib.rs"))
+        productive = {
             "crates/domain/src/lib.rs": True,
             "crates/domain/src/protests.rs": True,
             "crates/domain/tests/a.rs": False,
@@ -100,249 +102,249 @@ class Trinquete(unittest.TestCase):
             "crates/end_to_end_tests/examples/a.rs": False,
             "crates/messages/src/a.rs": False,
         }
-        for ruta, productivo in productivos.items():
-            self.assertEqual(comun.fuente(ruta, "")["productivo"], productivo, ruta)
+        for path, is_productive in productive.items():
+            self.assertEqual(comun.source(path, "")["is_productive"], is_productive, path)
 
-    def test_duplicacion_identifica_copias_y_crecimiento_sin_texto_en_claves(self) -> None:
-        funcion = {
+    def test_copies_are_found_without_their_text_in_the_identity(self) -> None:
+        function = {
             "archivo": "a.rs",
             "sujeto": "::a",
             "linea": 1,
-            "cuerpo": "dato_secreto " * 80,
+            "body": "dato_secreto " * 80,
             "tokens": 80,
         }
-        self.assertEqual(comun.duplicaciones([funcion]), [])
-        copias = comun.duplicaciones([funcion, dict(funcion, sujeto="::b")])
-        self.assertEqual(len(copias), 2)
-        self.assertEqual(copias[0]["medida"], 2)
-        self.assertNotIn("dato_secreto", comun.clave(copias[0]))
+        self.assertEqual(comun.duplications([function]), [])
+        copies = comun.duplications([function, dict(function, sujeto="::b")])
+        self.assertEqual(len(copies), 2)
+        self.assertEqual(copies[0]["medida"], 2)
+        self.assertNotIn("dato_secreto", comun.identity_of(copies[0]))
 
-    def test_head_no_congela_archivos_nuevos_o_modificaciones(self) -> None:
-        with tempfile.TemporaryDirectory() as carpeta:
-            raiz = Path(carpeta)
-            comun.git(raiz, "init", "-q")
-            archivo = raiz / "crates/ejemplo/src/lib.rs"
-            archivo.parent.mkdir(parents=True)
-            archivo.write_text("fn anterior() {}")
-            comun.git(raiz, "add", ".")
+    def test_head_does_not_have_new_files_or_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            comun.git(root, "init", "-q")
+            file = root / "crates/ejemplo/src/lib.rs"
+            file.parent.mkdir(parents=True)
+            file.write_text("fn anterior() {}")
+            comun.git(root, "add", ".")
             comun.git(
-                raiz,
+                root,
                 "-c",
-                "user.name=Prueba",
+                "user.name=Test",
                 "-c",
-                "user.email=prueba@example.invalid",
+                "user.email=test@example.invalid",
                 "commit",
                 "-qm",
-                "Árbol inicial",
+                "First tree",
             )
-            archivo.write_text("fn modificada() {}")
-            archivo.with_name("nueva.rs").write_text("fn nueva() {}")
-            anteriores = comun.fuentes_head(raiz)
-            self.assertEqual([f["codigo"] for f in anteriores], ["fn anterior() {}"])
-            self.assertEqual(len(comun.fuentes_actuales(raiz)), 2)
+            file.write_text("fn modificada() {}")
+            file.with_name("nueva.rs").write_text("fn nueva() {}")
+            previous_entries = comun.head_sources(root)
+            self.assertEqual([f["code"] for f in previous_entries], ["fn anterior() {}"])
+            self.assertEqual(len(comun.current_sources(root)), 2)
 
-    def test_edicion_manual_de_lista_no_agrega_ni_aumenta_deuda(self) -> None:
-        item = infraccion()
-        anteriores = {comun.clave(item): item}
-        comun.validar_reduccion(contenido([infraccion(55)]), anteriores)
-        with self.assertRaisesRegex(ValueError, "sin excepción"):
-            comun.validar_reduccion(contenido([infraccion(61)]), anteriores)
-        otro = dict(item, sujeto="::otra@1")
-        with self.assertRaisesRegex(ValueError, "sin excepción"):
-            comun.validar_reduccion(contenido([otro]), anteriores)
-        comun.validar_reduccion(contenido([dict(otro, excepcion=True)]), anteriores)
+    def test_an_edit_of_the_list_by_hand_adds_and_raises_nothing(self) -> None:
+        item = violation()
+        previous_entries = {comun.identity_of(item): item}
+        comun.validate_reduction(content([violation(55)]), previous_entries)
+        with self.assertRaisesRegex(ValueError, "without an exception"):
+            comun.validate_reduction(content([violation(61)]), previous_entries)
+        another = dict(item, sujeto="::otra@1")
+        with self.assertRaisesRegex(ValueError, "without an exception"):
+            comun.validate_reduction(content([another]), previous_entries)
+        comun.validate_reduction(content([dict(another, excepcion=True)]), previous_entries)
 
-    def test_cargar_no_acepta_excepciones_manuales_sin_motivo_o_decision(self) -> None:
-        with tempfile.TemporaryDirectory() as carpeta:
-            raiz = Path(carpeta)
-            for metadatos, mensaje in [
-                ({}, "motivo"),
-                ({"motivo": "Cambio de contrato externo estable"}, "decisión"),
+    def test_an_exception_by_hand_needs_a_reason_and_a_decision(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for metadata, message in [
+                ({}, "reason"),
+                ({"motivo": "Change of a stable external contract"}, "decision"),
             ]:
-                with self.subTest(metadatos=metadatos):
-                    item = dict(infraccion(61), excepcion=True, **metadatos)
-                    comun.guardar(raiz, contenido([item]))
-                    with self.assertRaisesRegex(ValueError, mensaje):
-                        comun.cargar(raiz)
+                with self.subTest(metadata=metadata):
+                    item = dict(violation(61), excepcion=True, **metadata)
+                    comun.save(root, content([item]))
+                    with self.assertRaisesRegex(ValueError, message):
+                        comun.load(root)
 
-    def test_ausencia_de_detector_salteada_con_codigo_dos(self) -> None:
-        with tempfile.TemporaryDirectory() as carpeta:
-            entorno = dict(os.environ, CARGO_TARGET_DIR=carpeta, PYTHONDONTWRITEBYTECODE="1")
-            comando = [sys.executable, str(Path(__file__).with_name("verificar.py")), "--json"]
-            proceso = subprocess.run(
-                comando, env=entorno, text=True, capture_output=True, check=False
+    def test_without_the_detector_the_check_is_skipped_with_two(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            environment = dict(os.environ, CARGO_TARGET_DIR=folder, PYTHONDONTWRITEBYTECODE="1")
+            command = [sys.executable, str(Path(__file__).with_name("verificar.py")), "--json"]
+            process = subprocess.run(
+                command, env=environment, text=True, capture_output=True, check=False
             )
-            self.assertEqual(proceso.returncode, 2)
-            resultado = json.loads(proceso.stdout)
-            self.assertEqual(resultado["estado"], "salteada")
-            self.assertIn("Falta", resultado["detalle"])
+            self.assertEqual(process.returncode, 2)
+            result = json.loads(process.stdout)
+            self.assertEqual(result["estado"], "skipped")
+            self.assertIn("Missing", result["detalle"])
 
-    def test_no_se_puede_recongelar(self) -> None:
-        with tempfile.TemporaryDirectory() as carpeta:
-            raiz = Path(carpeta)
-            archivo = raiz / comun.LISTA
-            archivo.parent.mkdir(parents=True)
-            archivo.write_text("{}")
-            with self.assertRaisesRegex(ValueError, "ya existe"):
-                lista.congelar(raiz)
+    def test_the_list_is_frozen_only_once(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            file = root / comun.FROZEN
+            file.parent.mkdir(parents=True)
+            file.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "already there"):
+                frozen_list.freeze(root)
 
-    def test_excepcion_rechaza_falta_de_motivo_o_decision(self) -> None:
-        argumentos = type("Argumentos", (), {"motivo": "Atajo"})()
-        with self.assertRaisesRegex(ValueError, "motivo"):
-            lista.excepcion(Path("/tmp"), argumentos)  # noqa: S108 # only a name, nothing is written there
+    def test_an_exception_without_a_reason_is_refused(self) -> None:
+        arguments = type("Arguments", (), {"reason": "Shortcut"})()
+        with self.assertRaisesRegex(ValueError, "reason"):
+            frozen_list.accept_exception(Path("/tmp"), arguments)  # noqa: S108 # only a name, nothing is written there
 
 
-class ArbolTrampa(unittest.TestCase):
-    def analizar(self, codigo: Path | str, productivo: bool = True) -> list[Any]:
-        raiz = comun.raiz_repositorio()
+class TrapTree(unittest.TestCase):
+    def analyze(self, code: Path | str, is_productive: bool = True) -> list[Any]:
+        root = comun.repository_root()
         return list(
-            comun.analizar(
-                raiz,
-                [dict(comun.fuente("crates/trampa/src/lib.rs", codigo), productivo=productivo)],
+            comun.analyze(
+                root,
+                [dict(comun.source("crates/trampa/src/lib.rs", code), is_productive=is_productive)],
             ).values()
         )
 
-    def reglas(self, codigo: str, productivo: bool = True) -> set[str]:
-        return {item["regla"] for item in self.analizar(codigo, productivo)}
+    def rules_of(self, code: str, is_productive: bool = True) -> set[str]:
+        return {item["regla"] for item in self.analyze(code, is_productive)}
 
-    def test_todas_las_medidas_se_disparan_en_arbol_trampa(self) -> None:
-        parametros = ", ".join(f"p{i}: usize" for i in range(8))
-        cuerpo = "\n".join("    let dato = 1;" for _ in range(52))
-        decisiones = "\n".join("    if true {}" for _ in range(11))
-        metodos = "\n".join(f"pub fn m{i}() {{}}" for i in range(11))
-        codigo = (
-            f"struct TrampaManager;\nimpl TrampaManager {{\n{metodos}\n}}\n"
-            f"fn nuevo({parametros}) {{\n{cuerpo}\n{decisiones}\n}}\n" + "\n" * 401
+    def test_every_measure_goes_off_in_the_trap_tree(self) -> None:
+        parameters = ", ".join(f"p{i}: usize" for i in range(8))
+        body = "\n".join("    let dato = 1;" for _ in range(52))
+        decisions = "\n".join("    if true {}" for _ in range(11))
+        methods = "\n".join(f"pub fn m{i}() {{}}" for i in range(11))
+        code = (
+            f"struct TrampaManager;\nimpl TrampaManager {{\n{methods}\n}}\n"
+            f"fn nuevo({parameters}) {{\n{body}\n{decisions}\n}}\n" + "\n" * 401
         )
-        esperadas = set(comun.REGLAS) - {"duplicacion"}
-        self.assertEqual(self.reglas(codigo), esperadas)
+        expected = set(comun.LIMITS) - {"duplicacion"}
+        self.assertEqual(self.rules_of(code), expected)
 
-    def test_pruebas_excluidas_solo_del_tamano_productivo(self) -> None:
-        codigo = "#[cfg(test)]\nmod pruebas {\n" + "\n" * 450 + "}\n"
-        reglas = self.reglas(codigo)
-        self.assertNotIn("lineas_archivo", reglas)
+    def test_the_tests_are_only_left_out_of_the_length_of_a_file(self) -> None:
+        code = "#[cfg(test)]\nmod pruebas {\n" + "\n" * 450 + "}\n"
+        rules = self.rules_of(code)
+        self.assertNotIn("lineas_archivo", rules)
 
-    def test_atributo_interno_test_solo_excluye_tamano_del_archivo(self) -> None:
-        cuerpo = "\n".join("let dato = 1;" for _ in range(52))
-        codigo = "#![cfg(test)]\nfn ejemploManager() {\n" + cuerpo + "\n}\n" + "\n" * 401
-        reglas = self.reglas(codigo)
-        self.assertNotIn("lineas_archivo", reglas)
-        self.assertTrue({"lineas_funcion", "glosario"} <= reglas)
+    def test_the_inner_test_attribute_only_leaves_out_the_length_of_the_file(self) -> None:
+        body = "\n".join("let dato = 1;" for _ in range(52))
+        code = "#![cfg(test)]\nfn ejemploManager() {\n" + body + "\n}\n" + "\n" * 401
+        rules = self.rules_of(code)
+        self.assertNotIn("lineas_archivo", rules)
+        self.assertTrue({"lineas_funcion", "glosario"} <= rules)
 
-    def test_atributo_interno_test_no_se_deduce_de_comentarios_o_literales(self) -> None:
-        variantes = [
+    def test_the_inner_test_attribute_is_not_taken_from_comments_or_literals(self) -> None:
+        variants = [
             "// #![cfg(test)]\n",
             "#![cfg(not(test))]\n",
             '#![cfg(any(test, feature = "opcional"))]\n',
             'const DATO: &str = "#![cfg(test)]";\n',
         ]
-        for prefijo in variantes:
-            with self.subTest(prefijo=prefijo):
-                self.assertIn("lineas_archivo", self.reglas(prefijo + "\n" * 401))
+        for prefix in variants:
+            with self.subTest(prefix=prefix):
+                self.assertIn("lineas_archivo", self.rules_of(prefix + "\n" * 401))
 
-    def test_nombre_pruebas_no_excluye_archivo_productivo(self) -> None:
-        fuente = comun.fuente("crates/ejemplo/src/pruebas.rs", "\n" * 401)
-        self.assertTrue(fuente["productivo"])
-        actuales = comun.analizar(comun.raiz_repositorio(), [fuente])
-        self.assertIn("lineas_archivo", {item["regla"] for item in actuales.values()})
+    def test_the_name_of_a_file_does_not_make_it_a_test(self) -> None:
+        source = comun.source("crates/ejemplo/src/pruebas.rs", "\n" * 401)
+        self.assertTrue(source["is_productive"])
+        current = comun.analyze(comun.repository_root(), [source])
+        self.assertIn("lineas_archivo", {item["regla"] for item in current.values()})
 
-    def test_literales_comentarios_imports_y_contrato_externo_no_son_declaraciones(self) -> None:
-        codigo = (
+    def test_literals_comments_imports_and_an_external_contract_are_not_declarations(self) -> None:
+        code = (
             "use externo::Service;\n"
             "impl Service for Tipo { fn Service() {} }\n"
             'fn breve() { let dato = "if match while fn Manager"; /* if */ }'
         )
-        self.assertEqual(self.reglas(codigo), set())
+        self.assertEqual(self.rules_of(code), set())
 
-    def test_funciones_de_trait_y_closures_no_escapan(self) -> None:
-        parametros = ", ".join(f"p{i}: usize" for i in range(6))
-        codigo = f"trait Puerto {{ fn ejemplo({parametros}) {{}} }}"
-        self.assertIn("parametros", self.reglas(codigo))
+    def test_functions_of_a_trait_and_closures_are_measured(self) -> None:
+        parameters = ", ".join(f"p{i}: usize" for i in range(6))
+        code = f"trait Puerto {{ fn ejemplo({parameters}) {{}} }}"
+        self.assertIn("parametros", self.rules_of(code))
         closure = "|a,b,c,d,e,f| { if true {} }"
-        self.assertIn("parametros", self.reglas(f"fn breve() {{ let cierre = {closure}; }}"))
+        self.assertIn("parametros", self.rules_of(f"fn breve() {{ let cierre = {closure}; }}"))
 
-    def test_contrato_entrada_rechaza_campos_invalidos_ausentes_y_desconocidos(self) -> None:
-        fuente = comun.fuente("crates/trampa/src/lib.rs", "fn breve() {}")
-        variantes = [
-            dict(fuente, productivo="si"),
-            dict(fuente, glosario=[5]),
-            dict(fuente, desconocido=True),
+    def test_the_input_refuses_wrong_missing_and_unknown_fields(self) -> None:
+        source = comun.source("crates/trampa/src/lib.rs", "fn breve() {}")
+        variants = [
+            dict(source, is_productive="si"),
+            dict(source, glosario=[5]),
+            dict(source, unknown=True),
         ]
-        for campo in ("file_path", "codigo", "productivo", "glosario"):
-            incompleta = dict(fuente)
-            incompleta.pop(campo)
-            variantes.append(incompleta)
-        for invalida in variantes:
-            with self.subTest(fuente=invalida):
-                proceso = subprocess.run(
-                    [str(comun.binario(comun.raiz_repositorio()))],
-                    input=json.dumps([invalida]),
+        for field in ("file_path", "code", "is_productive", "glosario"):
+            incomplete = dict(source)
+            incomplete.pop(field)
+            variants.append(incomplete)
+        for invalid in variants:
+            with self.subTest(source=invalid):
+                process = subprocess.run(
+                    [str(comun.detector_path(comun.repository_root()))],
+                    input=json.dumps([invalid]),
                     text=True,
                     capture_output=True,
                     check=False,
                 )
-                self.assertEqual(proceso.returncode, 1)
-                self.assertEqual(proceso.stdout, "")
-                self.assertIn("error:", proceso.stderr)
+                self.assertEqual(process.returncode, 1)
+                self.assertEqual(process.stdout, "")
+                self.assertIn("error:", process.stderr)
 
-    def test_async_y_firma_trait_sin_cuerpo_no_escapan(self) -> None:
-        decisiones = "\n".join("if true {}" for _ in range(11))
-        codigo = f"fn ejemplo() {{ let futuro = async {{\n{decisiones}\n}}; }}"
-        self.assertIn("complejidad", self.reglas(codigo))
-        parametros = ", ".join(f"p{i}: usize" for i in range(6))
-        self.assertIn("parametros", self.reglas(f"trait Puerto {{ fn ejemplo({parametros}); }}"))
+    def test_async_blocks_and_signatures_without_a_body_are_measured(self) -> None:
+        decisions = "\n".join("if true {}" for _ in range(11))
+        code = f"fn ejemplo() {{ let futuro = async {{\n{decisions}\n}}; }}"
+        self.assertIn("complejidad", self.rules_of(code))
+        parameters = ", ".join(f"p{i}: usize" for i in range(6))
+        self.assertIn("parametros", self.rules_of(f"trait Puerto {{ fn ejemplo({parameters}); }}"))
 
-    def test_una_cadena_larga_es_un_solo_token(self) -> None:
+    def test_a_long_string_is_only_one_token(self) -> None:
         literal = "palabra " * 200
-        cuerpo = f'let texto = "{literal}";'
-        codigo = f"fn primera() {{ {cuerpo} }} fn segunda() {{ {cuerpo} }}"
-        self.assertNotIn("duplicacion", self.reglas(codigo))
+        body = f'let texto = "{literal}";'
+        code = f"fn primera() {{ {body} }} fn segunda() {{ {body} }}"
+        self.assertNotIn("duplicacion", self.rules_of(code))
 
-    def test_duplicacion_usa_tokens_ast_sin_comentarios_ni_espacios(self) -> None:
-        cuerpo = "\n".join(f"let dato{i} = {i};" for i in range(25))
-        codigo = f"fn primera() {{ {cuerpo} }}\nfn segunda() {{ /* ruido */ {cuerpo} }}"
-        self.assertIn("duplicacion", self.reglas(codigo))
+    def test_duplication_looks_at_the_tokens_without_comments_or_spaces(self) -> None:
+        body = "\n".join(f"let dato{i} = {i};" for i in range(25))
+        code = f"fn primera() {{ {body} }}\nfn segunda() {{ /* ruido */ {body} }}"
+        self.assertIn("duplicacion", self.rules_of(code))
 
-    def test_sintaxis_invalida_no_pasa_por_vacia(self) -> None:
+    def test_wrong_syntax_does_not_pass_for_an_empty_file(self) -> None:
         with self.assertRaises(ValueError):
-            self.analizar("fn incompleta(")
+            self.analyze("fn incompleta(")
 
-    def test_match_booleanos_y_try_cuentan_decisiones_ast(self) -> None:
-        decisiones = "\n".join("let dato = a && b || c;" for _ in range(5))
-        codigo = f"fn ejemplo() {{\n{decisiones}\n}} // fin de ejemplo"
-        self.assertIn("complejidad", self.reglas(codigo))
-        self.assertNotIn("complejidad", self.reglas('fn breve() { let x = "&& || ? if match"; }'))
+    def test_match_booleans_and_try_count_as_decisions(self) -> None:
+        decisions = "\n".join("let dato = a && b || c;" for _ in range(5))
+        code = f"fn ejemplo() {{\n{decisions}\n}} // fin de ejemplo"
+        self.assertIn("complejidad", self.rules_of(code))
+        self.assertNotIn("complejidad", self.rules_of('fn breve() { let x = "&& || ? if match"; }'))
 
-    # Diez decisiones entran, y una más de cualquier clase no.
-    def test_cada_decision_cuenta_en_el_limite(self) -> None:
-        def con_match(brazos: int, guardia: str = "") -> str:
-            casos = "".join(f"{n} => {{}}, " for n in range(brazos - 1))
-            return f"fn ejemplo(x: u8) {{ match x {{ {casos} _ {guardia} => {{}} }} }}"
+    # Ten decisions fit, and one more of any kind does not.
+    def test_each_decision_counts_at_the_limit(self) -> None:
+        def with_match(arms: int, guard: str = "") -> str:
+            cases = "".join(f"{n} => {{}}, " for n in range(arms - 1))
+            return f"fn ejemplo(x: u8) {{ match x {{ {cases} _ {guard} => {{}} }} }}"
 
-        def con_error(veces: int) -> str:
-            return f"fn ejemplo() -> Option<()> {{ {'dato()?; ' * veces} None }}"
+        def with_error(times: int) -> str:
+            return f"fn ejemplo() -> Option<()> {{ {'dato()?; ' * times} None }}"
 
-        for codigo, avisa in (
-            (con_error(9), False),
-            (con_error(10), True),
-            (con_match(10), False),
-            (con_match(11), True),
-            (con_match(10, "if x > 1"), True),
+        for code, is_told in (
+            (with_error(9), False),
+            (with_error(10), True),
+            (with_match(10), False),
+            (with_match(11), True),
+            (with_match(10, "if x > 1"), True),
         ):
-            with self.subTest(codigo=codigo):
-                self.assertEqual("complejidad" in self.reglas(codigo), avisa)
+            with self.subTest(code=code):
+                self.assertEqual("complejidad" in self.rules_of(code), is_told)
 
-    def test_publicos_sumados_entre_impls(self) -> None:
-        primero = "\n".join(f"pub fn a{i}() {{}}" for i in range(6))
-        segundo = "\n".join(f"pub fn b{i}() {{}}" for i in range(5))
-        codigo = f"struct Tipo;\nimpl Tipo {{\n{primero}\n}}\nimpl Tipo {{\n{segundo}\n}}"
-        self.assertIn("metodos_publicos", self.reglas(codigo))
+    def test_the_public_methods_of_every_impl_are_added_up(self) -> None:
+        first = "\n".join(f"pub fn a{i}() {{}}" for i in range(6))
+        second = "\n".join(f"pub fn b{i}() {{}}" for i in range(5))
+        code = f"struct Tipo;\nimpl Tipo {{\n{first}\n}}\nimpl Tipo {{\n{second}\n}}"
+        self.assertIn("metodos_publicos", self.rules_of(code))
 
 
 if __name__ == "__main__":
-    if not comun.binario(comun.raiz_repositorio()).is_file():
-        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Trinquete)
-        resultado = unittest.TextTestRunner().run(suite)
-        print("estándar: salteada la prueba del árbol trampa; falta compilar el detector AST")
-        sys.exit(2 if resultado.wasSuccessful() else 1)
+    if not comun.detector_path(comun.repository_root()).is_file():
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Ratchet)
+        result = unittest.TextTestRunner().run(suite)
+        print("standard: the test of the trap tree was skipped, because the detector is not built")
+        sys.exit(2 if result.wasSuccessful() else 1)
     unittest.main()

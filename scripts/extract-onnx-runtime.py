@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepara las bibliotecas nativas fijadas de ONNX Runtime para Debian 13."""
+"""Prepares the pinned native libraries of ONNX Runtime for Debian 13."""
 
 import argparse
 import sys

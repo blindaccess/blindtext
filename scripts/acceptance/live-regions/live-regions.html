@@ -17,11 +17,11 @@
 <script>
 const element = id => document.getElementById(id);
 
-// Aplica cambios de contenido sin mover el foco del disparador.
+// Changes the content without moving the focus of the trigger.
 const actions = [
   () => { element("polite").firstChild.data = "Entrega confirmada."; },
   () => {
-    // La misma frase llega dos veces seguidas: el lector la dice una sola vez.
+    // The same phrase comes twice in a row, and the reader says it only once.
     element("polite").textContent = "Pago recibido.";
     setTimeout(() => { element("polite").textContent = "Pago recibido."; }, 120);
   },

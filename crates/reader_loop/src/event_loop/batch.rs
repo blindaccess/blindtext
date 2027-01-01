@@ -52,24 +52,22 @@ pub(super) struct PendingBatch {
 
 impl ReaderLoop {
     /// Takes a free batch with its storage, or a new one if the service cannot restart it.
-    pub(super) fn take_batch(&mut self, bus: &str, file_path: &str) -> Option<BatchFocus> {
+    pub(super) fn take_batch(&mut self, bus: &str, path: &str) -> Option<BatchFocus> {
         let service = self.desk.live.service();
         if let Some(mut batch) = self.details.free.take()
-            && service
-                .restart_batch_focus(&mut batch, bus, file_path)
-                .is_ok()
+            && service.restart_batch_focus(&mut batch, bus, path).is_ok()
         {
             return Some(batch);
         }
-        service.start_batch_focus(bus, file_path).ok()
+        service.start_batch_focus(bus, path).ok()
     }
 
     /// Asks for the focus batch of an object without waiting: the first part has already gone out.
     pub(super) fn start_batch(&mut self, cause: u32, declared_value: Said, overload: bool) {
         self.doubt_early_attributes();
         let bus = self.desk.bus;
-        let file_path = self.desk.path;
-        let Some(batch) = self.take_batch(bus.as_str(), file_path.as_str()) else {
+        let path = self.desk.path;
+        let Some(batch) = self.take_batch(bus.as_str(), path.as_str()) else {
             self.counters.batches_failed += 1;
             self.details.turns.batch_discarded();
             self.note_unanswered_focus(declared_value.annotated);

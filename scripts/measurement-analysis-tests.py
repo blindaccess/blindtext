@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
@@ -109,6 +110,150 @@ class AnswerTests(unittest.TestCase):
                 [(_, start, _)] = measure(keys[:1], "", scenario, setting, keys)
                 self.assertEqual(start, None if found is None else found * MS)
 
+    # One focus between two arrows is the answer of the second one, wherever it is read.
+    def test_a_focus_answers_one_arrow(self) -> None:
+        tool = load("analyze-external-measurement.py")
+        marks = (
+            (1, "tecla_llegada", 100),
+            (2, "tecla_llegada", 200),
+            (3, "evento_recibido", 210),
+            (3, "primer_cuadro_audible", 230),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            journal = Path(folder) / "run.interno"
+            journal.write_text(
+                "".join(
+                    f"marca: etapa=1 nombre={name} causa={cause} nanos={at * MS}\n"
+                    for cause, name, at in marks
+                )
+                + 'dicho: causa=3 frase="Elemento 3"\n'
+            )
+            self.assertEqual(tool["phrases_per_arrow"](str(journal)), ["Elemento 3"])
+            pairs = tool["read_internal_arrow"](str(journal))
+            self.assertEqual(pairs, {1: (200 * MS, 230 * MS)})
+            self.assertEqual(tool["arrow_internal"](Path(folder) / "run"), ([30 * MS], 1))
+
+    # The first two focuses open the window, and what is left out does not correct what is measured.
+    def test_the_calibration_is_of_the_measured_events(self) -> None:
+        tool = load("analyze-external-measurement.py")
+        # each event with its external and its internal latency
+        events = [(1000, 90, 50), (3000, 90, 50), (5000, 60, 50), (7000, 90, 50), (9000, 90, 50)]
+        for quantity in (3, 5):
+            with self.subTest(quantity=quantity), tempfile.TemporaryDirectory() as folder:
+                base = Path(folder) / "run"
+                chosen = events[:quantity]
+                object_path = f"{tool['PATH_APP']}/1"
+                observed = [
+                    {"ns": at * MS, "ruta": object_path, "objeto": "uno"} for at, _, _ in chosen
+                ]
+                start = "primer_cuadro_audible"
+                internal = [
+                    f"marca: etapa=1 nombre={name} causa={cause} nanos={nanos * MS}\n"
+                    for cause, (at, _, inner) in enumerate(chosen)
+                    for name, nanos in (("evento_recibido", at), (start, at + inner))
+                ]
+                Path(f"{base}.interno").write_text("".join(internal))
+                Path(f"{base}.bloques").write_text(
+                    "".join(
+                        f"bloque ns={(at + outer) * MS} primera=0 ultima=480\n"
+                        for at, outer, _ in chosen
+                    )
+                )
+                with patch.dict(
+                    tool["analyze_one_series"].__globals__,
+                    {"read_events": lambda _, observed=observed: observed},
+                ):
+                    *_, (_, _, _, differences) = tool["analyze_one_series"](base, "foco", 1)
+                self.assertEqual(differences, [10 * MS])
+
+
+class MissingAudioTests(unittest.TestCase):
+    # Without the recording of a series there is no correlation, and no other method in its place.
+    def test_a_correlation_needs_every_recording(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            prefixes = [f"{folder}/run-{number}" for number in (1, 2)]
+            for prefix in prefixes:
+                Path(f"{prefix}.teclas").write_text(f"tecla n=1 ns={MS} simbolo=97\n")
+                Path(f"{prefix}.bloques").write_text("resumen lecturas=1\n")
+                Path(f"{prefix}.tramos").write_text(f"tramo ns_inicio={2 * MS} ns_fin={9 * MS}\n")
+            command = [sys.executable, str(SCRIPTS / "analyze-external-measurement.py")]
+            command += ["--escenario", "eco", f"x={','.join(prefixes)}"]
+            done = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            for options in ([], ["--json"]):
+                done = subprocess.run(
+                    [*command, "--correlacion", "x=es-419", *options],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn(f"error: {prefixes[0]}.pcm is missing", done.stderr)
+
+
+class CorrelationInputTests(unittest.TestCase):
+    # Without its last channel a recording would be read as one channel, with other times.
+    @unittest.skipUnless(find_spec("numpy"), "the correlation needs numpy")
+    def test_a_cut_recording_is_refused(self) -> None:
+        import correlation
+
+        with tempfile.TemporaryDirectory() as folder:
+            pcm = Path(folder) / "sound.pcm"
+            whole = struct.pack("<6f", 0.5, 0.1, 0.25, 0.1, 0.125, 0.1)
+            pcm.write_bytes(whole)
+            self.assertEqual(list(correlation.read_raw(str(pcm), 48_000)), [0.5, 0.25, 0.125])
+            pcm.write_bytes(whole[:-4])
+            with self.assertRaises(SystemExit) as refused:
+                correlation.read_raw(str(pcm), 48_000)
+            self.assertIn("stereo frame", str(refused.exception))
+
+    # Nothing to look for is a mistake of who asks, and not a success.
+    @unittest.skipUnless(find_spec("numpy"), "the correlation needs numpy")
+    def test_the_steps_need_an_expected_phrase(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            pcm, steps = Path(folder) / "sound.pcm", Path(folder) / "steps"
+            pcm.write_bytes(bytes(800))
+            Path(f"{pcm}.inicio").write_text("0\n")
+            steps.write_text("10 uno\n")
+            command = [sys.executable, str(SCRIPTS / "correlate-steps.py"), str(pcm), str(steps)]
+            for wrong in (
+                [],
+                ["--esperado", "uno"],
+                ["--esperado", "uno="],
+                ["--esperado", "=uno"],
+            ):
+                with self.subTest(wrong=wrong):
+                    done = subprocess.run(
+                        [*command, *wrong], capture_output=True, text=True, check=False
+                    )
+                    self.assertEqual(done.returncode, 2, done.stdout)
+                    self.assertIn("--esperado", done.stderr)
+
+    # Three steps with the same name are three steps, and one sound answers to only one of them.
+    @unittest.skipUnless(find_spec("numpy"), "the correlation needs numpy")
+    def test_each_sound_answers_to_one_step(self) -> None:
+        import numpy as np
+
+        sound = np.random.default_rng(7).normal(0, 0.1, 4800)
+        tool = load("correlate-steps.py")
+        for spoken, status in (((100, 1100, 2100), 0), ((100, 1100), 1), ((1100,), 1)):
+            with self.subTest(spoken=spoken), tempfile.TemporaryDirectory() as folder:
+                left = np.zeros(4 * 48_000)
+                for at in spoken:
+                    left[at * 48 : at * 48 + sound.size] = sound
+                pcm, steps = Path(folder) / "sound.pcm", Path(folder) / "steps"
+                pcm.write_bytes(np.repeat(left, 2).astype("<f4").tobytes())
+                Path(f"{pcm}.inicio").write_text("0\n")
+                steps.write_text("".join(f"{at * MS} abajo\n" for at in (0, 1000, 2000)))
+                arguments = ["x", str(pcm), str(steps), *(["--esperado", "abajo=Fila"] * 3)]
+                tool["main"].__globals__["synthesize"] = lambda *_: sound
+                with patch.object(sys, "argv", arguments):
+                    found, text = printed(tool["main"])
+                self.assertEqual(found, status, text)
+                self.assertEqual(text.count("inicio_ms="), len(spoken), text)
+                if not status:
+                    self.assertEqual(text.count("inicio_ms=100.0"), len(spoken), text)
+
 
 class CutTests(unittest.TestCase):
     # A recording with a sound that starts at each of these times and lasts these milliseconds.
@@ -130,13 +275,18 @@ class CutTests(unittest.TestCase):
             numbered = [(190 * MS, "cortar-1"), (1190 * MS, "cortar-2")]
             status, text = printed(tool["cutoff"], numbered, keys, pcm)
             self.assertEqual(status, 0, text)
-            self.assertIn("n=2 p50_ms=39.98 p95_ms=39.98", text)
+            self.assertIn("n=2 p50_ms=29.98 p95_ms=39.98", text)
             status, text = printed(tool["cutoff"], [(190 * MS, "cortar-decirtodo")], keys, pcm)
             self.assertEqual((status, text), (0, "paso=cortar-decirtodo tecla_a_ultima_ms=29.98\n"))
             status, text = printed(tool["cutoff"], [*numbered, (1700 * MS, "cortar-3")], keys, pcm)
             self.assertEqual(status, 1)
             self.assertIn("paso=cortar-3 sin_tecla", text)
             self.assertEqual(printed(tool["cutoff"], [], keys, pcm)[0], 1)
+
+    # With twelve samples the slowest one is the percentile 95.
+    def test_the_percentiles_are_of_samples_that_were_taken(self) -> None:
+        samples = [float(number) for number in range(12, 0, -1)]
+        self.assertEqual(load("analyze-shortcuts.py")["percentiles"](samples), (6, 12, 12))
 
     # What starts after the key is its answer, and there was nothing to cut.
     def test_a_cut_needs_a_voice_before_the_key(self) -> None:
@@ -167,7 +317,7 @@ class SeriesTests(unittest.TestCase):
             series = Path(folder) / "series.txt"
             series.write_text("\n".join(lines) + "\n")
             _, text = printed(load("analyze-speak-focus-series.py")["main"], [str(series)])
-        self.assertIn("frase 'uno', orden a voz->primer cuadro audible: n=1 p50 2.0", text)
+        self.assertIn("phrase 'uno', order to the voice->first audible frame: n=1 p50 2.0", text)
 
 
 class GateTests(unittest.TestCase):
@@ -228,7 +378,7 @@ class GateTests(unittest.TestCase):
                     told = outcome["escenarios"]["eco"]["blindtext"]
                     self.assertEqual(told["sin_audio"], counters[1])
                     _, text = printed(gate["spoken_text"], outcome)
-                    self.assertEqual("faltan respuestas" in text, not passes)
+                    self.assertEqual("have no answer" in text, not passes)
 
 
 class RecorderTests(unittest.TestCase):
@@ -296,6 +446,11 @@ class RecorderTests(unittest.TestCase):
         write = "import sys, time\nsys.stdout.buffer.write(bytes(801))\nsys.stdout.buffer.flush()\n"
         self.assertEqual(self.record(write + "time.sleep(30)\n", True), ("listo\n", 0))
         self.assertEqual(self.record(write, False), ("listo\n", 1))
+        # the real one gives 1 when it is asked to stop, and any other number is a failure
+        for status, expected in ((1, 0), (3, 1)):
+            leave = f"import signal\nsignal.signal(15, lambda *_: sys.exit({status}))\n"
+            ending = self.record(f"import sys\n{leave}{write}time.sleep(30)\n", True)
+            self.assertEqual(ending, ("listo\n", expected))
 
     # The probe of Piper starts this recorder, and looks for the node that it opens.
     def test_the_piper_probe_starts_the_recorder(self) -> None:
@@ -305,6 +460,48 @@ class RecorderTests(unittest.TestCase):
 
 
 class ComparisonTests(unittest.TestCase):
+    # Both readers get the same keys for the checkbox, and a step that was not taken is no silence.
+    def test_a_step_that_was_not_taken_is_told(self) -> None:
+        drive = load("drive-text.py")
+        sent: dict[str, dict[str, list[str]]] = {}
+        for walk in ("shortcuts", "shortcuts_orca"):
+            steps = sent.setdefault(walk, {})
+            space = drive[walk].__globals__
+            space |= {
+                "note": lambda _, name, steps=steps: steps.setdefault(name, []),
+                "transmit_message": lambda _, text, steps=steps: steps[
+                    next(reversed(steps))
+                ].append(text),
+                "wait_until_ready": lambda _: None,
+            }
+            drive[walk]("fifo", Path("steps"), 0)
+        for step in ("marcar-casilla", "desmarcar-casilla"):
+            self.assertEqual(sent["shortcuts"][step], ["tecla 20"])
+            self.assertEqual(sent["shortcuts_orca"][step], ["tecla 20"])
+        report = load("compare-steps.py")["report"]
+        text = report({"uno": []}, {"uno": ["sí"], "dos": ["no"]})
+        self.assertIn("## uno\n\norca:\n  (nothing)\n", text)
+        self.assertIn("## dos\n\norca:\n  (not done)\n", text)
+
+    # A reader that is gone is not one that says nothing.
+    @unittest.skipUnless(sys.platform == "linux", "the state of a process is read in /proc")
+    def test_the_walk_ends_with_its_reader(self) -> None:
+        drive = load("drive-text.py")
+        taken: list[str] = []
+        with subprocess.Popen(["sleep", "60"]) as orca:
+            # it falls with its first shortcut, and nobody collects it
+            def transmit(_: str, text: str) -> None:
+                orca.kill()
+
+            drive["shortcuts_orca"].__globals__.update(
+                note=lambda _, name: taken.append(name),
+                transmit_message=transmit,
+                wait_until_ready=lambda _: time.sleep(0.05),
+            )
+            with self.assertRaisesRegex(RuntimeError, "cortar-decirtodo"):
+                drive["shortcuts_orca"]("fifo", Path("steps"), 0, orca.pid)
+        self.assertEqual(taken, ["decir-todo"])
+
     def command(self, folder: Path, clock_ns: int) -> list[str]:
         return [
             sys.executable,
@@ -346,7 +543,7 @@ class ComparisonTests(unittest.TestCase):
         said = "  - Lista, elemento seleccionado\n"
         for name in steps:
             self.assertIn(f"## {name}\n\norca:\n{said}\nblindtext:\n{said}", report)
-        self.assertIn("## antes del recorrido\n\norca:\n  - antes\n", report)
+        self.assertIn("## before the path\n\norca:\n  - antes\n", report)
 
     # A reader that said nothing is a result. One without a journal is a run that did not end.
     def test_a_missing_journal_is_not_silence(self) -> None:
@@ -360,7 +557,7 @@ class ComparisonTests(unittest.TestCase):
             self.assertIn("said", missing.stderr)
             (folder / "said.times").write_text("")
             subprocess.run(command, check=True)
-            self.assertIn("blindtext:\n  (nada)", (folder / "report").read_text())
+            self.assertIn("blindtext:\n  (nothing)", (folder / "report").read_text())
 
 
 if __name__ == "__main__":

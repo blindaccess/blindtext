@@ -29,7 +29,7 @@ type Character = unsafe extern "C" fn(libc::wchar_t) -> c_int;
 
 pub(super) struct Api {
     _library: Library,
-    pub(super) file_path: unsafe extern "C" fn(*const c_char),
+    pub(super) initialize_path: unsafe extern "C" fn(*const c_char),
     pub(super) initialize: unsafe extern "C" fn(*mut *mut c_void) -> c_int,
     pub(super) clear_context: unsafe extern "C" fn(*mut *mut c_void),
     pub(super) output_result: unsafe extern "C" fn(c_int, c_int, *const c_char) -> c_int,
@@ -81,7 +81,7 @@ impl Api {
                 };
             }
             Ok(Self {
-                file_path: symbol!("espeak_ng_InitializePath"),
+                initialize_path: symbol!("espeak_ng_InitializePath"),
                 initialize: symbol!("espeak_ng_Initialize"),
                 clear_context: symbol!("espeak_ng_ClearErrorContext"),
                 output_result: symbol!("espeak_ng_InitializeOutput"),

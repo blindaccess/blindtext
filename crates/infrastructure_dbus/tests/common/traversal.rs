@@ -3,16 +3,16 @@
 use infrastructure_dbus::{Amount, Dictionary, ErrorCable, Header, HeaderFixed, MessageText};
 
 // Visit each complete value and force its delayed validation.
-pub fn traverse(input_value: Amount<'_>) -> Result<usize, ErrorCable> {
-    match input_value {
+pub fn traverse(amount: Amount<'_>) -> Result<usize, ErrorCable> {
+    match amount {
         Amount::StringValue(string) => {
-            string.spoken_text()?;
+            string.text()?;
             Ok(1)
         }
         Amount::List(elements) => traverse_values(elements),
         Amount::Structure(fields) => traverse_values(fields),
         Amount::Dictionary(entries) => traverse_dictionary(entries),
-        Amount::Alternative(variant) => traverse(variant.input_value()?).map(|count| count + 1),
+        Amount::Alternative(variant) => traverse(variant.value()?).map(|count| count + 1),
         _ => Ok(1),
     }
 }

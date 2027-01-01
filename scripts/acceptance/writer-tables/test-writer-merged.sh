@@ -24,14 +24,14 @@ code, lab = map(Path, sys.argv[1:])
 
 # Uses the throwaway profile and the cleanup of the Writer test.
 fixture = (code / "scripts/acceptance/writer/fixture-lector-writer.py").read_text()
-anchor = '''        texto.String = "abc"
-        cursor = texto.createTextCursor()
+anchor = '''        text.String = "abc"
+        cursor = text.createTextCursor()
         cursor.gotoStart(False)
-        controlador = documento.CurrentController
-        controlador.select(cursor)'''
-body = '''        table = documento.createInstance("com.sun.star.text.TextTable")
+        controller = document.CurrentController
+        controller.select(cursor)'''
+body = '''        table = document.createInstance("com.sun.star.text.TextTable")
         table.initialize(4, 4)
-        texto.insertTextContent(texto.createTextCursor(), table, False)
+        text.insertTextContent(text.createTextCursor(), table, False)
 
         for name, content in (
             ("A1", "Puente combinado"),
@@ -44,8 +44,8 @@ body = '''        table = documento.createInstance("com.sun.star.text.TextTable"
             selection = table.createCursorByCellName(first)
             if not selection.gotoCellByName(last, True) or not selection.mergeRange():
                 raise SystemExit(f"the cells {first} and {last} were not merged")
-        controlador = documento.CurrentController
-        controller_cursor = controlador.getViewCursor()
+        controller = document.CurrentController
+        controller_cursor = controller.getViewCursor()
         controller_cursor.gotoRange(table.getCellByName("A1").getStart(), False)'''
 assert fixture.count(anchor) == 1
 fixture = fixture.replace(anchor, body)
@@ -53,20 +53,20 @@ fixture = fixture.replace(anchor, body)
 opening = '"private:factory/swriter", "_blank", 0, ())'
 assert fixture.count(opening) == 1
 fixture = fixture.replace(opening, '''"private:factory/swriter", "_blank", 0, (hidden,))''')
-load = "        documento = escritorio.loadComponentFromURL"
+load = "        document = desktop.loadComponentFromURL"
 fixture = fixture.replace(load, '''        hidden = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
         hidden.Name, hidden.Value = "Hidden", True
 ''' + load)
-focus = "        controlador.Frame.ComponentWindow.setFocus()"
+focus = "        controller.Frame.ComponentWindow.setFocus()"
 assert fixture.count(focus) == 1
-fixture = fixture.replace(focus, "        controlador.Frame.ContainerWindow.setVisible(True)\n" + focus)
+fixture = fixture.replace(focus, "        controller.Frame.ContainerWindow.setVisible(True)\n" + focus)
 idle = "        while True:\n            time.sleep(1)"
 assert fixture.count(idle) == 1
 fixture = fixture.replace(idle, '''        focus_request = Path(os.environ["XDG_RUNTIME_DIR"]) / "focus-writer-table"
         while True:
             if focus_request.exists():
                 focus_request.unlink()
-                controlador.Frame.ComponentWindow.setFocus()
+                controller.Frame.ComponentWindow.setFocus()
                 controller_cursor.gotoRange(table.getCellByName("A1").getStart(), False)
                 controller_cursor.goRight(1, False)
             time.sleep(0.12)''')

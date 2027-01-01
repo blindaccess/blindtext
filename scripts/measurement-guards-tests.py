@@ -290,7 +290,7 @@ class MeasurementGuardTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(run.returncode, 1, run.stderr)
-        self.assertIn("no se pudo crear", run.stderr)
+        self.assertIn("could not create", run.stderr)
         self.assertFalse((scripts / "speak-focus-tests.sh.ran").exists())
 
     # A gap in the numbers does not give the files of another series, and two runs share none.

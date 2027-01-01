@@ -8,7 +8,7 @@ use messages::{
 };
 use std::fmt::{self, Write};
 
-fn spoken_text(input_entry: &str, options: NormalizationOptions<'_>) -> String {
+fn normalized(input_entry: &str, options: NormalizationOptions<'_>) -> String {
     let mut output_result = String::new();
     normalize(input_entry, options, &mut output_result).unwrap();
     output_result
@@ -31,7 +31,7 @@ fn six_symbols_allow_adjacent_and_spaced_decimals() {
         ("5,06 mm", "cinco coma cero seis milímetros"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -55,7 +55,7 @@ fn singular_depends_on_value_and_fractional_zeros_are_preserved() {
         ),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -74,7 +74,7 @@ fn cardinal_before_comma_stays_separate_without_adding_de() {
         ("21,1kg casas", "veintiuno coma uno kilogramos casas"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -84,11 +84,11 @@ fn cardinal_before_comma_stays_separate_without_adding_de() {
 #[test]
 fn maximum_integer_is_valid_without_limiting_fractional_precision() {
     assert_eq!(
-        spoken_text("9223372036854775807,05kg", NormalizationOptions::default()),
+        normalized("9223372036854775807,05kg", NormalizationOptions::default()),
         "nueve trillones doscientos veintitrés mil trescientos setenta y dos billones treinta y seis mil ochocientos cincuenta y cuatro millones setecientos setenta y cinco mil ochocientos siete coma cero cinco kilogramos"
     );
     assert_eq!(
-        spoken_text(
+        normalized(
             "-1,999999999999999999999999 m",
             NormalizationOptions::default()
         ),
@@ -99,14 +99,14 @@ fn maximum_integer_is_valid_without_limiting_fractional_precision() {
 #[test]
 fn accepted_separators_and_chained_pairs_preserve_spacing() {
     assert_eq!(
-        spoken_text(
+        normalized(
             "  1,50\u{a0}kg  21,01\u{202f}km\n",
             NormalizationOptions::default()
         ),
         "  uno coma cinco cero\u{a0}kilogramos  veintiuno coma cero uno\u{202f}kilómetros\n"
     );
     assert_eq!(
-        spoken_text(
+        normalized(
             "1,0 \u{a0}\u{202f} m 2kg 3,5g 1 mm",
             NormalizationOptions::default()
         ),
@@ -140,7 +140,7 @@ fn malformed_decimals_do_not_expand_adjacent_prefixes() {
         "-9223372036854775808,0kg",
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             input_entry,
             "{input_entry}"
         );
@@ -167,7 +167,7 @@ fn rejected_pairs_preserve_normal_navigation() {
         ("9223372036854775808,0 kg", "9223372036854775808,0 kg"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -181,7 +181,7 @@ fn unicode_digits_and_similar_symbols_are_not_catalogued() {
         "1,５ kg", "١,5 m", "1,٥ m", "1,5 ｍ", "1,5 kɡ",
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             input_entry,
             "{input_entry}"
         );
@@ -212,8 +212,8 @@ fn external_punctuation_is_named_without_changing_decimal_comma() {
             score: tier,
             ..Default::default()
         };
-        assert_eq!(spoken_text("(1,50kg).", options), anticipated);
-        assert_eq!(spoken_text("(1,50 kg).", options), anticipated);
+        assert_eq!(normalized("(1,50kg).", options), anticipated);
+        assert_eq!(normalized("(1,50 kg).", options), anticipated);
     }
 }
 
@@ -253,16 +253,16 @@ fn dictionaries_on_either_token_block_pairing() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("1,50 kg", options),
+        normalized("1,50 kg", options),
         "cantidad local símbolo global"
     );
     assert_eq!(
-        spoken_text("(1,50 kg)", options),
+        normalized("(1,50 kg)", options),
         "(cantidad local símbolo global)"
     );
-    assert_eq!(spoken_text("2,5 m", options), "2,5 ");
-    assert_eq!(spoken_text("2,5 g,", options), "2,5 símbolo completo");
-    assert_eq!(spoken_text("2,5 cm", options), "dos coma cinco centímetros");
+    assert_eq!(normalized("2,5 m", options), "2,5 ");
+    assert_eq!(normalized("2,5 g,", options), "2,5 símbolo completo");
+    assert_eq!(normalized("2,5 cm", options), "dos coma cinco centímetros");
 }
 
 #[test]
@@ -292,7 +292,7 @@ fn adjacent_dictionaries_take_precedence_and_replacements_are_not_normalized() {
         dictionary_application: &application_layer,
         ..Default::default()
     };
-    assert_eq!(spoken_text("(1,5kg) (2,0m)", options), "(21kg) ");
+    assert_eq!(normalized("(1,5kg) (2,0m)", options), "(21kg) ");
 }
 
 #[test]
@@ -302,7 +302,7 @@ fn explicit_digit_and_content_styles_preserve_priorities() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("21,50kg -1,0 m +0,00g", numerals),
+        normalized("21,50kg -1,0 m +0,00g", numerals),
         "21,50kg -1,0 m +0,00g"
     );
     let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
@@ -319,11 +319,11 @@ fn explicit_digit_and_content_styles_preserve_priorities() {
             dictionary_application: &dictionary,
             ..Default::default()
         };
-        assert_eq!(spoken_text("1,5kg 1,5 kg", options), "1,5kg 1,5 kg");
-        assert_eq!(spoken_text("a/1,5kg", options), "a barra 1,5kg");
+        assert_eq!(normalized("1,5kg 1,5 kg", options), "1,5kg 1,5 kg");
+        assert_eq!(normalized("a/1,5kg", options), "a barra 1,5kg");
     }
     assert_eq!(
-        spoken_text(
+        normalized(
             "a/1,5kg 1,5kg@b.org https://x/1,5m",
             NormalizationOptions::default()
         ),
@@ -344,7 +344,7 @@ fn adjacent_emojis_and_nominal_context_preserve_previous_navigation() {
         ),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -359,12 +359,12 @@ struct DestinationControlled {
 }
 
 impl Write for DestinationControlled {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
         self.calls += 1;
         if self.calls == self.fail_in {
             return Err(fmt::Error);
         }
-        self.written.push_str(spoken_text);
+        self.written.push_str(text);
         Ok(())
     }
 }

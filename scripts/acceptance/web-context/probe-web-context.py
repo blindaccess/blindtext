@@ -1,4 +1,4 @@
-"""Recoge los atributos AT-SPI del miembro virtual cuando recibe el foco."""
+"""Collects the AT-SPI attributes of the virtual member when it gets the focus."""
 
 from __future__ import annotations
 

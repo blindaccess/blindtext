@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Enlaza el stream de un proceso al sumidero nulo del pipewire privado y termina al activarse.
+"""Links the stream of a process to the null sink of the private pipewire and ends when it is
+active.
 
-uso: link-null-stream.py PID
+usage: link-null-stream.py PID
 
-reutiliza `enlazar` de measure-first-pcm.py: configura los puertos del stream propio y del
-sumidero y crea los enlaces con pw-link, porque el pipewire privado no tiene session manager.
-Espera hasta diez segundos. Termina con 0 y escribe `enlazado` si ambos enlaces quedan activos.
+It uses the linking of measure-first-pcm.py: it configures the ports of its own stream and of the
+sink and makes the links with pw-link, because the private pipewire has no session manager. It waits
+up to ten seconds. It ends with 0 and writes `enlazado` if both links are active.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from types import ModuleType
 
 
 class Process:
-    """Lo mínimo de subprocess.Popen que usa `enlazar`: pid y poll."""
+    """The least of subprocess.Popen that the linking uses: pid and poll."""
 
     def __init__(self, pid: int) -> None:
         self.pid = pid
@@ -36,7 +37,7 @@ def load_meter() -> ModuleType:
     sys.path.insert(0, str(file_path.parent))
     specification = importlib.util.spec_from_file_location("medir_primer_pcm", file_path)
     if specification is None or specification.loader is None:
-        raise RuntimeError("no se pudo cargar measure-first-pcm.py")
+        raise RuntimeError("measure-first-pcm.py could not be loaded")
     module = importlib.util.module_from_spec(specification)
     # dataclasses looks up the module by name when defining its classes.
     sys.modules[specification.name] = module
@@ -46,7 +47,7 @@ def load_meter() -> ModuleType:
 
 def main() -> int:
     if len(sys.argv) != 2 or not sys.argv[1].isdigit():
-        print("uso: link-null-stream.py PID", file=sys.stderr)
+        print("usage: link-null-stream.py PID", file=sys.stderr)
         return 2
     load_meter().associate(Process(int(sys.argv[1])))
     print("enlazado")

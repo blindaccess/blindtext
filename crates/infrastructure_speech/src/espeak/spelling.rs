@@ -14,13 +14,9 @@ use super::{ErrorEngineSpeech, Espeak, ModeSynthesis};
 /// change the cut or the accepted identifiers.
 pub fn start_spelling(
     engine: &mut Espeak,
-    spoken_text: &str,
+    text: &str,
     precedence: Priority,
     operation_mode: SpellingMode,
 ) -> Result<(), ErrorEngineSpeech> {
-    engine.admit(
-        spoken_text,
-        precedence,
-        ModeSynthesis::Spelling(operation_mode),
-    )
+    engine.admit(text, precedence, ModeSynthesis::Spelling(operation_mode))
 }

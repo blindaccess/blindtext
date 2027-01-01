@@ -263,8 +263,8 @@ impl<E: Input> Engine<E> {
             Err(current_status) => return ReportCutoffPassive::new(current_status),
         };
         report.read_values = read_values;
-        for &input_event in &events[..read_values] {
-            let truncates = match classify(input_event, &self.options) {
+        for &raw_event in &events[..read_values] {
+            let truncates = match classify(raw_event, &self.options) {
                 Ok(truncates) => truncates,
                 Err(cause) => return self.complete(cause, report),
             };
@@ -299,18 +299,16 @@ impl<E: Input> Engine<E> {
         }
     }
 }
-fn classify(input_event: EventInputRaw, options: &Options) -> Result<bool, CauseEndPassive> {
-    match (input_event.value_type, input_event.source_code) {
+fn classify(event: EventInputRaw, options: &Options) -> Result<bool, CauseEndPassive> {
+    match (event.value_type, event.source_code) {
         (0, 3) => Err(CauseEndPassive::StreamLost),
         (1, 1..=MAX_CODE) => {
-            if !(0..=2).contains(&input_event.input_value) {
+            if !(0..=2).contains(&event.value) {
                 return Err(CauseEndPassive::KeyInvalidates);
             }
-            let item_index = usize::from(input_event.source_code);
+            let item_index = usize::from(event.source_code);
             let control = options.controls[item_index / 64] & (1_u64 << (item_index % 64)) != 0;
-            Ok(options
-                .policy
-                .must_cut(input_event.input_value != 0, control))
+            Ok(options.policy.must_cut(event.value != 0, control))
         }
         (1, _) => Err(CauseEndPassive::KeyInvalidates),
         _ => Ok(false), // LED, REP, MSC, movement and the rest do not ask for a cut.

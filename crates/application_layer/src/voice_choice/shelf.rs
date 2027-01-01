@@ -51,6 +51,8 @@ pub enum Lack {
     Language(String),
     /// A file that cannot be read whole.
     Damaged,
+    /// A file that has the name of the folder where its `.zip` would be unpacked.
+    Place,
     /// A voice of another kind.
     Unsupported,
     /// A name that a preference cannot carry, because it is too long or is the one of an engine.

@@ -9,6 +9,7 @@ fn announcements_wait_in_order_until_a_key_silences_them() {
     let polite = ClassAnnouncement::AnnouncementPolite;
     assert!(unsaid.keep("Uno.", polite, (Some(1), Scope::Anywhere), Instant::now()));
     assert!(unsaid.keep("Dos.", polite, (Some(1), Scope::Anywhere), Instant::now()));
+    assert!(unsaid.keep("Tres.", polite, (Some(1), Scope::Anywhere), Instant::now()));
     assert_eq!(
         unsaid
             .take_next(Some(1), WebPlace::Outside)
@@ -25,6 +26,7 @@ fn announcements_wait_in_order_until_a_key_silences_them() {
             .as_str(),
         "Dos."
     );
+    // the third one still waits, and it does not come back with the key from before
     assert!(unsaid.take_next(Some(2), WebPlace::Outside).is_none());
     assert!(unsaid.take_next(Some(1), WebPlace::Outside).is_none());
 }

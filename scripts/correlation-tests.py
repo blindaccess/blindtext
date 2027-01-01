@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""pruebas sintéticas de `scripts/correlation.py`, sin escritorio ni audio.
+"""Synthetic tests of `scripts/correlation.py`, without desktop or audio.
 
-uso: correlation-tests.py
+usage: correlation-tests.py
 
-Arma señales conocidas con numpy y comprueba que la correlación cruzada normalizada devuelve la
-posición exacta del patrón, que no depende del volumen ni del nivel medio, que no encuentra un
-patrón ausente y que encuentra el arranque cuando la señal anterior no deja silencio. Termina con
-código 1 si alguna comprobación falla. Necesita numpy.
+Makes known signals with numpy and checks that the normalized cross-correlation gives the exact
+place of the pattern, that it does not depend on the volume or the mean level, that it does not find
+a missing pattern, and that it finds the start when the previous signal leaves no silence. It ends
+with code 1 if a check fails. It needs numpy.
 """
 
 from __future__ import annotations
@@ -16,16 +16,16 @@ import sys
 import numpy as np
 from correlation import FREQUENCY_GRAPH, correlation
 
-SAMPLES = 5 * FREQUENCY_GRAPH  # cinco segundos de audio sintético
+SAMPLES = 5 * FREQUENCY_GRAPH  # five seconds of synthetic audio
 
 
 def noise(randomness: np.random.Generator, samples: int) -> np.ndarray:
-    """ruido suave de banda ancha, como una voz filamentosa, sin silencio."""
+    """Soft broadband noise, like a thin voice, without silence."""
     return randomness.normal(0.0, 0.05, samples)
 
 
 def tone(randomness: np.random.Generator, milliseconds: float) -> np.ndarray:
-    """una plantilla con forma: una senoide modulada, de la duración pedida."""
+    """A template with a shape: a modulated sine, of the given duration."""
     length = max(1, round(milliseconds * FREQUENCY_GRAPH / 1000))
     time_elapsed = np.arange(length) / FREQUENCY_GRAPH
     modulation = 0.5 + 0.5 * np.sin(2 * np.pi * 7.0 * time_elapsed)
@@ -36,7 +36,7 @@ def tone(randomness: np.random.Generator, milliseconds: float) -> np.ndarray:
 
 
 def locate(template: np.ndarray, pane: np.ndarray) -> tuple[int, float]:
-    """posición y altura del máximo de correlación; (−1, 0) si no hay ventana."""
+    """Place and height of the highest correlation, or (−1, 0) without a window."""
     input_values = correlation(template, pane)
     if input_values.size == 0:
         return -1, 0.0
@@ -50,11 +50,12 @@ def inspect_state(object_name: str, condition: bool, detail: str) -> bool:
 
 
 def test_phrases_of_arrow() -> bool:
-    """la plantilla de cada flecha es la frase anunciada, con el ancestro cuando lo hay.
+    """The template of each arrow is the phrase that was said, with its ancestor if there is one.
 
-    Sin esto, la primera flecha después de enfocar la lista se mide unos cientos de milisegundos
-    tarde: el lector dice «lista. Elemento 2 …» y la plantilla de solo la fila engancha después del
-    ancestro (ver `docs/mediciones/2026-11-20-hito1-1.02.23.md`).
+    Without this, the first arrow after focusing the list is measured some hundreds of milliseconds
+    late: the reader says «lista. Elemento 2 …» and the template of only the row matches after the
+    ancestor (see `docs/mediciones/2026-11-20-hito1-1.02.23.md`).
+
     """
     import importlib.util
     import tempfile
@@ -88,7 +89,7 @@ def test_phrases_of_arrow() -> bool:
     # The three causes name rows: the first is the session one, and the arrows are the last.
     condition = stated_values == rows and stated_values[-2].startswith("lista. Elemento 2")
     return inspect_state(
-        "frases de flecha desde la bitácora",
+        "phrases of the arrows from the log",
         condition,
         f"dichas: {stated_values!r}",
     )
@@ -104,21 +105,21 @@ def main() -> int:
     pane[item_position : item_position + template.size] += template
     matched_item, ncc = locate(template, pane)
     ok &= inspect_state(
-        "copia exacta",
+        "exact copy",
         matched_item == item_position and ncc > 0.95,
-        f"posición {matched_item} (esperada {item_position}), ncc {ncc:.3f}",
+        f"place {matched_item} (expected {item_position}), ncc {ncc:.3f}",
     )
     # 2. The volume and average level do not change the position or the height.
     another_item = pane * 0.05 + 0.3
     matched_item, ncc = locate(template, another_item)
     ok &= inspect_state(
-        "volumen y nivel medio",
+        "volume and mean level",
         matched_item == item_position and ncc > 0.95,
-        f"posición {matched_item}, ncc {ncc:.3f}",
+        f"place {matched_item}, ncc {ncc:.3f}",
     )
     # 3. Without the pattern, the correlation does not reach the measurement threshold.
     matched_item, ncc = locate(template, noise(randomness, SAMPLES))
-    ok &= inspect_state("patrón ausente", ncc < 0.4, f"ncc máximo {ncc:.3f}")
+    ok &= inspect_state("missing pattern", ncc < 0.4, f"highest ncc {ncc:.3f}")
     # 4. The case that matters: the previous signal leaves no silence and the pattern starts right
     #    away.
     background = np.resize(tone(randomness, 200), SAMPLES)
@@ -127,16 +128,16 @@ def main() -> int:
     matched_item, ncc = locate(template, pane)
     # With the tonal background on top, the best fit shifts by up to half a millisecond.
     ok &= inspect_state(
-        "arranque sin silencio previo",
+        "start without silence before it",
         abs(matched_item - item_position) <= 24 and ncc > 0.8,
-        f"posición {matched_item} (esperada {item_position}), ncc {ncc:.3f}",
+        f"place {matched_item} (expected {item_position}), ncc {ncc:.3f}",
     )
     # 5. A template longer than the window does not invent a position.
     matched_item, ncc = locate(tone(randomness, 6000), pane)
     ok &= inspect_state(
-        "plantilla más larga que la ventana",
+        "template longer than the window",
         matched_item == -1,
-        f"posición {matched_item}, ncc {ncc:.3f}",
+        f"place {matched_item}, ncc {ncc:.3f}",
     )
     # 6. An arrow's template is the announced phrase, with its ancestor if it had one.
     ok &= test_phrases_of_arrow()

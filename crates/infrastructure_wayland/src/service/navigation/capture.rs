@@ -115,7 +115,7 @@ impl<V, A> KeyReader for ClientInput<V, A> {
 // Leave out why a cut failed: the reader only needs to know that the voice goes on.
 const fn received<V, A>(event: &EventWithCutoff<V, A>) -> ReceivedKey {
     ReceivedKey {
-        key: event.input_event,
+        key: event.key,
         captured_mode: event.captured_mode,
         cut: match event.result_cutoff {
             None => KeyCut::NotAsked,

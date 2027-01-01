@@ -16,7 +16,7 @@ fn audio_stream<const N: usize>(
     let (control, producer, processor) = create_stream_audio::<N>(blocks).unwrap();
     let mut producer = producer.with_lead_maximum(lead).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     (control, producer, processor)
 }
@@ -63,7 +63,7 @@ fn preparing_same_generation_does_not_reset_count() {
     let (control, mut producer, _processor) = audio_stream::<2>(16, 4);
     assert_eq!(producer.author(&[1.; 4]), Ok(4));
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     assert_eq!(producer.author(&[1.; 2]), Ok(0));
 }
@@ -72,7 +72,7 @@ fn preparing_same_generation_does_not_reset_count() {
 fn without_configured_lead_only_ring_limit_applies() {
     let (control, mut producer, _processor) = create_stream_audio::<2>(4).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     assert_eq!(producer.author(&[1.; 20]), Ok(8));
 }
@@ -118,7 +118,7 @@ fn fade_joins_old_and_new_speech_in_same_callback() {
     let mut producer = producer.with_lead_maximum(64).unwrap();
     let mut processor = processor.with_fade_cutoff(4).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     assert_eq!(producer.author(&[1.; 32]), Ok(32));
     let mut audible = [0.; 8];
@@ -165,9 +165,8 @@ fn two_threads_neither_lose_nor_reorder_lead_samples() {
             assert!(Instant::now() < deadline, "written {following}");
             let end_point = (following + 96).min(TOTAL);
             #[allow(clippy::cast_precision_loss)]
-            let verification_batch: Vec<f32> = (following..end_point)
-                .map(|input_value| input_value as f32)
-                .collect();
+            let verification_batch: Vec<f32> =
+                (following..end_point).map(|number| number as f32).collect();
             let accepted_items = producer.author(&verification_batch).unwrap();
             following += accepted_items;
             if accepted_items == 0 {
@@ -185,8 +184,8 @@ fn two_threads_neither_lose_nor_reorder_lead_samples() {
         assert!(Instant::now() < deadline, "read {anticipated}");
         for demonstration in &output_result[..summary.copied_items] {
             #[allow(clippy::cast_precision_loss)]
-            let input_value = anticipated as f32;
-            assert!((demonstration - input_value).abs() < f32::EPSILON);
+            let expected = anticipated as f32;
+            assert!((demonstration - expected).abs() < f32::EPSILON);
             anticipated += 1;
         }
         thread::yield_now();

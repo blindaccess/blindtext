@@ -132,9 +132,9 @@ impl MonitorKeyboard {
         voice: &V,
         audio: &A,
     ) -> ResultEventWithCutoff<V::Error, A::Error> {
-        Ok(self.next_event()?.map(|input_event| {
-            crate::input_cutoff::cut_per_event(input_event, policy, voice, audio)
-        }))
+        Ok(self
+            .next_event()?
+            .map(|key| crate::input_cutoff::cut_per_event(key, policy, voice, audio)))
     }
 
     /// Closes exclusively its own connection and waits for its worker in control.
@@ -255,20 +255,20 @@ mod test_suite {
         ));
     }
 
-    fn signal_key(sender: &str, signature: &[u8], file_path: &str, member: &str) -> Vec<u8> {
-        signal_change((sender, signature), file_path, member, false)
+    fn signal_key(sender: &str, signature: &[u8], path: &str, member: &str) -> Vec<u8> {
+        signal_change((sender, signature), path, member, false)
     }
 
     // Write a press or a release as the compositor sends it.
     fn signal_change(
         (sender, signature): (&str, &[u8]),
-        file_path: &str,
+        path: &str,
         member: &str,
         released: bool,
     ) -> Vec<u8> {
         let mut buffer_data = [0_u8; 1024];
         let mut data_fields = DataFields::event_signal(
-            DirectoryPath::new(file_path.as_bytes()).unwrap(),
+            DirectoryPath::new(path.as_bytes()).unwrap(),
             keyboard::INTERFACE_MONITOR_KEYBOARD,
             member,
             MethodSignature::new(signature).unwrap(),
@@ -302,11 +302,8 @@ mod test_suite {
         let mut correspondence =
             WriterMessage::event_signal(&mut buffer_data, OrderBytes::Small, 32, &data_fields)
                 .unwrap();
-        for input_value in [object_name, previous, new_item] {
-            correspondence
-                .message_body()
-                .write_string(input_value)
-                .unwrap();
+        for name in [object_name, previous, new_item] {
+            correspondence.message_body().write_string(name).unwrap();
         }
         correspondence.complete().unwrap().to_vec()
     }
@@ -324,13 +321,13 @@ mod test_suite {
     fn only_exact_sender_path_and_manager_member_deliver_event() {
         let current_status = current_status();
         let (mut transmit_message, mut receive) = create_ring(4).unwrap();
-        for (sender, file_path, member) in [
+        for (sender, path, member) in [
             (":1.43", keyboard::PATH_MONITOR_KEYBOARD, "KeyEvent"),
             (NAME_MANAGER, keyboard::PATH_MONITOR_KEYBOARD, "KeyEvent"),
             (":1.42", "/otra", "KeyEvent"),
             (":1.42", keyboard::PATH_MONITOR_KEYBOARD, "Otra"),
         ] {
-            let bytes = signal_key(sender, b"buuuq", file_path, member);
+            let bytes = signal_key(sender, b"buuuq", path, member);
             process_signal(
                 &MessageText::decode_message(&bytes).unwrap(),
                 &current_status,
@@ -351,14 +348,11 @@ mod test_suite {
             &mut transmit_message,
             || Ok(()),
         );
-        let Reading::Element(ReceivedKey {
-            event: input_event, ..
-        }) = receive.receive()
-        else {
+        let Reading::Element(ReceivedKey { event: key, .. }) = receive.receive() else {
             panic!("teclado.test_evento_ausente");
         };
-        assert_eq!(input_event.symbol, 97);
-        assert_eq!(input_event.source_code, 38);
+        assert_eq!(key.symbol, 97);
+        assert_eq!(key.source_code, 38);
         assert!(current_status.error.get().is_none());
     }
 
@@ -498,12 +492,9 @@ mod test_suite {
         else {
             panic!("teclado.test_cambio_ausente");
         };
-        assert_eq!(change_event.previous.unwrap().spoken_text(), ":1.42");
-        assert_eq!(change_event.new_item.unwrap().spoken_text(), ":1.43");
-        assert_eq!(
-            current_status.asset_owner.get().unwrap().spoken_text(),
-            ":1.42"
-        );
+        assert_eq!(change_event.previous.unwrap().text(), ":1.42");
+        assert_eq!(change_event.new_item.unwrap().text(), ":1.43");
+        assert_eq!(current_status.asset_owner.get().unwrap().text(), ":1.42");
     }
 
     #[test]
@@ -543,7 +534,7 @@ mod test_suite {
             panic!("teclado.test_clasificacion_remota");
         };
         assert_eq!(error.object_name, object_name);
-        assert_eq!(error.spoken_text.as_deref(), Some("teclado.test_sin_owner"));
+        assert_eq!(error.detail.as_deref(), Some("teclado.test_sin_owner"));
     }
 
     #[test]
@@ -649,14 +640,11 @@ mod test_suite {
             || panic!("teclado.test_cierre_sin_fallo"),
             &mut || {
                 // Both ends belong to this test thread; it does not steal from the real consumer.
-                let Reading::Element(ReceivedKey {
-                    event: input_event, ..
-                }) = receive.receive()
-                else {
+                let Reading::Element(ReceivedKey { event: key, .. }) = receive.receive() else {
                     panic!("teclado.test_aviso_antes_del_evento");
                 };
-                assert_eq!(input_event.symbol, 97);
-                assert_eq!(input_event.source_code, 38);
+                assert_eq!(key.symbol, 97);
+                assert_eq!(key.source_code, 38);
                 calls.set(calls.get() + 1);
                 Ok(())
             },
@@ -903,21 +891,18 @@ mod test_suite {
         ] {
             let remote = ErrorRemoteMonitor {
                 object_name: object_name.to_owned(),
-                spoken_text: Some("detalle de esta apertura".to_owned()),
+                detail: Some("detalle de esta apertura".to_owned()),
             };
             let pointer_name = remote.object_name.as_ptr();
-            let pointer_text = remote.spoken_text.as_ref().unwrap().as_ptr();
+            let pointer_text = remote.detail.as_ref().unwrap().as_ptr();
             let error = classify_error_watch(ErrorMonitorKeyboard::Remote(remote));
             let ErrorMonitorKeyboard::MonitorNoAvailable(remote) = &error else {
                 panic!("se esperaba monitor no disponible en esta apertura");
             };
             assert_eq!(remote.object_name, object_name);
-            assert_eq!(
-                remote.spoken_text.as_deref(),
-                Some("detalle de esta apertura")
-            );
+            assert_eq!(remote.detail.as_deref(), Some("detalle de esta apertura"));
             assert_eq!(remote.object_name.as_ptr(), pointer_name);
-            assert_eq!(remote.spoken_text.as_ref().unwrap().as_ptr(), pointer_text);
+            assert_eq!(remote.detail.as_ref().unwrap().as_ptr(), pointer_text);
             assert!(
                 std::error::Error::source(&error)
                     .unwrap()
@@ -936,17 +921,17 @@ mod test_suite {
         ] {
             let error = classify_error_watch(ErrorMonitorKeyboard::Remote(ErrorRemoteMonitor {
                 object_name: object_name.to_owned(),
-                spoken_text: Some("conservar el detalle".to_owned()),
+                detail: Some("conservar el detalle".to_owned()),
             }));
             let ErrorMonitorKeyboard::Remote(remote) = error else {
                 panic!("el error remoto no indica ausencia de WatchKeyboard");
             };
             assert_eq!(remote.object_name, object_name);
-            assert_eq!(remote.spoken_text.as_deref(), Some("conservar el detalle"));
+            assert_eq!(remote.detail.as_deref(), Some("conservar el detalle"));
         }
         let error = classify_error_watch(ErrorMonitorKeyboard::ManagerAbsent(ErrorRemoteMonitor {
             object_name: "org.freedesktop.DBus.Error.NameHasNoOwner".to_owned(),
-            spoken_text: None,
+            detail: None,
         }));
         assert!(matches!(error, ErrorMonitorKeyboard::ManagerAbsent(_)));
         assert!(matches!(
@@ -962,4 +947,4 @@ mod test_suite {
 
 #[cfg(test)]
 #[path = "shortcut_update_tests.rs"]
-mod shortcut_update_tests;
+pub(crate) mod shortcut_update_tests;

@@ -71,7 +71,7 @@ fn excess_variants_do_not_change_pending_window_or_capture() {
     monitor.shut().unwrap();
 }
 
-fn respond_credential_bus(peer: &mut UnixStream, serial: u32, input_value: u32) {
+fn respond_credential_bus(peer: &mut UnixStream, serial: u32, credential: u32) {
     let mut buffer_data = [0_u8; 512];
     let data_fields = DataFields {
         serial_response: Some(serial),
@@ -87,10 +87,7 @@ fn respond_credential_bus(peer: &mut UnixStream, serial: u32, input_value: u32) 
         &data_fields,
     )
     .unwrap();
-    correspondence
-        .message_body()
-        .write_u32(input_value)
-        .unwrap();
+    correspondence.message_body().write_u32(credential).unwrap();
     peer.write_all(correspondence.complete().unwrap()).unwrap();
 }
 
@@ -109,7 +106,7 @@ fn identity_rejects_same_uid_peer_before_watch_or_capture() {
             })
         ));
     });
-    for (method, input_value) in [
+    for (method, credential) in [
         ("GetConnectionUnixProcessID", std::process::id()),
         ("GetConnectionUnixUser", uid),
     ] {
@@ -120,18 +117,12 @@ fn identity_rejects_same_uid_peer_before_watch_or_capture() {
             masthead.data_fields.destination.unwrap().bytes(),
             b"org.freedesktop.DBus"
         );
-        assert_eq!(
-            masthead.data_fields.member.unwrap().spoken_text().unwrap(),
-            method
-        );
+        assert_eq!(masthead.data_fields.member.unwrap().text().unwrap(), method);
         assert_eq!(masthead.data_fields.signature_body().bytes(), b"s");
         let mut message_body = correspondence.message_body();
-        assert_eq!(
-            message_body.read_string().unwrap().spoken_text().unwrap(),
-            ":1.42"
-        );
+        assert_eq!(message_body.read_string().unwrap().text().unwrap(), ":1.42");
         assert_eq!(message_body.remaining(), 0);
-        respond_credential_bus(&mut peer, masthead.fixed.serial, input_value);
+        respond_credential_bus(&mut peer, masthead.fixed.serial, credential);
     }
     // EOF, with no later Ping, WatchKeyboard, SetKeyGrabs nor GrabKeyboard.
     require_eof(&mut peer);
@@ -141,9 +132,9 @@ fn identity_rejects_same_uid_peer_before_watch_or_capture() {
 // A real connection and the other end of its socket, in a new folder where nothing is in the way.
 fn couple() -> (ConnectionUnix, UnixStream) {
     let folder = tempfile::tempdir().unwrap();
-    let file_path = folder.path().join("update.sock");
-    let server = UnixListener::bind(&file_path).unwrap();
-    let direction_value = format!("unix:path={}", file_path.display());
+    let socket_path = folder.path().join("update.sock");
+    let server = UnixListener::bind(&socket_path).unwrap();
+    let direction_value = crate::test_address::unix_path_address(&socket_path);
     let mut connection =
         ConnectionUnix::establish_connection(&direction_value, Instant::now() + TIMEOUT).unwrap();
     let (peer, _) = server.accept().unwrap();
@@ -160,7 +151,7 @@ fn state_with_owner() -> StateMonitor {
     state
 }
 
-fn scenario() -> (MonitorKeyboard, UnixStream) {
+pub(crate) fn scenario() -> (MonitorKeyboard, UnixStream) {
     let (connection, peer) = couple();
     let close_out = Arc::new(UnixStream::from(
         connection.as_fd().try_clone_to_owned().unwrap(),
@@ -345,7 +336,7 @@ fn wait_error_per_getter(monitor: &mut MonitorKeyboard) -> ErrorMonitorKeyboard 
             "el getter no devolvió el error"
         );
         match monitor.next_event() {
-            Ok(input_event) => assert!(input_event.is_none()),
+            Ok(event) => assert!(event.is_none()),
             Err(error) => return error,
         }
         std::thread::park_timeout(Duration::from_millis(1));
@@ -582,7 +573,7 @@ fn read_capture(peer: &mut UnixStream, activate: bool) -> u32 {
     assert_eq!(masthead.fixed.value_type, TypeMessage::CallMethod);
     assert_eq!(masthead.data_fields.destination.unwrap().bytes(), b":1.42");
     assert_eq!(
-        masthead.data_fields.file_path.unwrap().bytes(),
+        masthead.data_fields.path.unwrap().bytes(),
         b"/org/freedesktop/a11y/Manager"
     );
     assert_eq!(

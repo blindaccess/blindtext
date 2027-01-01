@@ -111,15 +111,15 @@ fn resolve_parent(
         option_flags: 0,
     };
     match parent_node {
-        Some((bus, file_path)) if file_path != PATH_NULL && bus == table.bus() => {
-            match table.get_or_create(file_path, Some(slot_index), shared_value) {
+        Some((bus, path)) if path != PATH_NULL && bus == table.bus() => {
+            match table.get_or_create(path, Some(slot_index), shared_value) {
                 Ok((item_position, _)) => {
                     solved_state.id = table.slot_index(item_position).map_or(0, |p| p.id);
                 }
                 Err(_) => solved_state.option_flags |= option_flags::OBSOLETE_PARENT,
             }
         }
-        Some((_, file_path)) if file_path != PATH_NULL => {
+        Some((_, path)) if path != PATH_NULL => {
             solved_state.option_flags |= option_flags::PARENT_EXTERNAL;
         }
         Some(_) => {}
@@ -286,10 +286,10 @@ impl EditorObject<'_> {
         self.parent_node(parent_node);
     }
 
-    fn bundle(&mut self, data_field: Field, bundle: &[u8], obsolete: u16) {
+    fn bundle(&mut self, field: Field, bundle: &[u8], obsolete: u16) {
         let stored_value = self
             .table
-            .place_text(self.slot_index, data_field, bundle, self.shared_value)
+            .place_text(self.slot_index, field, bundle, self.shared_value)
             .is_ok();
         self.option_flags(obsolete, if stored_value { 0 } else { obsolete });
     }
@@ -318,15 +318,15 @@ impl Mirror {
     ///
     /// # Errors
     /// The application is not registered, or there is no room even by evicting.
-    pub fn edit(&mut self, bus: &str, file_path: &str) -> Result<EditorObject<'_>, ErrorMirror> {
+    pub fn edit(&mut self, bus: &str, path: &str) -> Result<EditorObject<'_>, ErrorMirror> {
         let application_layer = self
             .application_layer(bus)
             .ok_or(ErrorMirror::ApplicationUnknown)?;
         let (table, shared_value) = self
             .table_and_shared(application_layer)
             .ok_or(ErrorMirror::ApplicationUnknown)?;
-        let (slot_index, _) = table.get_or_create(file_path, None, shared_value)?;
-        if file_path == PATH_ROOT
+        let (slot_index, _) = table.get_or_create(path, None, shared_value)?;
+        if path == PATH_ROOT
             && let Some(r) = table.slot_mut(slot_index)
         {
             r.option_flags |= option_flags::ROOT;
@@ -345,10 +345,10 @@ impl Mirror {
     /// attributes and relations, which are only requested from the focused object. An object not
     /// even in the mirror needs everything. It does not count as a use of the object.
     #[must_use]
-    pub fn plan_query(&self, bus: &str, file_path: &str, navigation_target: bool) -> PlanQuery {
+    pub fn plan_query(&self, bus: &str, path: &str, navigation_target: bool) -> PlanQuery {
         let project_data = self.application_layer(bus).and_then(|application_layer| {
             let table = self.table(application_layer)?;
-            let item_position = table.look_up(file_path)?;
+            let item_position = table.look_up(path)?;
             table.slot_index(item_position)
         });
         let flags_object = project_data.map_or(option_flags::ALL_OBSOLETE, |r| r.option_flags);
@@ -357,7 +357,7 @@ impl Mirror {
         let outdated = project_data.is_some_and(|r| self.index_outdated(r));
         PlanQuery {
             index_card: !known
-                || self.parent_is_gone(bus, file_path)
+                || self.parent_is_gone(bus, path)
                 || flags_object
                     & (option_flags::OBSOLETE_NAME
                         | option_flags::OBSOLETE_DESCRIPTION
@@ -377,8 +377,8 @@ impl Mirror {
 
     /// The parent of an object as bus name and path, if the mirror knows it.
     #[must_use]
-    pub fn parent_of(&self, bus: &str, file_path: &str) -> Option<(&str, &str)> {
-        let id = self.id_of(bus, file_path)?;
+    pub fn parent_of(&self, bus: &str, path: &str) -> Option<(&str, &str)> {
+        let id = self.id_of(bus, path)?;
         let parent_node = self.accessible_object(id)?.parent_node?;
         self.reference(parent_node)
     }

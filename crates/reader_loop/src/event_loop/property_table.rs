@@ -73,16 +73,18 @@ impl ReaderLoop {
             changes_table.querying = None;
             changes_table.changes.follow(origin_state);
         }
-        for (data_field, value, object) in changes {
+        for (changed_field, value, object) in changes {
             if service.mirror().id_of(object.sender, object.path) != Some(origin_state) {
                 continue;
             }
-            if changes_table.querying == Some(data_field) {
+            if changes_table.querying == Some(changed_field) {
                 service.cancel_name_related(&mut changes_table.request);
                 changes_table.querying = None;
             }
             changes_table.unanswered = 0;
-            changes_table.changes.note(data_field, value, object.sender);
+            changes_table
+                .changes
+                .note(changed_field, value, object.sender);
         }
     }
 
@@ -108,32 +110,28 @@ impl ReaderLoop {
         if self.details.pending.is_some() || self.retry.pending().is_some() || self.voice.active() {
             return Ok(());
         }
-        let Some((data_field, spoken_text)) = self.resolve_change_table() else {
+        let Some((field, text)) = self.resolve_change_table() else {
             return Ok(());
         };
-        if self.say_change_table(data_field, &spoken_text)? {
+        if self.say_change_table(field, &text)? {
             let changes = &mut self.announcement.table.changes;
-            changes.finish(data_field, spoken_text);
+            changes.finish(field, text);
         }
         Ok(())
     }
 
     // Say the new text of a field, if it has one. Tells whether nothing is left to say of it.
-    fn say_change_table(
-        &mut self,
-        data_field: FieldTable,
-        spoken_text: &TableText,
-    ) -> Result<bool, LoopError> {
+    fn say_change_table(&mut self, field: FieldTable, text: &TableText) -> Result<bool, LoopError> {
         let changes = &self.announcement.table.changes;
-        if !changes.is_news(data_field, spoken_text) {
+        if !changes.is_news(field, text) {
             return Ok(true);
         }
-        let mut shown = *spoken_text;
+        let mut shown = *text;
         say_if_cut(&mut shown, name_cut(self.desk.language));
         self.desk.phrase.clear();
         write_change_table(
             &mut self.desk.phrase,
-            data_field,
+            field,
             shown.as_str(),
             self.desk.language,
         )?;
@@ -144,11 +142,11 @@ impl ReaderLoop {
         let table = &mut self.announcement.table;
         // the answer that is on its way goes before a field that changed later
         let next = || table.changes.next().map(|(field, _)| field);
-        let data_field = table.querying.or_else(next)?;
-        let content = table.changes.content(data_field)?;
-        let file_path = match content {
-            TableContent::Header(file_path) => file_path,
-            TableContent::Text(spoken_text) => return Some((data_field, spoken_text)),
+        let changed_field = table.querying.or_else(next)?;
+        let content = table.changes.content(changed_field)?;
+        let header = match content {
+            TableContent::Header(header) => header,
+            TableContent::Text(text) => return Some((changed_field, text)),
         };
         let service = self.desk.live.service();
         if table.querying.is_none() {
@@ -156,16 +154,16 @@ impl ReaderLoop {
             let sent = service.start_name_related(
                 &mut table.request,
                 self.desk.bus.as_str(),
-                file_path.as_str(),
+                header.as_str(),
             );
             if let Err(refusal) = sent {
                 // without room it is asked again in the next round
                 if !refusal.lacks_room() {
-                    table.changes.drop_field(data_field);
+                    table.changes.drop_field(changed_field);
                 }
                 return None;
             }
-            table.querying = Some(data_field);
+            table.querying = Some(changed_field);
         }
         match service.advance_name_related(&mut table.request, &mut table.response) {
             Ok(Reply::Pending) => None,
@@ -173,7 +171,7 @@ impl ReaderLoop {
                 // the reference stays until the name is said: the header may be a password by then
                 table.querying = None;
                 table.unanswered = 0;
-                Some((data_field, table.response))
+                Some((changed_field, table.response))
             }
             outcome => {
                 service.cancel_name_related(&mut table.request);
@@ -182,7 +180,7 @@ impl ReaderLoop {
                 table.unanswered += u8::from(!lacks_room);
                 if table.unanswered >= MOST_QUESTIONS {
                     table.unanswered = 0;
-                    table.changes.drop_field(data_field);
+                    table.changes.drop_field(changed_field);
                 }
                 None
             }

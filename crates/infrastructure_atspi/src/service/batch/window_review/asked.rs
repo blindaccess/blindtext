@@ -15,7 +15,7 @@ impl AskedReview for RequestWindowReview {
     fn origin(&self) -> ReferenceObject<'_> {
         ReferenceObject {
             sender: &self.origin.sender,
-            path: &self.origin.file_path,
+            path: &self.origin.path,
         }
     }
 

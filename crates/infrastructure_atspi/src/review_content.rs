@@ -43,7 +43,7 @@ pub struct StripReview {
 #[derive(Debug, PartialEq, Eq)]
 pub struct FragmentReview {
     pub range_extent: RangeText,
-    pub spoken_text: TextFixed<BYTES_FRAGMENT>,
+    pub text: TextFixed<BYTES_FRAGMENT>,
     pub strip_off: Option<StripReview>,
     /// The application counts some characters of the whole text as two places.
     pub is_wide: bool,
@@ -136,15 +136,15 @@ mod test_suite {
 
     // Build a source with a known provider completion status.
     fn source(id: u32, status: Option<StateReview>) -> WindowReviewSource {
-        let mut spoken_text = TextFixed::new();
-        spoken_text.write_str("Station").unwrap();
+        let mut text = TextFixed::new();
+        text.write_str("Station").unwrap();
         WindowReviewSource {
             id: ObjectId::new(id).unwrap(),
             content: status.map(|status| {
                 Arc::new(WindowReviewContent {
                     fragments: vec![FragmentReview {
                         range_extent: RangeText::new(0, 7, 7).unwrap(),
-                        spoken_text,
+                        text,
                         strip_off: Some(StripReview { y: 12, high: 10 }),
                         is_wide: false,
                     }],
@@ -177,7 +177,7 @@ mod test_suite {
         let previous_content = previous[0].content.as_ref().unwrap();
         let reused_content = next[0].content.as_ref().unwrap();
         assert!(Arc::ptr_eq(previous_content, reused_content));
-        assert_eq!(reused_content.fragments[0].spoken_text.as_str(), "Station");
+        assert_eq!(reused_content.fragments[0].text.as_str(), "Station");
         assert_eq!(reused_content.fragments[0].range_extent.end(), 7);
         assert_eq!(
             reused_content.fragments[0].strip_off,

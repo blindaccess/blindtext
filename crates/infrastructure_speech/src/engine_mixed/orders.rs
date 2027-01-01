@@ -22,12 +22,12 @@ pub(super) struct OrderMixed {
     pub(super) id: u64,
     pub(super) mark: MarkGeneration,
     pub(super) value_type: TypeOrder,
-    spoken_text: TextFixed<MAXIMUM_TEXT>,
+    text: TextFixed<MAXIMUM_TEXT>,
 }
 
 impl OrderMixed {
-    pub(super) fn spoken_text(&self) -> &str {
-        self.spoken_text.as_str()
+    pub(super) fn text(&self) -> &str {
+        self.text.as_str()
     }
 }
 
@@ -50,10 +50,10 @@ impl QueueMixed {
     /// and the pending ones before performing the cut.
     pub(super) fn validate_admission(
         &self,
-        spoken_text: &str,
+        text: &str,
         mark: MarkGeneration,
     ) -> Result<(), ErrorEngineSpeech> {
-        self.validate_input(spoken_text)?;
+        self.validate_input(text)?;
         if self
             .orders
             .iter()
@@ -71,16 +71,16 @@ impl QueueMixed {
     pub(super) fn admit(
         &mut self,
         value_type: TypeOrder,
-        spoken_text: &str,
+        text: &str,
         precedence: Priority,
         mark: MarkGeneration,
     ) -> Result<u64, ErrorEngineSpeech> {
         // eSpeak checks Baja occupied before capacity, but after the text and ID.
-        self.validate_input(spoken_text)?;
+        self.validate_input(text)?;
         if precedence == Priority::Removal && self.orders.iter().any(|order| order.mark == mark) {
             return Err(ErrorEngineSpeech::Busy);
         }
-        self.validate_admission(spoken_text, mark)?;
+        self.validate_admission(text, mark)?;
         self.drop_stale(mark);
         if precedence == Priority::Interrupt {
             self.clean_up();
@@ -88,25 +88,25 @@ impl QueueMixed {
         let id = self.last_id + 1;
         let mut contents_value = TextFixed::new();
         // TextoFijo never fails, and the input was already measured in bytes.
-        let _ = contents_value.write_str(spoken_text);
+        let _ = contents_value.write_str(text);
         self.orders.push_back(OrderMixed {
             id,
             mark,
             value_type,
-            spoken_text: contents_value,
+            text: contents_value,
         });
         self.last_id = id;
         Ok(id)
     }
 
-    pub(super) fn validate_input(&self, spoken_text: &str) -> Result<(), ErrorEngineSpeech> {
+    pub(super) fn validate_input(&self, text: &str) -> Result<(), ErrorEngineSpeech> {
         self.last_id
             .checked_add(1)
             .ok_or(ErrorEngineSpeech::IdentifiersExhausted)?;
-        if spoken_text.len() > MAXIMUM_TEXT {
+        if text.len() > MAXIMUM_TEXT {
             return Err(ErrorEngineSpeech::TextLong);
         }
-        if spoken_text.as_bytes().contains(&0) {
+        if text.as_bytes().contains(&0) {
             return Err(ErrorEngineSpeech::TextWithNul);
         }
         Ok(())
@@ -149,7 +149,7 @@ mod test_suite {
 
     #[test]
     fn fifo_mixes_types_and_preserves_identity() {
-        let mark = CounterGeneration::new().current_item();
+        let mark = CounterGeneration::new().current();
         let mut pending_queue = QueueMixed::new();
         assert_eq!(
             pending_queue
@@ -168,17 +168,13 @@ mod test_suite {
             (
                 first_element.id,
                 first_element.value_type,
-                first_element.spoken_text()
+                first_element.text()
             ),
             (1, TypeOrder::QuickPath, "uno")
         );
         let second_item = pending_queue.following(mark).unwrap();
         assert_eq!(
-            (
-                second_item.id,
-                second_item.value_type,
-                second_item.spoken_text()
-            ),
+            (second_item.id, second_item.value_type, second_item.text()),
             (2, TypeOrder::Reading, "año")
         );
         assert!(!pending_queue.has_pending_items());
@@ -187,7 +183,7 @@ mod test_suite {
 
     #[test]
     fn saturation_preserves_queue_and_identity_even_on_interruption() {
-        let mark = CounterGeneration::new().current_item();
+        let mark = CounterGeneration::new().current();
         let mut pending_queue = QueueMixed::new();
         for _ in 0..CAPACITY {
             pending_queue
@@ -212,7 +208,7 @@ mod test_suite {
 
     #[test]
     fn replacement_and_interrupt_remove_pending_without_reusing_ids() {
-        let mark = CounterGeneration::new().current_item();
+        let mark = CounterGeneration::new().current();
         let mut pending_queue = QueueMixed::new();
         pending_queue
             .admit(TypeOrder::QuickPath, "uno", Priority::Enqueue, mark)
@@ -241,7 +237,7 @@ mod test_suite {
     #[test]
     fn cutoff_discards_stale_mark_and_frees_capacity() {
         let counter = CounterGeneration::new();
-        let previous = counter.current_item();
+        let previous = counter.current();
         let mut pending_queue = QueueMixed::new();
         for _ in 0..CAPACITY {
             pending_queue
@@ -263,7 +259,7 @@ mod test_suite {
 
     #[test]
     fn invalid_input_or_exhausted_id_leaves_queue_unchanged() {
-        let mark = CounterGeneration::new().current_item();
+        let mark = CounterGeneration::new().current();
         let mut pending_queue = QueueMixed::new();
         pending_queue
             .admit(TypeOrder::QuickPath, "vigente", Priority::Enqueue, mark)
@@ -282,10 +278,7 @@ mod test_suite {
             Err(ErrorEngineSpeech::TextLong)
         ));
         assert_eq!(pending_queue.last_id(), 1);
-        assert_eq!(
-            pending_queue.following(mark).unwrap().spoken_text(),
-            "vigente"
-        );
+        assert_eq!(pending_queue.following(mark).unwrap().text(), "vigente");
         pending_queue.last_id = u64::MAX;
         assert!(matches!(
             pending_queue.validate_admission("correcto", mark),

@@ -149,7 +149,7 @@ pub fn decode_response_request_name(
         2 => Ok(ResponseRequestName::InQueue),
         3 => Ok(ResponseRequestName::Exists),
         4 => Ok(ResponseRequestName::AlreadyIsOwner),
-        input_value => Err(ErrorResponse::CodeUnknown { input_value }),
+        code => Err(ErrorResponse::CodeUnknown { input_value: code }),
     }
 }
 
@@ -165,7 +165,7 @@ pub fn decode_response_release_name(
         1 => Ok(ResponseReleaseName::Freed),
         2 => Ok(ResponseReleaseName::Nonexistent),
         3 => Ok(ResponseReleaseName::NoIsOwner),
-        input_value => Err(ErrorResponse::CodeUnknown { input_value }),
+        code => Err(ErrorResponse::CodeUnknown { input_value: code }),
     }
 }
 
@@ -192,7 +192,7 @@ fn read_name<'a>(correspondence: &MessageText<'a>) -> Result<&'a str, ErrorRespo
     let object_name = message_body.read_string()?;
     require_end(&message_body)?;
     validate_name_bus(object_name.bytes())?;
-    Ok(object_name.spoken_text()?)
+    Ok(object_name.text()?)
 }
 
 #[cfg(test)]
@@ -231,9 +231,9 @@ mod test_suite {
         correspondence.complete().unwrap().to_vec()
     }
 
-    fn with_string(order: OrderBytes, spoken_text: &str) -> Vec<u8> {
+    fn with_string(order: OrderBytes, text: &str) -> Vec<u8> {
         response(order, TypeMessage::ReturnMethod, b"s", |message_body| {
-            message_body.write_string(spoken_text).unwrap();
+            message_body.write_string(text).unwrap();
         })
     }
 
@@ -248,13 +248,10 @@ mod test_suite {
     #[test]
     fn unix_credentials_preserve_value_and_reject_wrong_signature_or_trailing_data() {
         for order in COMMANDS {
-            for input_value in [0, 1, 1000, u32::MAX] {
-                let bytes = with_number(order, input_value);
+            for number in [0, 1, 1000, u32::MAX] {
+                let bytes = with_number(order, number);
                 let correspondence = MessageText::decode_message(&bytes).unwrap();
-                assert_eq!(
-                    decode_response_credential_unix(&correspondence),
-                    Ok(input_value)
-                );
+                assert_eq!(decode_response_credential_unix(&correspondence), Ok(number));
             }
             let bytes = with_string(order, "1000");
             let correspondence = MessageText::decode_message(&bytes).unwrap();
@@ -311,13 +308,10 @@ mod test_suite {
 
     #[test]
     fn get_name_owner_accepts_the_bus_itself() {
-        for spoken_text in [":1.2", "org.freedesktop.DBus"] {
-            let bytes = with_string(OrderBytes::Large, spoken_text);
+        for owner in [":1.2", "org.freedesktop.DBus"] {
+            let bytes = with_string(OrderBytes::Large, owner);
             let correspondence = MessageText::decode_message(&bytes).unwrap();
-            assert_eq!(
-                decode_response_get_name_owner(&correspondence),
-                Ok(spoken_text)
-            );
+            assert_eq!(decode_response_get_name_owner(&correspondence), Ok(owner));
         }
         let bytes = with_string(OrderBytes::Large, "sin punto");
         let correspondence = MessageText::decode_message(&bytes).unwrap();
@@ -371,12 +365,12 @@ mod test_suite {
                 );
             }
         }
-        for input_value in [0, 5, u32::MAX] {
-            let bytes = with_number(OrderBytes::Small, input_value);
+        for code in [0, 5, u32::MAX] {
+            let bytes = with_number(OrderBytes::Small, code);
             let correspondence = MessageText::decode_message(&bytes).unwrap();
             assert_eq!(
                 decode_response_request_name(&correspondence),
-                Err(ErrorResponse::CodeUnknown { input_value })
+                Err(ErrorResponse::CodeUnknown { input_value: code })
             );
         }
     }
@@ -398,12 +392,12 @@ mod test_suite {
                 );
             }
         }
-        for input_value in [0, 4] {
-            let bytes = with_number(OrderBytes::Large, input_value);
+        for code in [0, 4] {
+            let bytes = with_number(OrderBytes::Large, code);
             let correspondence = MessageText::decode_message(&bytes).unwrap();
             assert_eq!(
                 decode_response_release_name(&correspondence),
-                Err(ErrorResponse::CodeUnknown { input_value })
+                Err(ErrorResponse::CodeUnknown { input_value: code })
             );
         }
     }

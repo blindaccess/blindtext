@@ -9,6 +9,7 @@
 #[allow(clippy::unwrap_used)]
 mod linux {
     use std::path::{Path, PathBuf};
+    use std::process::{Command, ExitStatus};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
@@ -19,6 +20,11 @@ mod linux {
 
     const FREQUENCY: usize = 22_050;
     const PHRASE: &str = "La ventana está abierta, el correo llegó esta mañana.";
+
+    /// The weakest sample that belongs to a voice.
+    const AUDIBLE: f32 = 0.01;
+    /// What a process of its own may take to load the voice and say both phrases.
+    const ALONE_LIMIT: Duration = Duration::from_secs(240);
 
     static FALLBACKS: AtomicU32 = AtomicU32::new(0);
 
@@ -58,21 +64,31 @@ mod linux {
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     struct Heard {
         samples: usize,
-        first: Duration,
+        /// When the first sample that somebody hears came.
+        first: Option<Duration>,
     }
 
-    // Collect the blocks of a phrase until it ends. One that stops halfway is not a phrase.
-    fn collect(limit: Duration, mut read: impl FnMut() -> (usize, bool)) -> Result<Heard, Heard> {
-        let start = Instant::now();
+    // Collect the blocks of a phrase until it ends. One that stops halfway or is only silence is not a
+    // phrase.
+    fn collect(
+        limit: Duration,
+        elapsed: impl Fn() -> Duration,
+        mut read: impl FnMut(&mut [f32]) -> (usize, bool),
+    ) -> Result<Heard, Heard> {
         let mut heard = Heard::default();
-        while start.elapsed() < limit {
-            let (samples, is_complete) = read();
-            if heard.samples == 0 && samples > 0 {
-                heard.first = start.elapsed();
+        let mut block = [0.0_f32; 4096];
+        while elapsed() < limit {
+            let (samples, is_complete) = read(&mut block);
+            let sound = &block[..samples];
+            if !sound.iter().all(|sample| sample.is_finite()) {
+                return Err(heard);
+            }
+            if heard.first.is_none() && sound.iter().any(|sample| sample.abs() > AUDIBLE) {
+                heard.first = Some(elapsed());
             }
             heard.samples += samples;
             if is_complete && samples == 0 && heard.samples > 0 {
-                return Ok(heard);
+                return heard.first.map(|_| heard).ok_or(heard);
             }
             if samples == 0 {
                 std::thread::sleep(Duration::from_millis(1));
@@ -92,18 +108,22 @@ mod linux {
         let mut engine = Piper::make(preparation, models).unwrap();
         let ready = start.elapsed();
         assert_eq!(FALLBACKS.load(Ordering::Relaxed), fallbacks[0], "at start");
-        let mut block = [0.0_f32; 4096];
         for phrase in 1..=2 {
             engine.launch(PHRASE, domain::Priority::Enqueue).unwrap();
-            let heard = collect(Duration::from_secs(60), || {
-                let chunk = engine.synthesize(&mut block).unwrap();
-                (chunk.samples, chunk.completed_record)
-            })
+            let asked = Instant::now();
+            let heard = collect(
+                Duration::from_secs(60),
+                || asked.elapsed(),
+                |block| {
+                    let chunk = engine.synthesize(block).unwrap();
+                    (chunk.samples, chunk.completed_record)
+                },
+            )
             .unwrap();
             println!(
                 "{device:?} ready={} ms phrase={phrase} first={} ms samples={}",
                 ready.as_millis(),
-                heard.first.as_millis(),
+                heard.first.unwrap_or_default().as_millis(),
                 heard.samples
             );
             assert!(heard.samples > FREQUENCY, "{heard:?}");
@@ -118,40 +138,84 @@ mod linux {
             return true;
         }
         let name = std::thread::current().name().unwrap().to_owned();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
             .args(["--exact", &name, "--include-ignored", "--nocapture"])
             .arg("--test-threads=1")
-            .env(ALONE, "1")
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&output.stdout);
-        println!("{text}{}", String::from_utf8_lossy(&output.stderr));
-        assert!(
-            output.status.success() && text.contains("phrase=2"),
-            "{name}"
-        );
+            .env(ALONE, "1");
+        let (status, text) = run_within(&mut command, ALONE_LIMIT);
+        println!("{text}");
+        let is_right = status.is_some_and(|status| status.success());
+        assert!(is_right && text.contains("phrase=2"), "{name}: {status:?}");
         false
+    }
+
+    // Run a program and give what it wrote. One that takes longer is ended, and has no status.
+    fn run_within(command: &mut Command, limit: Duration) -> (Option<ExitStatus>, String) {
+        // a file never fills up, as a pipe that nobody reads does
+        let output = tempfile::NamedTempFile::new().unwrap();
+        let both = || output.as_file().try_clone().unwrap();
+        let mut child = command.stdout(both()).stderr(both()).spawn().unwrap();
+        let start = Instant::now();
+        let mut status = child.try_wait().unwrap();
+        while status.is_none() && start.elapsed() < limit {
+            std::thread::sleep(Duration::from_millis(20));
+            status = child.try_wait().unwrap();
+        }
+        if status.is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let bytes = std::fs::read(output.path()).unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    // A program that stops before its first phrase is ended, and what it said until then is not lost.
+    #[test]
+    fn a_stuck_process_is_not_waited_for() {
+        let run = |script: &str, limit| {
+            let mut command = Command::new("sh");
+            run_within(command.args(["-c", script]), limit)
+        };
+        let start = Instant::now();
+        let (status, text) = run("echo ready; exec sleep 60", Duration::from_millis(500));
+        assert!(status.is_none() && text == "ready\n", "{status:?} {text}");
+        assert!(start.elapsed() < Duration::from_secs(30));
+        let (status, text) = run("echo phrase=2; echo end >&2", Duration::from_secs(30));
+        assert!(status.unwrap().success() && text == "phrase=2\nend\n");
     }
 
     // A long beginning that never ends is a failure, and so is silence.
     #[test]
     fn a_phrase_that_stops_halfway_is_refused() {
         let limit = Duration::from_millis(30);
-        let read = |blocks: &'static [(usize, bool)], rest| {
+        // each block has its length and the value of all its samples
+        let read = |blocks: &'static [(usize, f32)], is_complete| {
             let mut blocks = blocks.iter();
-            collect(limit, move || blocks.next().copied().unwrap_or(rest))
+            // the time only goes on while nothing comes, whatever this thread waits
+            let clock = std::cell::Cell::new(Duration::ZERO);
+            collect(
+                limit,
+                || clock.get(),
+                |room| {
+                    let Some(&(samples, value)) = blocks.next() else {
+                        clock.set(clock.get() + Duration::from_millis(1));
+                        return (0, is_complete);
+                    };
+                    std::thread::sleep(Duration::from_millis(50));
+                    room[..samples].fill(value);
+                    (samples, false)
+                },
+            )
         };
-        assert_eq!(
-            read(&[(40_000, false)], (0, false)).unwrap_err().samples,
-            40_000
-        );
-        assert_eq!(read(&[], (0, true)), Err(Heard::default()));
-        assert_eq!(
-            read(&[(40_000, false), (5, false)], (0, true))
-                .unwrap()
-                .samples,
-            40_005
-        );
+        assert_eq!(read(&[(4_000, 0.1)], false).unwrap_err().samples, 4_000);
+        assert_eq!(read(&[], true), Err(Heard::default()));
+        // zeros and what is not a number are not a voice
+        assert!(read(&[(4_000, 0.0), (4_000, 0.0)], true).is_err());
+        assert!(read(&[(4_000, 0.1), (5, f32::NAN)], true).is_err());
+        let heard = read(&[(4_000, 0.0), (5, 0.1)], true).unwrap();
+        assert_eq!(heard.samples, 4_005);
+        assert!(heard.first.is_some());
     }
 
     #[test]

@@ -18,7 +18,7 @@ fn engine_with_hints() -> (Piper, Consumer<Order>, Consumer<Order>, pcm::WriterP
     let (orders, receiver) = create_ring(2).unwrap();
     let (output_writer, pcm) = pcm::create_pcm().unwrap();
     let generations = Arc::new(CounterGeneration::new());
-    let mark_audio = generations.current_item();
+    let mark_audio = generations.current();
     (
         Piper {
             orders,
@@ -239,7 +239,7 @@ fn adapted_ipa_preserves_order_and_rejections_use_no_identity() {
     let second_item = receive(&mut receiver);
     assert_eq!(first_element.id, 1);
     assert_eq!(
-        &first_element.spoken_text[..first_element.length],
+        &first_element.text[..first_element.length],
         "ˈola, ".as_bytes()
     );
     assert_eq!(second_item.id, 2);

@@ -21,9 +21,9 @@ pub fn couple(
     std::os::unix::net::UnixStream,
 ) {
     let folder = tempfile::tempdir().unwrap();
-    let file_path = folder.path().join("bus.sock");
-    let server = std::os::unix::net::UnixListener::bind(&file_path).unwrap();
-    let address = address::unix_path_address(&file_path);
+    let socket_path = folder.path().join("bus.sock");
+    let server = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+    let address = address::unix_path_address(&socket_path);
     let deadline = std::time::Instant::now() + timeout;
     let mut connection =
         infrastructure_dbus::ConnectionUnix::establish_connection(&address, deadline).unwrap();
@@ -65,39 +65,31 @@ impl Default for EventValue<'_> {
 
 /// builds the signal with body `siiva{sv}`: detail, 1, 0, the text or the number 7, and the
 /// properties.
-pub fn signal_event(order: OrderBytes, input_event: &EventValue<'_>) -> Vec<u8> {
-    signal_event_with_place(order, input_event, 2048)
+pub fn signal_event(order: OrderBytes, event: &EventValue<'_>) -> Vec<u8> {
+    signal_event_with_place(order, event, 2048)
 }
 
 /// same as `signal_event`, with a build buffer of the requested size.
-pub fn signal_event_with_place(
-    order: OrderBytes,
-    input_event: &EventValue<'_>,
-    place: usize,
-) -> Vec<u8> {
+pub fn signal_event_with_place(order: OrderBytes, event: &EventValue<'_>, place: usize) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; place];
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new(input_event.path).unwrap(),
-        input_event.interface,
-        input_event.member,
-        MethodSignature::new(input_event.signature).unwrap(),
+        DirectoryPath::new(event.path).unwrap(),
+        event.interface,
+        event.member,
+        MethodSignature::new(event.signature).unwrap(),
     );
-    data_fields.sender = input_event.sender.map(StringValue::of_text);
+    data_fields.sender = event.sender.map(StringValue::of_text);
     let mut correspondence =
         WriterMessage::event_signal(&mut buffer_data, order, 9, &data_fields).unwrap();
     let message_body = correspondence.message_body();
-    message_body.write_string(input_event.detail).unwrap();
+    message_body.write_string(event.detail).unwrap();
     message_body.write_i32(1).unwrap();
     message_body.write_i32(0).unwrap();
-    let value_type: &[u8] = if input_event.text.is_some() {
-        b"s"
-    } else {
-        b"i"
-    };
+    let value_type: &[u8] = if event.text.is_some() { b"s" } else { b"i" };
     message_body
         .open_variant(TypeUnique::new(value_type).unwrap())
         .unwrap();
-    match input_event.text {
+    match event.text {
         Some(text) => message_body.write_string(text).unwrap(),
         None => message_body.write_i32(7).unwrap(),
     }
@@ -105,13 +97,13 @@ pub fn signal_event_with_place(
     let listing = message_body
         .open_list(TypeUnique::new(b"(sv)").unwrap())
         .unwrap();
-    for (keycode, input_value) in input_event.properties {
+    for (keycode, value) in event.properties {
         message_body.open_structure().unwrap();
         message_body.write_string(keycode).unwrap();
         message_body
             .open_variant(TypeUnique::new(b"s").unwrap())
             .unwrap();
-        message_body.write_string(input_value).unwrap();
+        message_body.write_string(value).unwrap();
         message_body.close_variant();
         message_body.close_structure();
     }
@@ -120,7 +112,7 @@ pub fn signal_event_with_place(
 }
 
 /// builds the method return with a single text, like the reply of `GetAddress`.
-pub fn return_with_text(order: OrderBytes, spoken_text: &str) -> Vec<u8> {
+pub fn return_with_text(order: OrderBytes, text: &str) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 512];
     let data_fields = DataFields {
         serial_response: Some(3),
@@ -135,9 +127,6 @@ pub fn return_with_text(order: OrderBytes, spoken_text: &str) -> Vec<u8> {
         &data_fields,
     )
     .unwrap();
-    correspondence
-        .message_body()
-        .write_string(spoken_text)
-        .unwrap();
+    correspondence.message_body().write_string(text).unwrap();
     correspondence.complete().unwrap().to_vec()
 }

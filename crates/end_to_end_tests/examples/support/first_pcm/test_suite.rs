@@ -6,7 +6,7 @@ use super::*;
 fn prepare_receiver() -> (Recipient, ProducerAudio<64>) {
     let (control, mut producer, processor) = create_stream_audio::<64>(128).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     let receiver = Recipient {
         processor,
@@ -87,4 +87,20 @@ fn unarmed_pcm_invalidates_batch_without_publishing_first_audio() {
             .load(Ordering::Acquire),
         0
     );
+}
+
+// Twenty seconds of voice that goes on sounding are not a delay, and the silence after them is.
+#[test]
+fn only_a_voice_that_stops_runs_out_of_time() {
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    let mut patience = Patience::new(7, start);
+    for second in 1..=20 {
+        assert!(!patience.is_over(7 + second, after(second)), "{second}");
+    }
+    assert!(!patience.is_over(27, after(34)));
+    assert!(patience.is_over(27, after(35)));
+    // without a first sound the time is the one since the order
+    let mut patience = Patience::new(7, start);
+    assert!(!patience.is_over(7, after(14)) && patience.is_over(7, after(15)));
 }

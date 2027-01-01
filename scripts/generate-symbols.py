@@ -89,7 +89,7 @@ def main() -> int:
             return 1
         return 0
     replace_together({output: text.encode()}, MAXIMUM_OUTPUT)
-    print(f"listo: {len(text.splitlines())} lines")
+    print(f"done: {len(text.splitlines())} lines")
     return 0
 
 

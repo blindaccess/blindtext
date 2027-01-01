@@ -317,7 +317,88 @@ impl SessionOnnx<'_> {
 
 #[cfg(test)]
 mod test_suite {
-    use super::{ErrorOnnx, GuardEnvironment, NonZeroU8, Pool};
+    use std::cell::RefCell;
+    use std::ffi::c_int;
+    use std::mem::{self, MaybeUninit};
+    use std::ptr;
+
+    use super::super::abi::{Api, OrtSessionOptions, State};
+    use super::{ErrorOnnx, GuardEnvironment, NonZeroU8, Pool, ThreadsSession, prepare_session};
+
+    thread_local! {
+        /// What was asked for a session, in order.
+        static ASKED: RefCell<Vec<(&'static str, c_int)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn note(name: &'static str, value: c_int) -> State {
+        ASKED.with_borrow_mut(|asked| asked.push((name, value)));
+        ptr::null_mut()
+    }
+
+    // No other function of the library has a place in this test.
+    unsafe extern "C" fn unexpected() {
+        std::process::abort();
+    }
+
+    unsafe extern "C" fn create(options: *mut *mut OrtSessionOptions) -> State {
+        // SAFETY: the caller lends a place for the pointer, which nobody reads through.
+        unsafe { *options = ptr::NonNull::dangling().as_ptr() };
+        ptr::null_mut()
+    }
+
+    unsafe extern "C" fn release(_: *mut OrtSessionOptions) {}
+
+    unsafe extern "C" fn setting(_: *mut OrtSessionOptions, _: c_int) -> State {
+        ptr::null_mut()
+    }
+
+    unsafe extern "C" fn intra(_: *mut OrtSessionOptions, threads: c_int) -> State {
+        note("intra", threads)
+    }
+
+    unsafe extern "C" fn inter(_: *mut OrtSessionOptions, threads: c_int) -> State {
+        note("inter", threads)
+    }
+
+    unsafe extern "C" fn share(_: *mut OrtSessionOptions) -> State {
+        note("shared", 0)
+    }
+
+    // The table of a library that only prepares sessions, and writes down how.
+    fn recording_api() -> Api {
+        const SLOT: usize = size_of::<unsafe extern "C" fn()>();
+        const { assert!(size_of::<Api>().is_multiple_of(SLOT)) };
+        let mut table = MaybeUninit::<Api>::uninit();
+        let slots = table.as_mut_ptr().cast::<unsafe extern "C" fn()>();
+        for slot in 0..size_of::<Api>() / SLOT {
+            // SAFETY: the table only has function pointers, and this place is inside of it.
+            unsafe { slots.add(slot).write(unexpected) };
+        }
+        // SAFETY: every slot has a function, and the ones that are called are replaced below.
+        let mut api = unsafe { table.assume_init() };
+        api.create_options_session = create;
+        api.release_options_session = release;
+        api.mode_execution = setting;
+        api.optimization = setting;
+        api.threads_intra_session = intra;
+        api.threads_inter_session = inter;
+        api.disable_threads_dedicated = share;
+        api
+    }
+
+    // A session of its own threads asks for them, and the other one for the shared ones.
+    #[test]
+    fn each_kind_of_session_asks_for_its_threads() {
+        let api = recording_api();
+        let dedicated = ThreadsSession::Dedicated(NonZeroU8::new(3).unwrap());
+        for (threads, expected) in [
+            (ThreadsSession::SharedItems, vec![("shared", 0)]),
+            (dedicated, vec![("intra", 3), ("inter", 1)]),
+        ] {
+            assert!(prepare_session(&api, threads).is_ok());
+            assert_eq!(ASKED.with_borrow_mut(mem::take), expected);
+        }
+    }
 
     #[test]
     fn environments_share_only_the_same_pool() {

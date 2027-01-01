@@ -44,24 +44,24 @@ fn mirror_loaded() -> Mirror {
 /// One event of each kind that the mirror treats in its own way.
 fn known_events() -> [Vec<u8>; 14] {
     let plain = |object, kind, detail| {
-        armed::input_event(&EventTest::accessible_object(
+        armed::event_bytes(&EventTest::accessible_object(
             object, "Object", kind, detail,
         ))
     };
     let current_status = |detail, active_state: i32| {
-        armed::input_event(
+        armed::event_bytes(
             &EventTest::accessible_object("/boton", "Object", "StateChanged", detail)
                 .with(active_state, ValueEvent::Integer(0)),
         )
     };
-    let property = |detail, input_value| {
-        armed::input_event(
+    let property = |detail, value| {
+        armed::event_bytes(
             &EventTest::accessible_object("/boton", "Object", "PropertyChange", detail)
-                .with(0, input_value),
+                .with(0, value),
         )
     };
     let children = |detail| {
-        armed::input_event(
+        armed::event_bytes(
             &EventTest::accessible_object("/marco", "Object", "ChildrenChanged", detail)
                 .with(0, ValueEvent::Reference(BUS, "/boton")),
         )

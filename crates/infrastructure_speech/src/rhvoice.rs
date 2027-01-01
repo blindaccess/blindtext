@@ -47,8 +47,8 @@ impl Rhvoice {
     }
 }
 
-fn path_of_data(file_path: &Path) -> Result<CString, ErrorEngineSpeech> {
-    text_of_data(file_path.to_str().ok_or(ErrorEngineSpeech::Configuration)?)
+fn path_of_data(folder: &Path) -> Result<CString, ErrorEngineSpeech> {
+    text_of_data(folder.to_str().ok_or(ErrorEngineSpeech::Configuration)?)
 }
 
 fn text_of_data(text: impl Into<Vec<u8>>) -> Result<CString, ErrorEngineSpeech> {

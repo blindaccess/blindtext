@@ -85,7 +85,7 @@ impl ControlAudio {
         if self.0.exhausted.load(Ordering::Acquire) {
             None
         } else {
-            let mark = self.0.generation.current_item();
+            let mark = self.0.generation.current();
             if self.0.exhausted.load(Ordering::Acquire) {
                 None
             } else {
@@ -96,7 +96,7 @@ impl ControlAudio {
 
     /// captures a mark to prepare a job of this session.
     #[must_use]
-    pub fn current_item(&self) -> Option<MarkAudio> {
+    pub fn current(&self) -> Option<MarkAudio> {
         self.generation_current().map(|generation| MarkAudio {
             current_status: Arc::clone(&self.0),
             generation,
@@ -261,7 +261,7 @@ mod test_suite {
     fn fragments_input_and_preserves_partial_data() {
         let (control, mut producer, mut processor) = create_stream_audio::<3>(3).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         assert_eq!(producer.author(&[1., 2., 3., 4., 5.]), Ok(5));
         let mut output_result = [0.; 2];
@@ -286,7 +286,7 @@ mod test_suite {
     fn full_queue_accepts_only_prefix() {
         let (control, mut producer, mut processor) = create_stream_audio::<2>(1).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         assert_eq!(producer.author(&[1., 2., 3.]), Ok(2));
         assert_eq!(producer.author(&[3.]), Ok(0));
@@ -307,7 +307,7 @@ mod test_suite {
     #[test]
     fn cutoff_discards_partial_and_queue_and_requires_new_work() {
         let (control, mut producer, mut processor) = create_stream_audio::<2>(3).unwrap();
-        let old_item = control.current_item().unwrap();
+        let old_item = control.current().unwrap();
         producer.prepare_generation(&old_item).unwrap();
         assert_eq!(producer.author(&[1., 2., 3., 4.]), Ok(4));
         let mut output_result = [0.; 1];
@@ -334,7 +334,7 @@ mod test_suite {
     fn shutdown_drains_and_empty_output_does_not_consume() {
         let (control, mut producer, mut processor) = create_stream_audio::<2>(1).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         producer.author(&[1.]).unwrap();
         drop(producer);
@@ -364,7 +364,7 @@ mod test_suite {
         ));
         let (control, mut producer, processor) = create_stream_audio::<2>(1).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         drop(processor);
         assert_eq!(
@@ -376,13 +376,13 @@ mod test_suite {
     fn marker_from_another_stream_is_invalid() {
         let (other_item, _, _) = create_stream_audio::<2>(1).unwrap();
         let (control, mut producer, _) = create_stream_audio::<2>(1).unwrap();
-        let mark_foreign = other_item.current_item().unwrap();
+        let mark_foreign = other_item.current().unwrap();
         assert!(!control.is_up_to_date(&mark_foreign));
-        let previous = control.current_item().unwrap();
+        let previous = control.current().unwrap();
         assert!(control.is_up_to_date(&previous));
-        let current_item = control.cut_off().unwrap();
+        let current = control.cut_off().unwrap();
         assert!(!control.is_up_to_date(&previous));
-        assert!(control.is_up_to_date(&current_item));
+        assert!(control.is_up_to_date(&current));
         assert_eq!(
             producer.prepare_generation(&mark_foreign),
             Err(ErrorStreamAudio::GenerationObsolete)
@@ -393,7 +393,7 @@ mod test_suite {
             Err(ErrorStreamAudio::GenerationObsolete)
         );
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
     }
 
@@ -403,7 +403,7 @@ mod test_suite {
         producer.cut_off().unwrap();
         let starting = control.generation_current();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         producer.cut_off().unwrap();
         let cut_operation = control.generation_current();
@@ -411,7 +411,7 @@ mod test_suite {
         producer.cut_off().unwrap();
         assert_eq!(control.generation_current(), cut_operation);
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         producer.cut_off().unwrap();
         assert_ne!(control.generation_current(), cut_operation);
@@ -426,7 +426,7 @@ mod test_suite {
             Err(ErrorStreamAudio::GenerationNoPrepared)
         );
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         for invalidates in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert_eq!(
@@ -447,7 +447,7 @@ mod test_suite {
     fn explicit_cutoff_supersedes_work_cutoff() {
         let (control, mut producer, _) = create_stream_audio::<2>(1).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         control.cut_off().unwrap();
         let later = control.generation_current();
@@ -459,7 +459,7 @@ mod test_suite {
     fn exhausted_state_mutes_and_port_cutoff_fails() {
         let (control, mut producer, mut processor) = create_stream_audio::<2>(1).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         producer.author(&[1.]).unwrap();
         control.0.exhausted.store(true, Ordering::Release);
@@ -481,7 +481,7 @@ mod test_suite {
     fn shared_cutoff_invalidates_pending_audio_and_preserves_error() {
         let (control, mut producer, mut processor) = create_stream_audio::<2>(1).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         producer.author(&[1., 2.]).unwrap();
 
@@ -510,7 +510,7 @@ mod test_suite {
     fn silence_with_unfinished_phrase_counts_as_subrun() {
         let (control, mut producer, mut processor) = create_stream_audio::<2>(3).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         assert_eq!(producer.author(&[1., 2., 3.]), Ok(3));
         let mut output_result = [0.; 5];
@@ -523,7 +523,7 @@ mod test_suite {
     fn silence_after_phrase_end_is_not_counted() {
         let (control, mut producer, mut processor) = create_stream_audio::<2>(3).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         assert_eq!(producer.author(&[1., 2., 3.]), Ok(3));
         producer.finish_phrase();
@@ -552,7 +552,7 @@ mod test_suite {
     fn requested_cutoff_does_not_count_as_subrun() {
         let (control, mut producer, mut processor) = create_stream_audio::<2>(3).unwrap();
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         assert_eq!(producer.author(&[1., 2.]), Ok(2));
         control.cut_off().unwrap();
@@ -564,7 +564,7 @@ mod test_suite {
     #[test]
     fn pipewire_boundary_discards_old_generation_and_fills_with_silence() {
         let (control, mut producer, mut processor) = create_stream_audio::<2>(3).unwrap();
-        let starting = control.current_item().unwrap();
+        let starting = control.current().unwrap();
         producer.prepare_generation(&starting).unwrap();
         assert_eq!(producer.author(&[1.0, 2.0, 3.0, 4.0]), Ok(4));
 

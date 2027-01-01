@@ -49,10 +49,10 @@ pub fn show_line(
 ) -> String {
     let messages = ConfigMessages::new(language);
     let object_name = key_name(keycode);
-    let input_value = text_value(read_items.preferences().input_value(keycode));
+    let value = text_value(read_items.preferences().value(keycode));
     match read_items.origin_state(keycode) {
-        Origin::FileRecord => messages.file_value(object_name, &input_value),
-        Origin::PerOmission => messages.default_value(object_name, &input_value),
+        Origin::FileRecord => messages.file_value(object_name, &value),
+        Origin::PerOmission => messages.default_value(object_name, &value),
     }
 }
 
@@ -61,7 +61,7 @@ pub fn show_line(
 pub fn list_line(language: SessionLanguage, keycode: PreferenceKey) -> String {
     let messages = SettingMessages(language);
     let object_name = key_name(keycode);
-    let omission = text_value(Preferences::default().input_value(keycode));
+    let omission = text_value(Preferences::default().value(keycode));
     match admitted_items(keycode) {
         AcceptedValues::ValueRange { minimum, greatest } => {
             messages.key_with_range(keycode, object_name, (minimum, greatest), &omission)

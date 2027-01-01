@@ -69,10 +69,8 @@ fn quantities_and_rejections_do_not_reserve_prepared_destination() {
 struct DestinationPartial<'a>(Cursor<&'a mut [u8]>);
 
 impl fmt::Write for DestinationPartial<'_> {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
-        self.0
-            .write_all(spoken_text.as_bytes())
-            .map_err(|_| fmt::Error)
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0.write_all(text.as_bytes()).map_err(|_| fmt::Error)
     }
 }
 
@@ -109,12 +107,12 @@ struct DestinationFragment {
 }
 
 impl fmt::Write for DestinationFragment {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
         if self.failures > 0 {
             self.writes_subsequent += 1;
             return Err(fmt::Error);
         }
-        if spoken_text == self.piece {
+        if text == self.piece {
             self.failures += 1;
             return Err(fmt::Error);
         }

@@ -1,21 +1,22 @@
 #!/usr/bin/python3
-"""Observador externo de eventos de foco en el bus de accesibilidad, con hora monotónica.
+"""External observer of the events of focus in the accessibility bus, with monotonic time.
 
-uso: observer-focus-atspi.py ARCHIVO
+usage: observer-focus-atspi.py FILE
 
-Escribe una línea por cada `object:state-changed:focused` con detalle 1 (objeto que gana el foco):
+Writes a line for each `object:state-changed:focused` with detail 1 (the object that gets the
+focus):
 
     evento n=N ns=NANOS remitente=:1.5 ruta=/org/a11y/atspi/accessible/12
 
-`ns` es `time.monotonic_ns()` (CLOCK_MONOTONIC, la misma hora que usa el grabador) tomada en la
-primera instrucción de la función que recibe la señal. No usa libatspi: se suscribe con Gio al bus
-de accesibilidad y llama a `RegisterEvent` del registro para que los toolkits emitan el evento,
-igual que cualquier lector. Tiempo después de cada evento (1,5 s, sin tocar el camino medido)
-pide el
-rol y el nombre del objeto y escribe `objeto n=N rol=... nombre=...`; sirve solo para agrupar.
+`ns` is `time.monotonic_ns()` (CLOCK_MONOTONIC, the same time as the recorder) taken in the first
+instruction of the function that receives the signal. It does not use libatspi: it subscribes with
+Gio to the accessibility bus and calls `RegisterEvent` of the registry so the toolkits emit the
+event, like any reader. Some time after each event (1.5 s, without touching the measured path) it
+asks for the role and the name of the object and writes `objeto n=N rol=... nombre=...`, which is
+only for grouping.
 
-Termina con SIGTERM o SIGINT. Escribe `listo` en la salida estándar cuando ya escucha.
-Solo para la sesión privada de pruebas. Ver docs/mediciones/2026-11-16-orca-foco.md.
+It ends on SIGTERM or SIGINT. It writes `listo` on the standard output when it already listens.
+Only for the private session of the tests. See docs/mediciones/2026-11-16-orca-foco.md.
 """
 
 from __future__ import annotations

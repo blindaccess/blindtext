@@ -27,6 +27,8 @@ files="$sddm_files $lightdm_files $reader_files"
 # The list of the ones that it did create, and who asked for them.
 list=$runtime/installed-files
 accounts=$runtime/accounts
+# The folders that it created, which are the only ones that it removes.
+noted=$runtime/created-folders
 
 # The copy that is not in its place yet, with a name that nobody else has.
 temporary=
@@ -50,6 +52,21 @@ installed_files() {
     # shellcheck disable=SC2086 # one line for each file
     [ ! -f "$root$unit" ] || printf '%s\n' $sddm_files
   fi
+}
+
+# Print the folders that an installation created. The ones from before have no note of them, so they are the ones of
+# its files.
+created_folders() { # INSTALLED_FILES
+  if [ -f "$root$noted" ]; then
+    cat -- "$root$noted"
+    return
+  fi
+  for file in $1; do
+    case $file in
+      "$theme"/*) echo "$theme" ;;
+      "$runtime"/*) echo "$runtime" ;;
+    esac
+  done | sort -u
 }
 
 # Tell whether a file is in a list. No program does it, so it cannot fail and look like a no: then a login screen
@@ -101,6 +118,7 @@ $(files_of_entries "$installed")"
   for file in $files; do
     ! is_listed "$file" "$installed" || removed="$removed $file"
   done
+  created=$(created_folders "$removed") || return 1
   for file in $removed; do
     rm -f -- "$root$file"
   done
@@ -110,7 +128,7 @@ $(files_of_entries "$installed")"
       return 1
     fi
   done
-  rm -f -- "$root$accounts" "$root$list"
+  rm -f -- "$root$accounts" "$root$list" "$root$noted"
   remove_folders
 }
 
@@ -157,11 +175,11 @@ asking_accounts() { # ACCOUNT
   printf '%s\n' "$1"
 }
 
-# Remove the folders of this installer that have nothing else.
+# Remove the folders that were created here and have nothing else.
 remove_folders() {
-  for folder in "$root$theme" "$root$runtime"; do
-    if [ -d "$folder" ]; then
-      rmdir -- "$folder" 2>/dev/null || echo "This folder has other files and stays: $folder" >&2
+  for folder in $created; do
+    if [ -d "$root$folder" ]; then
+      rmdir -- "$root$folder" 2>/dev/null || echo "This folder has other files and stays: $root$folder" >&2
     fi
   done
 }
@@ -169,7 +187,7 @@ remove_folders() {
 # Keep a copy of the installation that is there, which may be the one in use.
 save_previous() {
   previous=$(mktemp -d)
-  for file in $planned $accounts $list; do
+  for file in $planned $accounts $list $noted; do
     if is_there "$root$file"; then
       mkdir -p -- "$previous$(dirname -- "$file")"
       cp -P -p -- "$root$file" "$previous$file"
@@ -194,7 +212,7 @@ restore_previous() {
   for file in $entries; do
     ! is_listed "$file" "$planned_lines" || rm -f -- "$root$file" || return 1
   done
-  for file in $planned $accounts $list; do
+  for file in $planned $accounts $list $noted; do
     is_listed "$file" "$entry_lines" || put_back "$file" || return 1
   done
   for file in $entries; do
@@ -274,6 +292,14 @@ enable_reader() { # [READER_BINARY [ACCOUNT]]
     fi
   done
   asking=$(asking_accounts "${2:-computer}")
+  created=$(created_folders "$installed")
+  for file in $planned; do
+    folder=$(dirname -- "$file")
+    case $folder in
+      "$theme" | "$runtime") [ -d "$root$folder" ] || is_listed "$folder" "$created" || created="$created
+$folder" ;;
+    esac
+  done
   save_previous
   trap rollback EXIT
   trap 'exit 143' HUP INT TERM
@@ -283,6 +309,9 @@ enable_reader() { # [READER_BINARY [ACCOUNT]]
   # shellcheck disable=SC2086 # one line for each file
   printf '%s\n' $planned $installed | sort -u >"$previous/list"
   place 644 "$previous/list" "$list"
+  # shellcheck disable=SC2086 # one line for each folder
+  printf '%s\n' $created >"$previous/folders"
+  place 644 "$previous/folders" "$noted"
   place 755 "$binary" "$runtime/blindtext"
   place 755 "$directory/login-reader.sh" "$runtime/login-reader.sh"
   [ ! -d "$root/usr/share/sddm" ] || enable_sddm

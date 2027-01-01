@@ -131,7 +131,7 @@ fn select_reply(call: &MessageText<'_>) -> (ControlReply, Option<SessionOrder>) 
     let header = call.masthead();
     let fields = &header.data_fields;
     let Some(object) = fields
-        .file_path
+        .path
         .map(DirectoryPath::bytes)
         .and_then(ControlObject::at)
     else {
@@ -189,7 +189,7 @@ fn present_message(call: &MessageText<'_>) -> Option<SessionOrder> {
         return None;
     }
     let mut body = call.message_body();
-    let text = body.read_string().and_then(StringValue::spoken_text).ok()?;
+    let text = body.read_string().and_then(StringValue::text).ok()?;
     if body.remaining() != 0 || text.trim().is_empty() || text.len() > ORDERED_TEXT {
         return None;
     }

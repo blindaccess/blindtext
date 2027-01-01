@@ -37,12 +37,13 @@ mod linux {
         DirectoryPath, EndRequest, ErrorAuthenticationConnection, ErrorCable, ErrorConnection,
         ErrorLoop, Flags, IdentifierRequest, InputConnection, LoopDbus, MessageText,
         MethodSignature, ObjectDiagnostic, OrderBytes, Pickup, Reading, ReasonEnd, Reception,
-        RequestBus, ResponseReleaseName, ResponseRequestName, StringValue, TableRequests,
-        ThreadLoop, TypeMessage, TypeUnique, TypedProperty, WriterMessage, authenticate_connection,
-        classify_response, decode_change_owner, decode_response_empties, decode_response_get,
-        decode_response_get_all, decode_response_get_name_owner, decode_response_hello,
-        decode_response_introspect, decode_response_machine_id, decode_response_name_has_owner,
-        decode_response_ping, decode_response_release_name, decode_response_request_name,
+        RequestBus, RequestFinished, ResponseReleaseName, ResponseRequestName, StringValue,
+        TableRequests, ThreadLoop, TypeMessage, TypeUnique, TypedProperty, WriterMessage,
+        authenticate_connection, classify_response, decode_change_owner, decode_response_empties,
+        decode_response_get, decode_response_get_all, decode_response_get_name_owner,
+        decode_response_hello, decode_response_introspect, decode_response_machine_id,
+        decode_response_name_has_owner, decode_response_ping, decode_response_release_name,
+        decode_response_request_name,
     };
 
     type Outcome<T> = Result<T, Box<dyn Error>>;
@@ -68,13 +69,13 @@ mod linux {
 
     impl DirectoryPrivate {
         fn new() -> io::Result<Self> {
-            let file_path = std::env::temp_dir().join(format!(
+            let folder = std::env::temp_dir().join(format!(
                 "blindtext-bus-{}-{}",
                 std::process::id(),
                 COUNTER.fetch_add(1, Ordering::Relaxed)
             ));
-            DirBuilder::new().mode(0o700).create(&file_path)?;
-            Ok(Self(file_path))
+            DirBuilder::new().mode(0o700).create(&folder)?;
+            Ok(Self(folder))
         }
     }
 
@@ -593,7 +594,7 @@ mod linux {
         greet(&mut client)?;
         let accessible_object = ObjectDiagnostic {
             destination: Some("org.freedesktop.DBus"),
-            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
+            path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
         };
         let response =
             client.call(|b, serial| accessible_object.ping(b, OrderBytes::Small, serial))?;
@@ -625,7 +626,7 @@ mod linux {
             .masthead()
             .data_fields
             .name_error
-            .and_then(|object_name| object_name.spoken_text().ok())
+            .and_then(|object_name| object_name.text().ok())
             .unwrap_or("")
             .to_owned()
     }
@@ -643,6 +644,20 @@ mod linux {
         }
     }
 
+    /// Whether a request that ended well brought the answer to that request, which can be read.
+    fn is_answered(completed_record: &RequestFinished<'_>) -> bool {
+        completed_record.correspondence().is_ok_and(|answer| {
+            let serial = answer.masthead().data_fields.serial_response;
+            serial == Some(completed_record.identifier().serial())
+        })
+    }
+
+    /// The same, and the answer is the one of a ping.
+    fn is_ping_answered(completed_record: &RequestFinished<'_>) -> bool {
+        let answer = completed_record.correspondence();
+        is_answered(completed_record) && answer.is_ok_and(|it| decode_response_ping(&it).is_ok())
+    }
+
     /// Collects results, waiting for the loop's signal without sleeping in a loop, until it has at
     /// least `quantity`.
     fn gather(client: &mut ClientLoop, quantity: usize) -> Outcome<Vec<(u64, Reason)>> {
@@ -651,10 +666,14 @@ mod linux {
         while collected_items.len() < quantity {
             let pickup = client.gather(|completed_record| {
                 let correspondence = completed_record.correspondence().ok();
-                collected_items.push((
-                    completed_record.context(),
-                    reason_code(completed_record.end_point(), correspondence.as_ref()),
-                ));
+                let end_point = completed_record.end_point();
+                let reason = if end_point == EndRequest::Response && !is_answered(completed_record)
+                {
+                    Some("ilegible".to_owned())
+                } else {
+                    reason_code(end_point, correspondence.as_ref())
+                };
+                collected_items.push((completed_record.context(), reason));
             });
             if pickup.closed_item && collected_items.len() < quantity {
                 return Err(
@@ -728,7 +747,7 @@ mod linux {
     ) -> Outcome<IdentifierRequest> {
         let accessible_object = ObjectDiagnostic {
             destination: Some(destination),
-            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
+            path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
         };
         Ok(
             client.send_request(context, deadline, |buffer_data, serial| {
@@ -784,7 +803,7 @@ mod linux {
                     .data_fields
                     .sender
                     .ok_or("la llamada no trae remitente")?
-                    .spoken_text()?
+                    .text()?
                     .to_owned();
                 return Ok((correspondence.masthead().fixed.serial, sender));
             }
@@ -929,10 +948,7 @@ mod linux {
             .data_fields
             .name_error
             .ok_or("el bus tenía que rechazar el AddMatch sin saludar")?;
-        assert_eq!(
-            error.spoken_text()?,
-            "org.freedesktop.DBus.Error.AccessDenied"
-        );
+        assert_eq!(error.text()?, "org.freedesktop.DBus.Error.AccessDenied");
         Ok(())
     }
 
@@ -1012,7 +1028,7 @@ mod linux {
         greet(&mut client)?;
         let accessible_object = ObjectDiagnostic {
             destination: Some("org.freedesktop.DBus"),
-            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
+            path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
         };
         let mut buffer_data = [0_u8; 512];
         let mut delays = Vec::new();
@@ -1396,7 +1412,7 @@ mod linux {
         fn fill_window(&mut self, client: &mut ClientLoop, total: u64) -> Outcome<()> {
             let bus = ObjectDiagnostic {
                 destination: Some("org.freedesktop.DBus"),
-                file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
+                path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
             };
             while self.delivered_items < total {
                 let outcome = client.send_request(self.delivered_items, None, |buffer, serial| {
@@ -1418,7 +1434,9 @@ mod linux {
                     .ok()
                     .and_then(|position| self.seen_items.get_mut(position));
                 match (completed_record.end_point(), mark) {
-                    (EndRequest::Response, Some(mark)) => *mark = mark.saturating_add(1),
+                    (EndRequest::Response, Some(mark)) if is_ping_answered(completed_record) => {
+                        *mark = mark.saturating_add(1);
+                    }
                     _ => self.failed_items += 1,
                 }
             })
@@ -1478,7 +1496,7 @@ mod linux {
     ) -> Outcome<()> {
         let accessible_object = ObjectDiagnostic {
             destination: Some(destination),
-            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
+            path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
         };
         let mut buffer_data = [0_u8; 512];
         let bytes = accessible_object.ping(&mut buffer_data, OrderBytes::Small, serial)?;
@@ -1668,13 +1686,13 @@ mod linux {
         check_pipe(given.ok_or("el bus no entregó el descriptor")?, &mut reader)
     }
 
-    fn list_strings(input_value: Amount<'_>) -> Outcome<Vec<String>> {
-        let Amount::List(listing) = input_value else {
+    fn list_strings(amount: Amount<'_>) -> Outcome<Vec<String>> {
+        let Amount::List(listing) = amount else {
             return Err(io::Error::other("se esperaba una lista de cadenas").into());
         };
         listing
-            .map(|input_value| match input_value? {
-                Amount::StringValue(string) => Ok(string.spoken_text()?.to_owned()),
+            .map(|element| match element? {
+                Amount::StringValue(string) => Ok(string.text()?.to_owned()),
                 _ => Err(io::Error::other("se esperaba una cadena en la lista").into()),
             })
             .collect()
@@ -1684,16 +1702,16 @@ mod linux {
         let correspondence = MessageText::decode_message(bytes)?;
         let variant = decode_response_get(&correspondence)?;
         assert_eq!(variant.value_type().bytes(), b"b");
-        let Amount::Boolean(input_value) = variant.input_value()? else {
+        let Amount::Boolean(is_true) = variant.value()? else {
             return Err(io::Error::other("se esperaba una propiedad booleana").into());
         };
-        Ok(input_value)
+        Ok(is_true)
     }
 
     fn verify_properties_bus(client: &mut Client<'_>) -> Outcome<()> {
         let destination_bus = DestinationProperties {
             destination: "org.freedesktop.DBus",
-            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
+            path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
             interface: "org.freedesktop.DBus",
         };
         let response = client.call(|buffer, serial| {
@@ -1702,7 +1720,7 @@ mod linux {
         let correspondence = MessageText::decode_message(&response)?;
         let variant = decode_response_get(&correspondence)?;
         assert_eq!(variant.value_type().bytes(), b"as");
-        let functions = list_strings(variant.input_value()?)?;
+        let functions = list_strings(variant.value()?)?;
 
         let response = client
             .call(|buffer, serial| destination_bus.get_all(buffer, OrderBytes::Small, serial))?;
@@ -1725,8 +1743,8 @@ mod linux {
                 return Err(io::Error::other("respuesta de propiedades inválida").into());
             };
             if value.value_type().bytes() == b"as" {
-                let list = list_strings(value.input_value()?)?;
-                lists.push((name.spoken_text()?.to_owned(), list));
+                let list = list_strings(value.value()?)?;
+                lists.push((name.text()?.to_owned(), list));
             }
         }
         Ok(lists)
@@ -1751,7 +1769,7 @@ mod linux {
         verify_properties_bus(&mut client)?;
         let destination = DestinationProperties {
             destination: SERVICE,
-            file_path: DirectoryPath::new(PATH_SERVICE)?,
+            path: DirectoryPath::new(PATH_SERVICE)?,
             interface: SERVICE,
         };
         assert!(!is_active(&mut client, &destination)?);

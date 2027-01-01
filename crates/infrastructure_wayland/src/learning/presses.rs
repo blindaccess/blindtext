@@ -11,15 +11,15 @@ pub(super) struct Pressures {
 }
 
 impl Pressures {
-    pub(super) fn keep_running(&mut self, input_event: KeyEvent) -> Result<bool, CauseLearning> {
-        if input_event.source_code == 0 {
+    pub(super) fn keep_running(&mut self, key: KeyEvent) -> Result<bool, CauseLearning> {
+        if key.source_code == 0 {
             return Err(CauseLearning::CodeAbsent);
         }
         let existing_state = self
             .codes
             .iter()
-            .position(|source_code| *source_code == input_event.source_code);
-        if input_event.released_resource {
+            .position(|source_code| *source_code == key.source_code);
+        if key.released_resource {
             if let Some(item_index) = existing_state {
                 self.codes[item_index] = 0;
             }
@@ -32,7 +32,7 @@ impl Pressures {
         let Some(free) = free else {
             return Err(CauseLearning::CapacityPressures);
         };
-        *free = input_event.source_code;
+        *free = key.source_code;
         Ok(true)
     }
 

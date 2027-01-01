@@ -175,17 +175,15 @@ fn normalize_label(accessible_label: &str) -> Option<TextFixed<MAXIMUM_BYTES_LAN
     if accessible_label.len() > MAXIMUM_BYTES_LANGUAGE {
         return None;
     }
-    let mut spoken_text = TextFixed::new();
+    let mut language = TextFixed::new();
     for character in Language::new(accessible_label)
         .ok()?
         .accessible_label()
         .chars()
     {
-        spoken_text
-            .write_char(character.to_ascii_lowercase())
-            .ok()?;
+        language.write_char(character.to_ascii_lowercase()).ok()?;
     }
-    (spoken_text.as_str() != "und").then_some(spoken_text)
+    (language.as_str() != "und").then_some(language)
 }
 
 #[derive(Default, PartialEq)]

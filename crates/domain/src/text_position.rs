@@ -97,31 +97,28 @@ pub struct ChangeSelectionText {
 
 impl ChangeSelectionText {
     #[must_use]
-    pub fn between(previous: Option<RangeText>, current_item: Option<RangeText>) -> Self {
-        let (Some(previous), Some(current_item)) = (previous, current_item) else {
+    pub fn between(previous: Option<RangeText>, current: Option<RangeText>) -> Self {
+        let (Some(previous), Some(current)) = (previous, current) else {
             return Self {
-                addition_items: current_item.map_or(0, RangeText::sequence_length),
+                addition_items: current.map_or(0, RangeText::sequence_length),
                 withdrawn: previous.map_or(0, RangeText::sequence_length),
-                fragment_added: current_item,
+                fragment_added: current,
             };
         };
-        let beginning_common = previous.startup_state.max(current_item.startup_state);
-        let final_common = previous.end_point.min(current_item.end_point);
+        let beginning_common = previous.startup_state.max(current.startup_state);
+        let final_common = previous.end_point.min(current.end_point);
         let overlapping = final_common.saturating_sub(beginning_common);
-        let addition_items = current_item.sequence_length() - overlapping;
+        let addition_items = current.sequence_length() - overlapping;
         let withdrawn = previous.sequence_length() - overlapping;
         let fragment_added = match () {
             () if addition_items == 0 => None,
-            () if overlapping == 0 => Some(current_item),
-            () if current_item.startup_state == beginning_common => {
-                RangeText::new(final_common, current_item.end_point, current_item.end_point).ok()
+            () if overlapping == 0 => Some(current),
+            () if current.startup_state == beginning_common => {
+                RangeText::new(final_common, current.end_point, current.end_point).ok()
             }
-            () if current_item.end_point == final_common => RangeText::new(
-                current_item.startup_state,
-                beginning_common,
-                current_item.end_point,
-            )
-            .ok(),
+            () if current.end_point == final_common => {
+                RangeText::new(current.startup_state, beginning_common, current.end_point).ok()
+            }
             () => None,
         };
         Self {
@@ -186,10 +183,10 @@ mod test_suite {
 
     #[test]
     fn offsets_count_unicode_characters_not_bytes() {
-        let spoken_text = "aé🦀";
-        let sequence_length = spoken_text.chars().count();
+        let text = "aé🦀";
+        let sequence_length = text.chars().count();
         assert_eq!(sequence_length, 3);
-        assert_eq!(spoken_text.len(), 7);
+        assert_eq!(text.len(), 7);
         let range_extent = RangeText::new(1, 3, sequence_length).unwrap();
         assert_eq!(range_extent.sequence_length(), 2);
         assert_eq!(PositionCursor::new(3, sequence_length).unwrap().offset(), 3);

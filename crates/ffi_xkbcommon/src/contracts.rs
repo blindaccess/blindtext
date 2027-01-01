@@ -14,26 +14,26 @@ impl CodeXkb {
     ///
     /// # Errors
     /// Rejects codes below eight and the reserved sentinel `u32::MAX`.
-    pub fn new(input_value: u32) -> Result<Self, ErrorXkb> {
-        if input_value < 8 || input_value == u32::MAX {
-            return Err(ErrorXkb::CodeInvalid { input_value });
+    pub fn new(code: u32) -> Result<Self, ErrorXkb> {
+        if code < 8 || code == u32::MAX {
+            return Err(ErrorXkb::CodeInvalid { code });
         }
-        Ok(Self(input_value))
+        Ok(Self(code))
     }
 
     /// Converts only an evdev code; must not be applied to a D-Bus `KeyEvent`.
     ///
     /// # Errors
     /// Rejects the reserved zero code and values outside the keyboard evdev range.
-    pub fn from_evdev(input_value: u16) -> Result<Self, ErrorXkb> {
-        if !(1..=767).contains(&input_value) {
-            return Err(ErrorXkb::CodeEvdevInvalid { input_value });
+    pub fn from_evdev(code: u16) -> Result<Self, ErrorXkb> {
+        if !(1..=767).contains(&code) {
+            return Err(ErrorXkb::CodeEvdevInvalid { code });
         }
-        Ok(Self(u32::from(input_value) + 8))
+        Ok(Self(u32::from(code) + 8))
     }
 
     #[must_use]
-    pub const fn input_value(self) -> u32 {
+    pub const fn number(self) -> u32 {
         self.0
     }
 }
@@ -106,10 +106,10 @@ pub enum ErrorXkb {
     StateNoAvailable,
     #[error("xkb.grupo_invalido: {object_group}")]
     GroupInvalid { object_group: u32 },
-    #[error("xkb.codigo_invalido: {input_value}")]
-    CodeInvalid { input_value: u32 },
-    #[error("xkb.codigo_evdev_invalido: {input_value}")]
-    CodeEvdevInvalid { input_value: u16 },
+    #[error("xkb.codigo_invalido: {code}")]
+    CodeInvalid { code: u32 },
+    #[error("xkb.codigo_evdev_invalido: {code}")]
+    CodeEvdevInvalid { code: u16 },
     #[error("xkb.codigo_sin_definicion: {source_code}")]
     CodeWithoutDefinition { source_code: u32 },
     #[error("xkb.demasiados_simbolos: {quantity}")]

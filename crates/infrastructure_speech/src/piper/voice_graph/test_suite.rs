@@ -4,9 +4,9 @@ use super::new_pieces::speaker_tensor;
 use super::numbers::{
     GRAPH_INPUT, GRAPH_NODE, GRAPH_OUTPUT, GRAPH_TENSOR, MODEL_GRAPH, MODEL_IR, NODE_INPUT,
     NODE_NAME, NODE_OPERATION, NODE_OUTPUT, TENSOR_DIMENSION, TENSOR_EXTERNAL, TENSOR_NAME,
-    TENSOR_PLACE, VALUE_NAME,
+    TENSOR_PLACE, TENSOR_RAW, VALUE_NAME,
 };
-use super::wire::{put_bytes, put_integer};
+use super::wire::{Fields, Value, put_bytes, put_integer};
 use super::{ErrorVoiceGraph, Graph, split_voice};
 
 type NodeText<'a> = (&'a str, &'a str, &'a [&'a str], &'a str);
@@ -92,6 +92,24 @@ fn contents(file: &[u8]) -> [Vec<&str>; 4] {
     ]
 }
 
+// The numbers of every speaker that a part carries, read from its bytes.
+fn speakers_in(part: &[u8]) -> Vec<i64> {
+    let inside = |message: &[u8], wanted: u64| -> Vec<Vec<u8>> {
+        let fields = Fields::new(message).map(Option::unwrap);
+        let bytes = fields.filter_map(|field| match field.value {
+            Value::Bytes(bytes) if field.number == wanted => Some(bytes.to_vec()),
+            _ => None,
+        });
+        bytes.collect()
+    };
+    let graphs = inside(part, MODEL_GRAPH);
+    let tensors = graphs.iter().flat_map(|graph| inside(graph, GRAPH_TENSOR));
+    let speakers = tensors.filter(|tensor| inside(tensor, TENSOR_NAME) == [b"sid"]);
+    speakers
+        .map(|tensor| i64::from_le_bytes(inside(&tensor, TENSOR_RAW)[0][..].try_into().unwrap()))
+        .collect()
+}
+
 // Each part has only what it uses, and the speaker is inside both.
 #[test]
 fn a_voice_is_split_at_the_latent() {
@@ -158,6 +176,14 @@ fn a_speaker_that_the_model_cannot_choose_is_refused() {
         for alone in &alone {
             assert_eq!(split_voice(alone, speaker).is_ok(), speaker.is_none());
         }
+    }
+    // the number inside both parts is the one that was asked for, and it is there once
+    let mut usual = whole.clone();
+    put_bytes(&mut usual, MODEL_GRAPH, &speaker_tensor(7));
+    for (file, speaker) in [(&whole, 0), (&whole, 1), (&usual, 0), (&usual, 1)] {
+        let parts = split_voice(file, Some(speaker)).unwrap();
+        assert_eq!(speakers_in(&parts.encoder), [speaker]);
+        assert_eq!(speakers_in(&parts.decoder), [speaker]);
     }
     let decoder_of = |speaker| split_voice(&whole, Some(speaker)).map(|parts| parts.decoder);
     assert_eq!(decoder_of(1).ok(), decoder_of(1).ok());

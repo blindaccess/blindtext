@@ -12,14 +12,14 @@
 # does; see scripts/application-toolkit.py)
 #
 # The key is sent by `drive-keys.py` through the virtual keyboard's fifo, which records its
-# monotonic time in PREFIJO.teclas before sending it. The audio is taken by `recording-sink.py`
+# monotonic time in PREFIX.teclas before sending it. The audio is taken by `recording-sink.py`
 # (monotonic time of each cycle of PipeWire's null sink monitor plus the position of the frame). The
 # analysis is done by `scripts/analyze-external-measurement.py`.
 #
-# Usage: scripts/measure-external-focus.sh --sujeto blindtext|orca --salida PREFIJO [--eventos N]
+# Usage: scripts/measure-external-focus.sh --sujeto blindtext|orca --salida PREFIX [--eventos N]
 # [--escenario foco|eco|corte|flecha] [--intervalo-ms MS] [--tecleo-ms MS] [--tecla-corte HEX]
-# [--binario RUTA] [--aplicacion COMANDO] [--intervalo-teclas-ms MS] [--prefijo-atspi DIR]
-# [--prefijo-pipewire DIR] [--audio-spd pulse|pipewire] [--velocidad N] [--opciones "TEXTO"]
+# [--binario PATH] [--aplicacion COMMAND] [--intervalo-teclas-ms MS] [--prefijo-atspi DIR]
+# [--prefijo-pipewire DIR] [--audio-spd pulse|pipewire] [--velocidad N] [--opciones "TEXT"]
 # --tecleo-ms is the interval of the echo typing (83 by default, 12 per second) and --tecla-corte
 # the keysym of the cutting key (by default Control; with orca a letter is needed: Control and
 # Escape do not interrupt it). --aplicacion launches that command (with `sh -c`, within the
@@ -35,10 +35,10 @@
 # own: the one it uses is recorded). --opciones passes its value as is to `blindtext diagnostico
 # hablar-foco` (only with --sujeto blindtext).
 #
-# Files it leaves, with the given prefix: PREFIJO.eventos     focus observer PREFIJO.teclas
-# monotonic time of each key sent by the virtual keyboard PREFIJO.bloques     sink recorder
-# PREFIJO.interno     hablar-foco output (blindtext only): its internal marks PREFIJO.app
-# application output (only with --aplicacion) PREFIJO.notas       versions, speech-dispatcher
+# Files it leaves, with the given prefix: PREFIX.eventos     focus observer PREFIX.teclas
+# monotonic time of each key sent by the virtual keyboard PREFIX.bloques     sink recorder
+# PREFIX.interno     hablar-foco output (blindtext only): its internal marks PREFIX.app
+# application output (only with --aplicacion) PREFIX.notas       versions, speech-dispatcher
 # configuration, effective quantum, cpu, logs
 #
 # Steps: scripts/audio-null.sh starts the session bus and pipewire with its null sink; inside,
@@ -86,30 +86,30 @@ while [ "$#" -gt 0 ]; do
     --intervalo-teclas-ms) interval_keys=$2; shift 2 ;;
     --interno) internal=1; shift ;;
     --ayuda | -h) sed -n '2,40p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
-case "$subject" in blindtext | orca) ;; *) echo "error: --sujeto pide blindtext u orca" >&2; exit 2 ;; esac
-case "$scenario" in foco | eco | corte | flecha | tab) ;; *) echo "error: --escenario pide foco, eco, corte, flecha o tab" >&2; exit 2 ;; esac
-[ -n "$output_result" ] || { echo "error: falta --salida PREFIJO" >&2; exit 2; }
-case "$audio_spd" in pulse | pipewire) ;; *) echo "error: --audio-spd pide pulse o pipewire" >&2; exit 2 ;; esac
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
+case "$subject" in blindtext | orca) ;; *) echo "error: --sujeto needs blindtext or orca" >&2; exit 2 ;; esac
+case "$scenario" in foco | eco | corte | flecha | tab) ;; *) echo "error: --escenario needs foco, eco, corte, flecha or tab" >&2; exit 2 ;; esac
+[ -n "$output_result" ] || { echo "error: --salida PREFIX is missing" >&2; exit 2; }
+case "$audio_spd" in pulse | pipewire) ;; *) echo "error: --audio-spd needs pulse or pipewire" >&2; exit 2 ;; esac
 for number in "$events" "$interval_ms" "$interval_keys"; do
-  case "$number" in '' | *[!0-9]*) echo "error: número inválido: $number" >&2; exit 2 ;; esac
+  case "$number" in '' | *[!0-9]*) echo "error: invalid number: $number" >&2; exit 2 ;; esac
 done
 if [ "$subject" = blindtext ]; then
   [ -n "$binary" ] || binary="$directory_script/../target/release/blindtext"
-  [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
+  [ -x "$binary" ] || { echo "error: the program $binary is missing; build it first" >&2; exit 2; }
   binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 else
-  [ -x "$prefix_atspi/bin/orca" ] || { echo "error: falta orca en $prefix_atspi/bin" >&2; exit 2; }
+  [ -x "$prefix_atspi/bin/orca" ] || { echo "error: orca is missing in $prefix_atspi/bin" >&2; exit 2; }
 fi
 mkdir -p "$(dirname -- "$output_result")" || exit 2
 output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
 
 if [ "$internal" -eq 0 ]; then
-  [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: falta el prefijo de pipewire $prefix_pipewire" >&2; exit 2; }
+  [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: the pipewire prefix $prefix_pipewire is missing" >&2; exit 2; }
   PATH="$prefix_pipewire/bin:$PATH"
   LD_LIBRARY_PATH="$prefix_pipewire/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   SPA_PLUGIN_DIR="$prefix_pipewire/lib/spa-0.2"
@@ -177,7 +177,7 @@ setsid wireplumber >"$XDG_RUNTIME_DIR/wireplumber.log" 2>&1 &
 groups="$groups $!"
 wait_period=0
 until pw-metadata -n default 2>/dev/null | grep -q 'default.audio.sink'; do
-  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber no fijó el sumidero por omisión" >&2; exit 1; }
+  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber did not set the default sink" >&2; exit 1; }
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
@@ -188,7 +188,7 @@ if [ "$subject" = orca ] && [ "$audio_spd" = pulse ]; then
   wait_file /dev/null x 0 2>/dev/null
   wait_period=0
   until [ -S "$XDG_RUNTIME_DIR/pulse/native" ]; do
-    [ "$wait_period" -lt 100 ] || { echo "error: pipewire-pulse no abrió su socket" >&2; exit 1; }
+    [ "$wait_period" -lt 100 ] || { echo "error: pipewire-pulse did not open its socket" >&2; exit 1; }
     sleep 0.1
     wait_period=$((wait_period + 1))
   done
@@ -201,7 +201,7 @@ while [ ! -S "$XDG_RUNTIME_DIR/wayland-0" ] && [ "$wait_period" -lt 200 ]; do
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
-[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell no abrió wayland-0" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell did not open wayland-0" >&2; exit 1; }
 export WAYLAND_DISPLAY=wayland-0
 sleep 3
 
@@ -214,7 +214,7 @@ setsid python3 "$directory_script/gnome-virtual-keyboard.py" >"$XDG_RUNTIME_DIR/
 keyboard=$!
 groups="$groups $keyboard"
 wait_file "$XDG_RUNTIME_DIR/teclado-virtual.log" '^listo' 400 || {
-  echo "error: no se pudo abrir el teclado virtual" >&2
+  echo "error: the virtual keyboard could not be opened" >&2
   cat "$XDG_RUNTIME_DIR/teclado-virtual.log" >&2
   exit 1
 }
@@ -222,11 +222,11 @@ wait_file "$XDG_RUNTIME_DIR/teclado-virtual.log" '^listo' 400 || {
 # sink monitor recorder
 : >"$XDG_RUNTIME_DIR/grabador.out"
 setsid python3 "$directory_script/recording-sink.py" "$output_result.bloques" --tramos "$output_result.tramos" \
-  --crudo "$output_result.pcm" --silencio-ms 1 >"$XDG_RUNTIME_DIR/grabador.out" 2>"$XDG_RUNTIME_DIR/grabador.err" &
+  --crudo "$output_result.pcm" --silencio-ms 1 --cierre-estricto >"$XDG_RUNTIME_DIR/grabador.out" 2>"$XDG_RUNTIME_DIR/grabador.err" &
 recorder=$!
 groups="$groups $recorder"
 wait_file "$XDG_RUNTIME_DIR/grabador.out" '^listo' 150 || {
-  echo "error: el grabador no recibió audio del sumidero" >&2
+  echo "error: the recorder got no audio from the sink" >&2
   cat "$XDG_RUNTIME_DIR/grabador.err" >&2
   exit 1
 }
@@ -236,7 +236,7 @@ setsid python3 "$directory_script/observer-focus-atspi.py" "$output_result.event
 observer=$!
 groups="$groups $observer"
 wait_file "$XDG_RUNTIME_DIR/observador.out" '^listo' 100 || {
-  echo "error: el observador no quedó listo" >&2
+  echo "error: the observer was not ready" >&2
   cat "$XDG_RUNTIME_DIR/observador.err" >&2
   exit 1
 }
@@ -250,7 +250,7 @@ if [ "$subject" = blindtext ]; then
   screen_reader=$!
   groups="$groups $screen_reader"
   wait_file "$output_result.interno" '^listo:' 300 || {
-    echo "error: hablar-foco no estuvo listo en 30 segundos" >&2
+    echo "error: hablar-foco was not ready in 30 seconds" >&2
     cat "$output_result.errores" >&2
     exit 1
   }
@@ -261,7 +261,7 @@ else
   cp /etc/speech-dispatcher/speechd.conf "$configuration/speechd.conf"
   {
     echo
-    echo '# --- sobreescrituras de scripts/measure-external-focus.sh'
+    echo '# --- overrides of scripts/measure-external-focus.sh'
     echo "AudioOutputMethod \"$audio_spd\""
     echo 'DefaultModule espeak-ng'
     echo 'DisableAutoSpawn'
@@ -276,7 +276,7 @@ else
   groups="$groups $dispatcher"
   wait_period=0
   until [ -S "$XDG_RUNTIME_DIR/speech-dispatcher/speechd.sock" ]; do
-    [ "$wait_period" -lt 100 ] || { echo "error: speech-dispatcher no abrió su socket" >&2; cat "$XDG_RUNTIME_DIR/speech-dispatcher.out" >&2; exit 1; }
+    [ "$wait_period" -lt 100 ] || { echo "error: speech-dispatcher did not open its socket" >&2; cat "$XDG_RUNTIME_DIR/speech-dispatcher.out" >&2; exit 1; }
     sleep 0.1
     wait_period=$((wait_period + 1))
   done
@@ -293,9 +293,9 @@ else
   wait_period=0
   # Orca is ready when its greeting opens a playback stream in PipeWire.
   until pw-cli ls Node 2>/dev/null | grep -q 'media.class = "Stream/Output/Audio"'; do
-    kill -0 "$screen_reader" 2>/dev/null || { echo "error: orca terminó al arrancar" >&2; cat "$XDG_RUNTIME_DIR/orca.log" >&2; exit 1; }
+    kill -0 "$screen_reader" 2>/dev/null || { echo "error: orca ended when it started" >&2; cat "$XDG_RUNTIME_DIR/orca.log" >&2; exit 1; }
     [ "$wait_period" -lt 300 ] || {
-      echo "error: orca no quedó listo en 30 segundos" >&2
+      echo "error: orca was not ready in 30 seconds" >&2
       cat "$XDG_RUNTIME_DIR/orca.log" >&2
       ls -la "$XDG_RUNTIME_DIR/speech-dispatcher" >&2
       cat "$XDG_RUNTIME_DIR/speech-dispatcher.out" "$XDG_RUNTIME_DIR"/spd-log/*.log >&2 2>/dev/null
@@ -354,17 +354,26 @@ case "$scenario" in
     environment_app="SIN_TEXTO=1 INTERVALO_MS=$interval_ms ESCENARIO=lista"
     ;;
   tab)
-    [ -n "$application_command" ] || { echo "error: el escenario tab pide --aplicacion" >&2; exit 2; }
+    [ -n "$application_command" ] || { echo "error: the tab scenario needs --aplicacion" >&2; exit 2; }
     seconds=$(( events * interval_keys / 1000 + 14 ))
     environment_app="SIN_TEXTO=1 INTERVALO_MS=$interval_ms"
     ;;
 esac
+# The time when the application ends goes to a file, in the clock of the keys. What timeout tells goes to
+# another one, because the application may run a timeout of its own.
+application_end="$XDG_RUNTIME_DIR/aplicacion.fin"
+application_limit="$XDG_RUNTIME_DIR/aplicacion.plazo"
+# shellcheck disable=SC2016 # the shell of the application expands it
+run_application='end=$1 told=$2 limit=$3; shift 3
+  timeout -v -k 5 "$limit" sh -c '"'"'exec "$@" 2>&3 3>&-'"'"' sh "$@" 3>&2 2>"$told"; status=$?
+  python3 -c "import time; print(time.monotonic_ns())" >"$end"; echo "salida: $status"; exit "$status"'
 # shellcheck disable=SC2086 # the application's environment is split by words on purpose
 if [ -n "$application_command" ]; then
-  # the application output goes to PREFIJO.app, with its exit code at the end.
-  setsid sh -c 'timeout -k 5 "$1" sh -c "$2"; status=$?; echo "salida: $status"; exit "$status"' sh "$seconds" "$application_command" >"$output_result.app" 2>&1 &
+  # the application output goes to PREFIX.app, with its exit code at the end.
+  setsid sh -c "$run_application" sh "$application_end" "$application_limit" "$seconds" sh -c "$application_command" >"$output_result.app" 2>&1 &
 else
-  env $environment_app setsid timeout -k 5 "$seconds" python3 "$directory_script/test-application-gtk.py" 4 "$seconds" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
+  env $environment_app setsid sh -c "$run_application" sh "$application_end" "$application_limit" "$seconds" \
+    python3 "$directory_script/test-application-gtk.py" 4 "$seconds" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
 fi
 application_layer=$!
 groups="$groups $application_layer"
@@ -395,7 +404,7 @@ sleep 8
 {
   echo "--- pw-metadata settings"
   pw-metadata -n settings 2>&1
-  echo "--- nodos de audio (pw-dump): nombre, clase, cuanto y latencia"
+  echo "--- audio nodes (pw-dump): name, class, quantum and latency"
   pw-dump 2>/dev/null | python3 -c '
 import json, sys
 for o in json.load(sys.stdin):
@@ -407,7 +416,7 @@ for o in json.load(sys.stdin):
               "quantum=" + str(p.get("clock.quantum-limit", "")), "rate=" + str(p.get("audio.rate", "")),
               "app=" + str(p.get("application.name", "")))
 '
-  echo "--- parametros de los flujos (formato)"
+  echo "--- parameters of the streams (format)"
   pw-cli ls Node 2>/dev/null | grep -E "node.name|node.latency|media.class" | head -60
 } >>"$notes" 2>&1
 
@@ -421,14 +430,29 @@ if [ -n "$cpu_ticks" ] && [ -n "$ticks_start" ]; then
   echo "cpu_lector: ticks=$((cpu_ticks - ticks_start)) segundos=$(LC_ALL=C awk -v i="$start_series" 'NR == 1 { printf "%.1f", $1 - i }' /proc/uptime) clk_tck=$(getconf CLK_TCK)" >>"$notes"
 fi
 current_status=0
-# Every key that was asked for has been sent. The window is changed with keys that are not orders.
+# The compositor took every key that was asked for. The ones that change the window are not confirmed.
 if [ -n "$driver" ]; then
-  wait_child "$driver" 50 "el conductor de teclas" ||
-    { echo "error: falló el conductor de teclas" >&2; cat "$XDG_RUNTIME_DIR/conductor.log" >&2; current_status=1; }
-  sent_pattern='^orden '
-  [ "$scenario" != eco ] || sent_pattern='^tecla .*simbolo=\(9[7-9]\|1[01][0-9]\|12[0-2]\)$'
-  sent=$(grep -c "$sent_pattern" "$output_result.teclas")
-  [ "$sent" -ge "$events" ] || { echo "error: se mandaron $sent teclas de $events" >&2; current_status=1; }
+  wait_child "$driver" 50 "the driver of the keys" ||
+    { echo "error: the driver of the keys failed" >&2; cat "$XDG_RUNTIME_DIR/conductor.log" >&2; current_status=1; }
+  sent=$(grep -c '^confirmada ' "$output_result.teclas")
+  [ "$sent" -ge "$events" ] || { echo "error: $sent keys of $events were sent" >&2; current_status=1; }
+  # A key without the application went to the desktop, and nothing of this series answered it.
+  # The analysis only takes the keys of the scenario, with the symbol that they have to have.
+  asked_key=
+  [ "$scenario" != corte ] || asked_key=$key_cutoff
+  recognized=$(python3 - "$directory_script/analyze-external-measurement.py" "$output_result.teclas" "$scenario" "$asked_key" <<'PY'
+import runpy
+import sys
+
+read_keys = runpy.run_path(sys.argv[1])["read_keys"]
+print(len(read_keys(*sys.argv[2:])))
+PY
+  ) || current_status=1
+  [ "${recognized:-0}" -ge "$events" ] ||
+    { echo "error: the analysis recognizes ${recognized:-0} keys of $events" >&2; current_status=1; }
+  last_key=$(sed -n 's/^confirmada ns=\([0-9]*\) .*/\1/p' "$output_result.teclas" | tail -1)
+  [ "${last_key:-0}" -lt "$(cat "$application_end")" ] ||
+    { echo "error: the application ended before the last key" >&2; current_status=1; }
 fi
 if [ "$subject" = blindtext ]; then
   # The exit shortcut is left out of the scenario keys. A normal shutdown dumps marks.
@@ -440,24 +464,24 @@ if [ "$subject" = blindtext ]; then
       sleep 0.5
     done
   fi
-  close_child "$screen_reader" 100 "el lector" || current_status=1
+  close_child "$screen_reader" 100 "the reader" || current_status=1
   [ "$child_status" -eq 0 ] || [ "$current_status" -ne 0 ] || current_status=$child_status
 fi
 if [ "$subject" = orca ]; then
-  kill -0 "$screen_reader" 2>/dev/null || { echo "error: orca terminó antes que el escenario" >&2; current_status=1; }
+  kill -0 "$screen_reader" 2>/dev/null || { echo "error: orca ended before the scenario" >&2; current_status=1; }
   {
     echo "--- orca"
     "$prefix_atspi/bin/orca" --version 2>&1 | head -1
     echo "--- speech-dispatcher"
     speech-dispatcher --version 2>&1 | head -1
-    echo "AudioOutputMethod: $audio_spd (config en $XDG_CONFIG_HOME/speech-dispatcher/speechd.conf)"
+    echo "AudioOutputMethod: $audio_spd (config in $XDG_CONFIG_HOME/speech-dispatcher/speechd.conf)"
     grep -v '^#' "$XDG_CONFIG_HOME/speech-dispatcher/speechd.conf" | grep -v '^$' | grep -E 'DefaultRate|DefaultModule|AudioOutputMethod|AudioPulseMinLength|DefaultPitch|DefaultVolume|DefaultLanguage'
     grep -v '^#' /etc/speech-dispatcher/modules/espeak-ng.conf | grep -v '^$'
-    echo "--- registro de speech-dispatcher (final)"
+    echo "--- log of speech-dispatcher (end)"
     tail -25 "$XDG_RUNTIME_DIR"/spd-log/speech-dispatcher.log 2>/dev/null
     echo "--- orca.log (final)"
     tail -15 "$XDG_RUNTIME_DIR/orca.log"
-    echo "--- configuración de orca para voz"
+    echo "--- speech settings of orca"
     grep -rh -E '"(rate|family|established|speechServerFactory|speechServerInfo|enableSpeech|verbalizePunctuationStyle|speakProgressBarUpdates)"' "$XDG_DATA_HOME/orca/" 2>/dev/null | head
   } >>"$notes" 2>&1
 else
@@ -472,11 +496,12 @@ for registration in gnome-shell gtk4 wireplumber grabador.err observador.err; do
 done
 # orderly shutdown of the two observers so they write their summary.
 for watcher in "$recorder" "$observer"; do
-  end_child "$watcher" 100 || { echo "error: un observador de la serie falló al cerrar" >&2; current_status=1; }
+  end_child "$watcher" 100 || { echo "error: an observer of the series failed when it closed" >&2; current_status=1; }
 done
-# The application ends by its own time limit, or well.
+# The application ends by the time limit of this bench, which timeout tells, or well.
+[ "$application_status" -ne 124 ] || ! grep -q '^timeout: .*TERM' "$application_limit" || application_status=0
 case "$application_status" in
-  0 | 124) ;;
-  *) echo "error: la aplicación terminó con $application_status" >&2; current_status=1 ;;
+  0) ;;
+  *) echo "error: the application ended with $application_status" >&2; current_status=1 ;;
 esac
 exit "$current_status"

@@ -267,10 +267,10 @@ fn verify_guid(
     let encoded = client
         .guid()
         .ok_or(ErrorAuthenticationConnection::GuidInvalid)?;
-    let spoken_text =
+    let guid =
         std::str::from_utf8(encoded).map_err(|_| ErrorAuthenticationConnection::GuidInvalid)?;
     let delivered_value =
-        decode_guid(spoken_text).map_err(|_| ErrorAuthenticationConnection::GuidInvalid)?;
+        decode_guid(guid).map_err(|_| ErrorAuthenticationConnection::GuidInvalid)?;
     if delivered_value == anticipated {
         Ok(())
     } else {

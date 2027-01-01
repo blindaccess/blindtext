@@ -104,6 +104,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.environ["BLINDTEXT_SCRIPTS"])
 driver = import_module("drive-text")
+STEPS = []
 
 
 # Open the spelling dialog on a synthetic typo and return to the draft.
@@ -143,13 +144,16 @@ def check_spelling(fifo):
         driver.wait_until_ready(400)
     # Select the last line of the unsent draft.
     driver.wait_until_ready(1200)
+    driver.note(STEPS[0], "select-draft")
     for order in ("pulsar FFE1", "tecla FF50", "soltar FFE1"):
         driver.transmit_message(fifo, order)
     driver.wait_until_ready(1000)
     with (folder.parent / "reply.txt").open("w") as stream:
         subprocess.run([sys.executable, folder / "selection.py"], stdout=stream, timeout=12, check=True)
+    driver.note(STEPS[0], "ask-selection")
     driver.with_reader(fifo, 0x73)
     driver.wait_until_ready(1200)
+    driver.note(STEPS[0], "after-selection")
     driver.with_reader(fifo, driver.KEY_Q)
 
 
@@ -194,6 +198,7 @@ def select_many_times(fifo):
 
 # Ask for focus after each navigation step.
 def steps(fifo, output, _interval_ms):
+    STEPS.append(output)
     driver.wait_until_ready(10000)
     if Path(__file__).with_name("window").exists():
         return open_spelling_window(fifo)
@@ -218,11 +223,14 @@ def steps(fifo, output, _interval_ms):
         driver.wait_until_ready(650)
     if Path(__file__).with_name("selection").exists():
         return select_many_times(fifo)
+    driver.note(STEPS[0], "select-draft")
     for order in ("pulsar FFE1", "tecla FF50", "soltar FFE1"):
         driver.transmit_message(fifo, order)
     driver.wait_until_ready(1200)
+    driver.note(STEPS[0], "ask-selection")
     driver.with_reader(fifo, 0x73)
     driver.wait_until_ready(1800)
+    driver.note(STEPS[0], "after-selection")
     # Observe the selection only after the reader has spoken.
 
     folder = Path(__file__).parent
@@ -364,6 +372,8 @@ if [[ -e "$lab/selection" ]]; then
     python3 -I "$root/scripts/acceptance/lib/judge.py" mail-selection "$BLINDTEXT_REGISTRAR_DICHOS"
     exit
 fi
+# The selection is said when it is made, and again when it is asked for.
+python3 -I "$root/scripts/acceptance/lib/judge.py" mail-asked-selection "$BLINDTEXT_REGISTRAR_DICHOS" "$output/run"
 if [[ -e "$lab/spelling" ]]; then
     expected=helllo
     if [[ -e "$lab/replace" ]]; then

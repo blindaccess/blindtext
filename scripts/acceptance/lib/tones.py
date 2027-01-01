@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import sys
 from array import array
 from pathlib import Path
@@ -9,6 +10,16 @@ from pathlib import Path
 SAMPLE_RATE = 48_000
 WINDOW = 240
 MINIMUM_WINDOWS = 8
+
+
+# Tell whether almost all the energy of a window is in one frequency. The third harmonic also
+# repeats the period and inverts the half-period.
+def is_at(samples: array[float], start: int, period: int, energy: float) -> bool:
+    turn = 2 * math.pi / period
+    window = list(enumerate(samples[start : start + WINDOW]))
+    sine = sum(value * math.sin(turn * index) for index, value in window)
+    cosine = sum(value * math.cos(turn * index) for index, value in window)
+    return 2 * (sine**2 + cosine**2) / WINDOW > energy * 0.9
 
 
 # Recognize a wave when it repeats the period and inverts the half-period.
@@ -23,7 +34,7 @@ def has_period(samples: array[float], start: int, period: int) -> bool:
         return False
     half = period // 2
     reverse_error = sum((samples[index] + samples[index - half]) ** 2 for index in span)
-    return reverse_error < energy * 0.015
+    return reverse_error < energy * 0.015 and is_at(samples, start, period, energy)
 
 
 # Join the consecutive windows of each tone and leave the short stretches.

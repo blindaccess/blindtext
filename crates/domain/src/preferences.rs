@@ -38,15 +38,15 @@ impl VoicePath {
     ///
     /// [`ErrorPreference::PathInvalidates`] if it is empty, does not start with `/`, carries a NUL,
     /// or exceeds [`VoicePath::MAXIMUM`].
-    pub fn new(input_value: &str) -> Result<Self, ErrorPreference> {
-        if input_value.is_empty()
-            || input_value.len() > Self::MAXIMUM
-            || !input_value.starts_with('/')
-            || input_value.contains('\0')
+    pub fn new(path: &str) -> Result<Self, ErrorPreference> {
+        if path.is_empty()
+            || path.len() > Self::MAXIMUM
+            || !path.starts_with('/')
+            || path.contains('\0')
         {
             return Err(ErrorPreference::PathInvalidates);
         }
-        Ok(Self(input_value.to_owned()))
+        Ok(Self(path.to_owned()))
     }
 
     /// the path as text.
@@ -334,8 +334,8 @@ impl Preferences {
     }
 
     /// replaces the value of its key.
-    pub const fn put(&mut self, input_value: PreferenceValue) {
-        match input_value {
+    pub const fn put(&mut self, preference: PreferenceValue) {
+        match preference {
             PreferenceValue::PauseMaximum(pause) => self.pause_maximum = pause,
             PreferenceValue::PauseFinal(pause) => self.pause_final = pause,
             PreferenceValue::Echo(operation_mode) => self.reverberation = operation_mode,
@@ -357,7 +357,7 @@ impl Preferences {
 
     /// the current value of a key.
     #[must_use]
-    pub const fn input_value(&self, keycode: PreferenceKey) -> PreferenceValue {
+    pub const fn value(&self, keycode: PreferenceKey) -> PreferenceValue {
         match keycode {
             PreferenceKey::PauseMaximum => PreferenceValue::PauseMaximum(self.pause_maximum),
             PreferenceKey::PauseFinal => PreferenceValue::PauseFinal(self.pause_final),
@@ -423,13 +423,10 @@ mod test_suite {
     #[test]
     fn set_changes_only_its_key() {
         let mut preferences = Preferences::default();
-        let input_value = PreferenceValue::PauseMaximum(PauseMaximum::new(80).unwrap());
-        preferences.put(input_value);
-        assert_eq!(
-            preferences.input_value(PreferenceKey::PauseMaximum),
-            input_value
-        );
-        assert_eq!(input_value.keycode(), PreferenceKey::PauseMaximum);
+        let pause = PreferenceValue::PauseMaximum(PauseMaximum::new(80).unwrap());
+        preferences.put(pause);
+        assert_eq!(preferences.value(PreferenceKey::PauseMaximum), pause);
+        assert_eq!(pause.keycode(), PreferenceKey::PauseMaximum);
         assert_eq!(preferences.reverberation, EchoMode::ConfirmedItem);
         assert_eq!(preferences.pause_final.ms(), 0);
     }
@@ -437,13 +434,10 @@ mod test_suite {
     #[test]
     fn reader_key_can_be_set_and_read() {
         let mut preferences = Preferences::default();
-        let input_value = PreferenceValue::ReaderKey(ReaderKey::LockUppercase);
-        preferences.put(input_value);
-        assert_eq!(
-            preferences.input_value(PreferenceKey::ReaderKey),
-            input_value
-        );
-        assert_eq!(input_value.keycode(), PreferenceKey::ReaderKey);
+        let reader_key = PreferenceValue::ReaderKey(ReaderKey::LockUppercase);
+        preferences.put(reader_key);
+        assert_eq!(preferences.value(PreferenceKey::ReaderKey), reader_key);
+        assert_eq!(reader_key.keycode(), PreferenceKey::ReaderKey);
         assert_eq!(preferences.reverberation, EchoMode::ConfirmedItem);
     }
 
@@ -473,7 +467,7 @@ mod test_suite {
         assert_eq!(preferences.capitals, StyleUppercase::Nothing);
         preferences.put(PreferenceValue::Capitals(StyleUppercase::Tone));
         assert_eq!(
-            preferences.input_value(PreferenceKey::Capitals),
+            preferences.value(PreferenceKey::Capitals),
             PreferenceValue::Capitals(StyleUppercase::Tone)
         );
     }
@@ -481,23 +475,20 @@ mod test_suite {
     #[test]
     fn sets_and_reads_voice() {
         let mut preferences = Preferences::default();
-        let input_value = PreferenceValue::Speech(VoiceValue::Engine(ReaderVoice::Daniela));
-        preferences.put(input_value);
+        let voice = PreferenceValue::Speech(VoiceValue::Engine(ReaderVoice::Daniela));
+        preferences.put(voice);
         assert_eq!(
-            preferences.input_value(PreferenceKey::Speech(VoiceKey::Engine)),
-            input_value
+            preferences.value(PreferenceKey::Speech(VoiceKey::Engine)),
+            voice
         );
-        assert_eq!(
-            input_value.keycode(),
-            PreferenceKey::Speech(VoiceKey::Engine)
-        );
+        assert_eq!(voice.keycode(), PreferenceKey::Speech(VoiceKey::Engine));
         assert_eq!(preferences.reverberation, EchoMode::ConfirmedItem);
     }
 
     #[test]
     fn speech_path_exists_only_when_validated() {
         assert_eq!(
-            VoicePath::new("/opt/voz").map(|file_path| file_path.as_text().to_owned()),
+            VoicePath::new("/opt/voz").map(|folder| folder.as_text().to_owned()),
             Ok("/opt/voz".to_owned())
         );
         for invalidates in ["", "opt/voz", "./voz", "/opt/voz\0"] {

@@ -28,7 +28,7 @@ impl ErrorRemoteShortcuts {
             .name_error
             .ok_or(ErrorUpdateShortcuts::Cable(ErrorCable::NameErrorInvalid))?;
         validate_name_error(string.bytes()).map_err(ErrorUpdateShortcuts::Cable)?;
-        let object_name = string.spoken_text().map_err(ErrorUpdateShortcuts::Cable)?;
+        let object_name = string.text().map_err(ErrorUpdateShortcuts::Cable)?;
         let mut value_copy = [0_u8; 255];
         let length = object_name.len();
         let destination = value_copy

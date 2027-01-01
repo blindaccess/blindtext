@@ -51,11 +51,11 @@ impl PresentHelpKeyboard {
         let language = of_value(user_profile.language.accessible_label())
             .ok_or(KeyboardHelpError::LanguageNoAvailable)?;
         validate_name(announcement).map_err(|()| KeyboardHelpError::NameInvalid)?;
-        let mut spoken_text = BoundedText::new(space);
-        write_announcement(announcement, language, &mut spoken_text)
+        let mut phrase = BoundedText::new(space);
+        write_announcement(announcement, language, &mut phrase)
             .map_err(|_| KeyboardHelpError::CapacityInsufficient)?;
         // Write only appends complete UTF-8 strings: it does not present truncated prefixes.
-        let announcement = std::str::from_utf8(&spoken_text.space[..spoken_text.used])
+        let announcement = std::str::from_utf8(&phrase.space[..phrase.used])
             .map_err(|_| KeyboardHelpError::CapacityInsufficient)?;
         voice
             .launch(announcement, Priority::Enqueue)

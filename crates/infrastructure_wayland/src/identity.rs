@@ -132,13 +132,13 @@ fn check_owner(procedure: &File, uid: u32) -> Result<(), ErrorIdentityCompositor
 fn find_program(procedure: &File) -> Result<(Option<File>, File, bool), ErrorIdentityCompositor> {
     match open_executable(procedure) {
         Ok(runnable) => {
-            let (file_path, allowed_item) = find_allowed(&runnable)?;
-            Ok((Some(runnable), allowed_item, file_path == EXPLICIT_CHORDS))
+            let (program, allowed_item) = find_allowed(&runnable)?;
+            Ok((Some(runnable), allowed_item, program == EXPLICIT_CHORDS))
         }
         Err(error) if hidden_executable(&error) => {
             privileged::check_process(procedure)?;
-            let file_path = Path::new(privileged::PRIVILEGED_COMPOSITOR);
-            Ok((None, open_allowed(file_path)?, false))
+            let program = Path::new(privileged::PRIVILEGED_COMPOSITOR);
+            Ok((None, open_allowed(program)?, false))
         }
         Err(error) => Err(error),
     }
@@ -146,21 +146,21 @@ fn find_program(procedure: &File) -> Result<(Option<File>, File, bool), ErrorIde
 
 // Find the installed compositor that matches the running executable.
 fn find_allowed(runnable: &File) -> Result<(&'static str, File), ErrorIdentityCompositor> {
-    let current_item = metadata_of(runnable)?;
+    let metadata = metadata_of(runnable)?;
     // An update removes the file that the session still runs.
-    if current_item.nlink() == 0 {
+    if metadata.nlink() == 0 {
         return Err(ErrorIdentityCompositor::Replaced);
     }
-    if !file_trusted(&current_item) {
+    if !file_trusted(&metadata) {
         return Err(ErrorIdentityCompositor::NoAllowed);
     }
-    for file_path in ALLOWED_EXECUTABLES {
-        let Ok(file_item) = open_allowed(Path::new(file_path)) else {
+    for program in ALLOWED_EXECUTABLES {
+        let Ok(file_item) = open_allowed(Path::new(program)) else {
             continue;
         };
         let auxiliary_data = metadata_of(&file_item)?;
-        if same_object(&current_item, &auxiliary_data) {
-            return Ok((file_path, file_item));
+        if same_object(&metadata, &auxiliary_data) {
+            return Ok((program, file_item));
         }
     }
     Err(ErrorIdentityCompositor::NoAllowed)
@@ -203,12 +203,12 @@ fn file_trusted(auxiliary_data: &Metadata) -> bool {
         && auxiliary_data.nlink() != 0
 }
 
-fn open_allowed(file_path: &Path) -> Result<File, ErrorIdentityCompositor> {
-    let canonical_form = file_path
+fn open_allowed(program: &Path) -> Result<File, ErrorIdentityCompositor> {
+    let canonical_form = program
         .canonicalize()
         .map_err(ErrorIdentityCompositor::Executable)?;
     // Do not trust a root file inside a tree that another user can replace.
-    for parent_node in file_path
+    for parent_node in program
         .ancestors()
         .skip(1)
         .chain(canonical_form.ancestors().skip(1))

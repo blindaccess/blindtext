@@ -55,7 +55,7 @@ pub fn parse_addresses(addresses: &str) -> AddressesUnix<'_> {
     }
 }
 
-/// Iterator of [`parse_directions`].
+/// Iterator of [`parse_addresses`].
 #[derive(Clone, Debug)]
 pub struct AddressesUnix<'a> {
     remaining: Option<&'a str>,
@@ -65,14 +65,14 @@ impl Iterator for AddressesUnix<'_> {
     type Item = Result<DirectionUnix, ErrorDirection>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let spoken_text = self.remaining.take()?;
-        match spoken_text.split_once(';') {
-            Some((current_item, remainder)) => {
+        let addresses = self.remaining.take()?;
+        match addresses.split_once(';') {
+            Some((address, remainder)) => {
                 // A final `;` does not open a new address.
                 self.remaining = (!remainder.is_empty()).then_some(remainder);
-                Some(parse_direction(current_item))
+                Some(parse_direction(address))
             }
-            None => (!spoken_text.is_empty()).then(|| parse_direction(spoken_text)),
+            None => (!addresses.is_empty()).then(|| parse_direction(addresses)),
         }
     }
 }
@@ -82,7 +82,7 @@ impl Iterator for AddressesUnix<'_> {
 /// Values are decoded byte by byte to support non-UTF-8 unix names. Keys the specification does not
 /// define for this transport are ignored, to coexist with future extensions. `runtime`, `dir` and
 /// `tmpdir` belong to the server, and a client cannot use them. It does not interpret lists: for
-/// several addresses separated by `;`, see [`parse_directions`].
+/// several addresses separated by `;`, see [`parse_addresses`].
 ///
 /// # Errors
 ///
@@ -96,7 +96,7 @@ pub fn parse_direction(direction_value: &str) -> Result<DirectionUnix, ErrorDire
         read.take(option)?;
     }
     Ok(DirectionUnix {
-        transport: transport_of(read.file_path, read.abstract_value)?,
+        transport: transport_of(read.path, read.abstract_value)?,
         guid: read.guid,
     })
 }
@@ -104,7 +104,7 @@ pub fn parse_direction(direction_value: &str) -> Result<DirectionUnix, ErrorDire
 /// The options of an address that matter to a client.
 #[derive(Default)]
 struct ReadOptions {
-    file_path: Option<Vec<u8>>,
+    path: Option<Vec<u8>>,
     abstract_value: Option<Vec<u8>>,
     guid: Option<[u8; 16]>,
 }
@@ -120,7 +120,7 @@ impl ReadOptions {
             return Err(ErrorDirection::OptionBadFormed);
         }
         match key {
-            "path" => set_once(&mut self.file_path, || decode_value(value)),
+            "path" => set_once(&mut self.path, || decode_value(value)),
             "abstract" => set_once(&mut self.abstract_value, || decode_value(value)),
             "guid" => set_once(&mut self.guid, || decode_guid(value)),
             "runtime" | "dir" | "tmpdir" => Err(ErrorDirection::OptionNoSupported),
@@ -144,10 +144,10 @@ fn set_once<T>(
 
 // The place of the socket, which has to be exactly one.
 fn transport_of(
-    file_path: Option<Vec<u8>>,
+    path: Option<Vec<u8>>,
     abstract_value: Option<Vec<u8>>,
 ) -> Result<TransportUnix, ErrorDirection> {
-    match (file_path, abstract_value) {
+    match (path, abstract_value) {
         (Some(bytes), None) if !bytes.is_empty() && !bytes.contains(&0) => {
             Ok(TransportUnix::DirectoryPath(bytes))
         }
@@ -181,14 +181,14 @@ impl Iterator for Unescaped<'_> {
     }
 }
 
-fn decode_value(input_value: &str) -> Result<Vec<u8>, ErrorDirection> {
-    Unescaped(input_value.as_bytes()).collect()
+fn decode_value(value: &str) -> Result<Vec<u8>, ErrorDirection> {
+    Unescaped(value.as_bytes()).collect()
 }
 
-pub(crate) fn decode_guid(input_value: &str) -> Result<[u8; 16], ErrorDirection> {
+pub(crate) fn decode_guid(encoded: &str) -> Result<[u8; 16], ErrorDirection> {
     let mut digits = [0_u8; 32];
     let mut length = 0_usize;
-    for byte in Unescaped(input_value.as_bytes()) {
+    for byte in Unescaped(encoded.as_bytes()) {
         let byte = byte?;
         *digits.get_mut(length).ok_or(ErrorDirection::GuidInvalid)? = byte;
         length = length.saturating_add(1);
@@ -329,9 +329,9 @@ mod test_suite {
         }
     }
 
-    fn file_path(spoken_text: &[u8]) -> DirectionUnix {
+    fn unix_path(path: &[u8]) -> DirectionUnix {
         DirectionUnix {
-            transport: TransportUnix::DirectoryPath(spoken_text.to_vec()),
+            transport: TransportUnix::DirectoryPath(path.to_vec()),
             guid: None,
         }
     }
@@ -345,7 +345,7 @@ mod test_suite {
         assert_eq!(
             addresses,
             vec![
-                Ok(file_path(b"/tmp/a")),
+                Ok(unix_path(b"/tmp/a")),
                 Ok(DirectionUnix {
                     transport: TransportUnix::Abstract(b"/tmp/b".to_vec()),
                     guid: Some([
@@ -371,7 +371,7 @@ mod test_suite {
                 Err(ErrorDirection::EscapeInvalid),
                 Err(ErrorDirection::OptionNoSupported),
                 Err(ErrorDirection::TransportInvalid),
-                Ok(file_path(b"/tmp/ok")),
+                Ok(unix_path(b"/tmp/ok")),
             ]
         );
     }
@@ -379,12 +379,12 @@ mod test_suite {
     #[test]
     fn accepts_trailing_semicolon_and_empty_list() {
         let with_final: Vec<_> = parse_addresses("unix:path=/tmp/a;").collect();
-        assert_eq!(with_final, vec![Ok(file_path(b"/tmp/a"))]);
+        assert_eq!(with_final, vec![Ok(unix_path(b"/tmp/a"))]);
         let two_endings: Vec<_> = parse_addresses("unix:path=/tmp/a;;").collect();
         assert_eq!(
             two_endings,
             vec![
-                Ok(file_path(b"/tmp/a")),
+                Ok(unix_path(b"/tmp/a")),
                 Err(ErrorDirection::TransportInvalid)
             ]
         );
@@ -396,7 +396,7 @@ mod test_suite {
     fn ignores_unknown_keys_but_requires_a_transport() {
         assert_eq!(
             parse_direction("unix:futura=algo%20x,path=/tmp/a,otra="),
-            Ok(file_path(b"/tmp/a"))
+            Ok(unix_path(b"/tmp/a"))
         );
         assert_eq!(
             parse_direction("unix:futura=algo"),
@@ -418,11 +418,11 @@ mod test_suite {
     fn backslash_is_accepted_unescaped_as_libdbus_expects() {
         assert_eq!(
             parse_direction("unix:path=/tmp/a\\b"),
-            Ok(file_path(b"/tmp/a\\b"))
+            Ok(unix_path(b"/tmp/a\\b"))
         );
         assert_eq!(
             parse_direction("unix:path=/tmp/a%5Cb"),
-            Ok(file_path(b"/tmp/a\\b"))
+            Ok(unix_path(b"/tmp/a\\b"))
         );
     }
 

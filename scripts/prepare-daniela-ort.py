@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepara un par ORT de Daniela High para los ensayos de memoria."""
+"""Prepares a pair of ORT files of Daniela High for the trials of memory."""
 
 import argparse
 import errno
@@ -57,7 +57,9 @@ def transform(assistant_helper: Path, library: Path, data_transmission: Path, co
     for object_graph in GRAPHS:
         input_entry = data_transmission / f"{object_graph}.onnx"
         if not file_ordinary(input_entry):
-            raise ValueError(f"Se esperaba un ONNX regular y no vacío en {input_entry}.")
+            raise ValueError(
+                f"A regular ONNX file that is not empty was expected in {input_entry}."
+            )
         call_arguments.extend((input_entry, couple / f"{object_graph}.ort"))
     subprocess.run(
         [assistant_helper, library, *call_arguments],
@@ -70,7 +72,7 @@ def transform(assistant_helper: Path, library: Path, data_transmission: Path, co
     )
     models = {couple / f"{object_graph}.ort" for object_graph in GRAPHS}
     if set(couple.iterdir()) != models or not all(map(file_ordinary, models)):
-        raise ValueError("La conversión debe producir exactamente los dos archivos ORT.")
+        raise ValueError("The conversion has to make exactly the two ORT files.")
 
 
 # End of convertir.
@@ -78,10 +80,10 @@ def transform(assistant_helper: Path, library: Path, data_transmission: Path, co
 
 def prepare(library: Path, headers: Path, voice: Path, destination: Path) -> Path:
     if destination.exists() or destination.is_symlink():
-        raise FileExistsError(errno.EEXIST, "Destino existente", destination)
+        raise FileExistsError(errno.EEXIST, "The destination already exists", destination)
     library = library.resolve(strict=True)
     if not library.is_file():
-        raise ValueError(f"Se esperaba la biblioteca ONNX Runtime en {library}.")
+        raise ValueError(f"The ONNX Runtime library was expected in {library}.")
 
     with TemporaryDirectory(prefix=".daniela-ort.", dir=destination.parent) as temporary:
         work = Path(temporary)
@@ -100,28 +102,31 @@ def prepare(library: Path, headers: Path, voice: Path, destination: Path) -> Pat
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "library", type=Path, help="Biblioteca nativa de ONNX Runtime 1.31.1.", metavar="biblioteca"
+        "library", type=Path, help="Native library of ONNX Runtime 1.31.1.", metavar="library"
     )
     parser.add_argument(
         "headers",
         type=Path,
-        help="Directorio de cabeceras de ONNX Runtime 1.31.1.",
-        metavar="cabeceras",
+        help="Folder with the headers of ONNX Runtime 1.31.1.",
+        metavar="headers",
     )
     parser.add_argument(
         "voice",
         type=Path,
-        help="Directorio de Daniela High que contiene transmision.",
-        metavar="voz",
+        help="Folder of Daniela High that has transmision.",
+        metavar="voice",
     )
     parser.add_argument(
-        "destination", type=Path, help="Directorio nuevo para el par ORT.", metavar="destino"
+        "destination",
+        type=Path,
+        help="New folder for the pair of ORT files.",
+        metavar="destination",
     )
     args = parser.parse_args()
     try:
         destination = prepare(args.library, args.headers, args.voice, args.destination.absolute())
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"Error al preparar Daniela High en ORT: {error}", file=sys.stderr)
+        print(f"Could not prepare Daniela High in ORT: {error}", file=sys.stderr)
         return 1
     print(destination)
     return 0

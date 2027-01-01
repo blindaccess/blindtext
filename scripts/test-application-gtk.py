@@ -1,38 +1,35 @@
 #!/usr/bin/env python3
-"""aplicación gtk chica para probar eventos de at-spi: cambia el foco y el texto por sí sola.
+"""Small gtk application to test at-spi events: it changes the focus and the text by itself.
 
-uso: test-application-gtk.py [3|4] [segundos] [foco-simulado]
-con foco-simulado (solo gtk3) la ventana se da por activa sin que el compositor lo haga:
-gnome-shell headless no
-manda el foco de teclado y sin eso at-spi nunca marca un objeto como enfocado.
-termina sola pasado el plazo. sin DISPLAY: usa wayland.
-la variable INTERVALO_MS (por omisión 500) fija cada cuánto se mueve el foco; el plazo en
-segundos se
-respeta (con 3000 y 60 segundos hay 20 pasos). con SIN_TEXTO=1 no escribe en la entrada: solo
-mueve el foco
-(un lector que lee el texto nuevo tarda segundos en la entrada y ensucia la medición del foco
-siguiente).
-con SOLO_ENTRADA=1 el foco se queda en la entrada todo el tiempo y no escribe: sirve para teclear
-con el
-teclado virtual y medir el eco de carácter sin cambios de foco en el medio.
-con ESCENARIO=corte la ventana tiene dos botones con nombre largo y el foco alterna entre ellos: el
-guion manda una tecla mientras la frase suena y mide cuándo se deja de oír.
-con ESCENARIO=lista la ventana tiene una lista de 40 filas y el foco se queda en la lista: el guion
-manda flechas abajo y mide la frase de la fila nueva.
-con ESCENARIO=ventanas se abre una ventana nueva cada intervalo, se cierra la anterior y, un rato
-después de activarse, se enfoca el botón: la activación llega antes que el foco, como en un
-escritorio, y sirve para medir el precalentado. RETARDO_FOCO_MS (por omisión 200) separa las dos
-cosas. una ventana que ya está activa no vuelve a emitir la activación, por eso se abre una nueva.
-con ESCENARIO=texto abre una ventana con un campo de texto de varias líneas (una vacía) y una
-entrada de una línea, con el foco en el texto: las teclas del guion las manda el teclado
-virtual y el lazo decide qué se dice según la última tecla de navegación.
-con ESCENARIO=relaciones enfoca, en orden, un botón sin nombre etiquetado por otro widget,
-un botón con descripción relacionada y una entrada con mensaje de error relacionado.
-con ESCENARIO=ancestros recorre un guion de veinte segundos: una ventana con un grupo con nombre
-que contiene una lista de tres filas, un diálogo que se abre y se cierra, una segunda ventana con
-una casilla que se marca y una ventana sin nada enfocable. sirve para medir qué se dice al cambiar
-de ventana, al entrar a un grupo, al moverse en la lista, al abrir y cerrar el diálogo y al marcar
-la casilla. cada paso del guion escribe su hora monotónica y su nombre en PASO_ARCHIVO, si está.
+usage: test-application-gtk.py [3|4] [seconds] [foco-simulado]
+With foco-simulado (only gtk3) the window takes itself as active without the compositor: a headless
+gnome-shell does not send the keyboard focus, and without it at-spi never marks an object as
+focused. It ends by itself after that time. Without DISPLAY it uses wayland.
+INTERVALO_MS (500 by default) says how often the focus moves, and the time in seconds is kept (with
+3000 and 60 seconds there are 20 steps). With SIN_TEXTO=1 it does not write in the entry and only
+moves the focus (a reader that reads the new text takes seconds in the entry and spoils the
+measurement of the next focus).
+With SOLO_ENTRADA=1 the focus stays in the entry all the time and nothing is written: it is for
+typing with the virtual keyboard and measuring the echo of a character without changes of focus in
+between. With ESCENARIO=corte the window has two buttons with a long name, and the focus goes from
+one to the other: the script sends a key while the phrase sounds and measures when it is no longer
+heard. With ESCENARIO=lista the window has a list of 40 rows and the focus stays on the list: the
+script sends down arrows and measures the phrase of the new row.
+With ESCENARIO=ventanas a new window opens each interval, the previous one closes and, some time
+after it is active, the button gets the focus: the activation comes before the focus, as on a
+desktop, which measures the warm-up. RETARDO_FOCO_MS (200 by default) is the time between both. A
+window that is already active does not emit the activation again, so a new one is opened.
+With ESCENARIO=texto it opens a window with a text field of several lines (one of them empty) and an
+entry of one line, with the focus on the text: the virtual keyboard sends the keys of the script,
+and the loop decides what is said by the last navigation key.
+With ESCENARIO=relaciones it focuses, in order, a button without a name that another widget labels,
+a button with a related description and an entry with a related error message.
+With ESCENARIO=ancestros it follows a script of twenty seconds: a window with a named group that has
+a list of three rows, a dialog that opens and closes, a second window with a check box that is
+checked, and a window with nothing that can be focused. It measures what is said when the window
+changes, when a group is entered, when the list moves, when the dialog opens and closes, and when
+the box is checked. Each step writes its monotonic time and its name in PASO_ARCHIVO, if it is
+given.
 """
 
 from __future__ import annotations
@@ -62,17 +59,17 @@ if scenario not in (
     "flujo",
 ):
     sys.exit(
-        "ESCENARIO debe ser foco, corte, lista, ventanas, ancestros, texto, relaciones o flujo"
+        "ESCENARIO has to be foco, corte, lista, ventanas, ancestros, texto, relaciones or flujo"
     )
 # long names: the phrase must keep sounding when the cutoff key arrives.
 NAME_LONG_ONE = "Botón de confirmación de la operación que guarda todos los cambios pendientes"
 NAME_LONG_TWO = "Botón de descarte de la operación que abandona todos los cambios pendientes"
 if interval_ms < 100:
-    sys.exit("INTERVALO_MS debe ser al menos 100")
+    sys.exit("INTERVALO_MS has to be at least 100")
 if version not in ("3", "4"):
-    sys.exit("la versión de gtk debe ser 3 o 4")
+    sys.exit("the version of gtk has to be 3 or 4")
 if version == "3" and scenario not in ("foco", "corte", "lista"):
-    sys.exit("con gtk 3 solo hay foco, corte y lista")
+    sys.exit("gtk 3 only has foco, corte and lista")
 gi.require_version("Gtk", version + ".0")
 from gi.repository import GLib, Gtk
 
@@ -103,8 +100,8 @@ def relation_gtk(
 
 
 def build_widgets() -> list[Any]:
-    """los widgets del escenario: dos botones largos, una lista de 40 filas o la entrada y dos
-    botones."""
+    """The widgets of the scenario: two long buttons, a list of 40 rows, or the entry and two
+    buttons."""
     if scenario == "corte":
         return [Gtk.Button(label=NAME_LONG_ONE), Gtk.Button(label=NAME_LONG_TWO)]
     if scenario == "lista":
@@ -144,7 +141,7 @@ def build_widgets() -> list[Any]:
 
 
 def build_value(pane: Gtk.Window) -> list[Any]:
-    """arma los widgets del escenario; devuelve los que reciben foco."""
+    """Makes the widgets of the scenario and gives back the ones that get the focus."""
     bounding_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     widgets = build_widgets()
     for widget in widgets:
@@ -165,7 +162,7 @@ def build_value(pane: Gtk.Window) -> list[Any]:
 def new_window(
     application_layer: Gtk.Application, close_application: Callable[..., None] | None
 ) -> bool:
-    """abre una ventana nueva y, tras un retardo, enfoca su botón: la activación llega antes."""
+    """Opens a new window and later focuses its button: the activation comes first."""
     step = steps["n"]
     steps["n"] += 1
     pane = Gtk.ApplicationWindow(application=application_layer, title="prueba ventana " + str(step))
@@ -187,19 +184,19 @@ def new_window(
 
 
 def navigate(button: Gtk.Button) -> bool:
-    """da el foco al botón de la ventana que se acaba de activar."""
+    """Gives the focus to the button of the window that has just become active."""
     button.grab_focus()
     return False
 
 
 def close_window(pane: Gtk.Window) -> bool:
-    """cierra la ventana anterior para no acumular ventanas abiertas."""
+    """Closes the previous window, so that they do not add up."""
     pane.close()
     return False
 
 
 def move_ahead(widgets: list[Gtk.Widget], close_application: Callable[..., None] | None) -> bool:
-    """cada intervalo (500 ms por omisión) mueve el foco y, en el escenario de foco, escribe."""
+    """Each interval (500 ms by default) moves the focus and, in the scenario of focus, writes."""
     step = steps["n"]
     steps["n"] += 1
     if scenario == "lista":
@@ -221,7 +218,7 @@ def move_ahead(widgets: list[Gtk.Widget], close_application: Callable[..., None]
 
 
 def note_step(object_name: str) -> None:
-    """anota la hora monotónica y el nombre del paso; el guion de medición lo usa como ventana."""
+    """Notes the monotonic time and the name of the step, which the measurement uses as a window."""
     file_item = os.environ.get("PASO_ARCHIVO")
     if not file_item:
         return
@@ -232,14 +229,14 @@ def note_step(object_name: str) -> None:
 def window_with_title(
     application_layer: Gtk.Application, window_title: str, high: int = 200
 ) -> Gtk.Window:
-    """una ventana de la aplicación con su título, que es el nombre accesible de la ventana."""
+    """A window of the application with its title, which is its accessible name."""
     pane = Gtk.ApplicationWindow(application=application_layer, title=window_title)
     pane.set_default_size(320, high)
     return pane
 
 
 def list_with_rows(captions: list[str]) -> tuple[Any, Any]:
-    """una lista con una fila por rótulo; cada fila lleva su rótulo como nombre accesible."""
+    """A list with a row for each label, which is its accessible name."""
     listing = Gtk.ListBox()
     listing.set_selection_mode(Gtk.SelectionMode.SINGLE)
     rows = []
@@ -253,7 +250,7 @@ def list_with_rows(captions: list[str]) -> tuple[Any, Any]:
 
 
 def assemble_window_one(application_layer: Gtk.Application) -> tuple[Any, Any]:
-    """la ventana uno: un grupo con nombre («Opciones») con una lista de tres filas adentro."""
+    """Window one: a named group («Opciones») with a list of three rows inside."""
     pane = window_with_title(application_layer, "Ventana uno de prueba")
     bounding_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     object_group = Gtk.Frame(label="Opciones")
@@ -265,7 +262,7 @@ def assemble_window_one(application_layer: Gtk.Application) -> tuple[Any, Any]:
 
 
 def assemble_window_two(application_layer: Gtk.Application) -> tuple[Any, Any, Any]:
-    """la ventana dos: un botón y una casilla sin marcar."""
+    """Window two: a button and a check box that is not checked."""
     pane = window_with_title(application_layer, "Ventana dos de prueba")
     bounding_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     button = Gtk.Button(label="Continuar")
@@ -277,14 +274,14 @@ def assemble_window_two(application_layer: Gtk.Application) -> tuple[Any, Any, A
 
 
 def build_empty_window(application_layer: Gtk.Application) -> Gtk.Window:
-    """la ventana vacía: solo una etiqueta, sin nada enfocable."""
+    """The empty window: only a label, and nothing that can be focused."""
     pane = window_with_title(application_layer, "Ventana vacía de prueba", 120)
     pane.set_child(Gtk.Label(label="sin nada enfocable"))
     return pane
 
 
 class AncestorSteps:
-    """el guion de pasos del escenario de ancestros; cada paso anota su hora."""
+    """The steps of the scenario of ancestors. Each one notes its time."""
 
     def __init__(self, application_layer: Gtk.Application) -> None:
         self.application_layer = application_layer
@@ -348,13 +345,13 @@ class AncestorSteps:
         return False
 
 
-# da el foco a un widget después de ese tiempo, una sola vez
+# gives the focus to a widget after that time, only once
 def focus_later(processing_delay: int, widget: Gtk.Widget) -> None:
     GLib.timeout_add(processing_delay, lambda: (widget.grab_focus(), False)[1])
 
 
 def hyphen_ancestors(application_layer: Gtk.Application) -> None:
-    """corre el guion de pasos del escenario de ancestros."""
+    """Runs the steps of the scenario of ancestors."""
     script = AncestorSteps(application_layer)
     note_step("ventana-uno")
     script.window_one.present()
@@ -376,7 +373,7 @@ def hyphen_ancestors(application_layer: Gtk.Application) -> None:
 
 
 def assemble_window_text(application_layer: Gtk.Application) -> tuple[Any, Any, Any]:
-    """la ventana del escenario de texto: un campo de varias líneas, una vacía, y una entrada."""
+    """The window of the scenario of text: a field of several lines, one empty, and an entry."""
     pane = window_with_title(application_layer, "Texto de prueba", 320)
     bounding_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     view = Gtk.TextView()
@@ -397,8 +394,8 @@ def assemble_window_text(application_layer: Gtk.Application) -> tuple[Any, Any, 
 
 
 def hyphen_text(application_layer: Gtk.Application) -> None:
-    """abre la ventana del escenario de texto y deja el foco en el campo; las teclas las manda el
-    guion."""
+    """Opens the window of the scenario of text and leaves the focus in the field. The script sends
+    the keys."""
     pane, view, _input = assemble_window_text(application_layer)
     note_step("texto-ventana")
     buffer = view.get_buffer()
@@ -414,7 +411,7 @@ def hyphen_text(application_layer: Gtk.Application) -> None:
 
 
 def hyphen_stream(application_layer: Gtk.Application) -> None:
-    """Abre tres vistas enlazadas para probar Decir todo."""
+    """Opens three linked views to test say all."""
     pane = Gtk.ApplicationWindow(application=application_layer, title="Prueba de flujo GTK4")
     pane.set_default_size(600, 420)
     bounding_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)

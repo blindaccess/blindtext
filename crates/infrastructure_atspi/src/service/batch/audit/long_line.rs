@@ -40,11 +40,11 @@ impl RequestReview {
         };
         // The break at the end of the line is not a line of its own.
         if !kept.trim().is_empty() {
-            let mut spoken_text = TextFixed::new();
-            let _ = spoken_text.write_str(kept);
+            let mut kept_text = TextFixed::new();
+            let _ = kept_text.write_str(kept);
             self.fragments.push(FragmentReview {
                 range_extent,
-                spoken_text,
+                text: kept_text,
                 strip_off: None,
                 is_wide,
             });
@@ -73,7 +73,7 @@ impl ServiceMirror {
             let end = rest.end().min(rest.start() + PART_BYTES);
             let source = ReferenceObject {
                 sender: &request.accessible_object.sender,
-                path: &request.accessible_object.file_path,
+                path: &request.accessible_object.path,
             };
             let place = |offset: usize| i32::try_from(offset).unwrap_or(i32::MAX);
             let range = place(rest.start())..place(end);
@@ -150,13 +150,13 @@ mod test_suite {
         let read: Vec<_> = request
             .fragments
             .iter()
-            .flat_map(|part| words(part.spoken_text.as_str()))
+            .flat_map(|part| words(part.text.as_str()))
             .collect();
         assert_eq!(read, words(&line));
         for part in &request.fragments {
             let place = line.chars().skip(part.range_extent.start());
             let expected: String = place.take(part.range_extent.sequence_length()).collect();
-            assert_eq!(part.spoken_text.as_str(), expected);
+            assert_eq!(part.text.as_str(), expected);
         }
     }
 

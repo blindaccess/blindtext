@@ -28,9 +28,7 @@ fn sender(message: &MessageText<'_>) -> String {
     let Some(sender) = message.masthead().data_fields.sender else {
         panic!("the recorded message has no sender");
     };
-    sender
-        .spoken_text()
-        .map_or_else(|e| panic!("{e}"), str::to_owned)
+    sender.text().map_or_else(|e| panic!("{e}"), str::to_owned)
 }
 
 // Decodes each application's root registration and checks its declared sender.
@@ -38,6 +36,7 @@ fn sender(message: &MessageText<'_>) -> String {
 fn recorded_registrations_decode() {
     for (provider, registration, _) in PROVIDERS {
         let message = MessageText::decode_message(registration).unwrap();
+        assert!(message.validate_input().is_ok(), "{provider}");
         let masthead = message.masthead();
         assert_eq!(
             masthead.fixed.value_type,
@@ -59,14 +58,11 @@ fn recorded_registrations_decode() {
         let Some(Ok(Amount::StringValue(declared))) = plug.next() else {
             panic!("{provider}: expected the bus name");
         };
-        assert_eq!(declared.spoken_text().unwrap(), sender(&message));
+        assert_eq!(declared.text().unwrap(), sender(&message));
         let Some(Ok(Amount::DirectoryPath(root))) = plug.next() else {
             panic!("{provider}: expected the root path");
         };
-        assert!(
-            root.spoken_text().starts_with("/org/a11y/atspi/"),
-            "{provider}"
-        );
+        assert!(root.text().starts_with("/org/a11y/atspi/"), "{provider}");
         assert!(plug.next().is_none());
         assert!(input_values.next().is_none());
     }
@@ -77,6 +73,8 @@ fn recorded_registrations_decode() {
 fn recorded_focus_events_decode() {
     for (provider, registration, focus) in PROVIDERS {
         let message = MessageText::decode_message(focus).unwrap();
+        // the reader drops a message that does not pass this, before anybody looks at it
+        assert!(message.validate_input().is_ok(), "{provider}");
         let masthead = message.masthead();
         assert_eq!(masthead.fixed.value_type, TypeMessage::Signal, "{provider}");
         assert!(masthead.data_fields.validate_names().is_ok(), "{provider}");
@@ -95,10 +93,10 @@ fn recorded_focus_events_decode() {
         let Some(Ok(Amount::StringValue(kind))) = input_values.next() else {
             panic!("{provider}: expected the state name");
         };
-        assert_eq!(kind.spoken_text().unwrap(), "focused");
+        assert_eq!(kind.text().unwrap(), "focused");
         assert!(matches!(input_values.next(), Some(Ok(Amount::I32(1)))));
-        for input_value in input_values {
-            traverse(input_value.unwrap()).unwrap();
+        for value in input_values {
+            traverse(value.unwrap()).unwrap();
         }
 
         let mut message_body = message.message_body();

@@ -6,6 +6,8 @@ use std::error::Error;
 
 use domain::State;
 
+pub mod help;
+
 /// Warn that the desktop did not let the reader receive its shortcuts, or that it was updated.
 #[must_use]
 pub const fn shortcuts_unavailable(
@@ -181,6 +183,12 @@ pub fn error_fatal(error: &dyn Error) -> String {
     format!("error: {error}")
 }
 
+/// A figure of the memory that the system did not give.
+#[must_use]
+pub fn unreadable_memory(field: &str) -> String {
+    format!("no se pudo leer la memoria del proceso: falta {field}")
+}
+
 /// A time in seconds that the clock cannot tell.
 #[cfg(target_os = "linux")]
 pub const LIMIT_TOO_FAR: &str = "los segundos pedidos son demasiados";
@@ -195,8 +203,8 @@ mod test_suite {
     #[test]
     fn all_states_have_unique_names_without_spaces() {
         let mut seen_items: Vec<&str> = Vec::new();
-        for input_value in 0..64 {
-            let Some(current_status) = State::from_value(input_value) else {
+        for number in 0..64 {
+            let Some(current_status) = State::from_value(number) else {
                 continue;
             };
             let object_name = name_state(current_status);

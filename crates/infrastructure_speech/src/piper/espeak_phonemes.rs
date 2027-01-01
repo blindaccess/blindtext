@@ -91,8 +91,8 @@ const fn mark_of_clause(terminator: i32) -> &'static str {
 }
 
 fn remove_labels(mut ipa: &str, outcome: &mut String) -> Result<(), ErrorClausePiper> {
-    while let Some((spoken_text, remainder)) = ipa.split_once('(') {
-        if spoken_text.contains(')') {
+    while let Some((before, remainder)) = ipa.split_once('(') {
+        if before.contains(')') {
             return Err(ErrorClausePiper::LabelInvalidates);
         }
         let (accessible_label, following) = remainder
@@ -101,7 +101,7 @@ fn remove_labels(mut ipa: &str, outcome: &mut String) -> Result<(), ErrorClauseP
         if !label_validates(accessible_label) {
             return Err(ErrorClausePiper::LabelInvalidates);
         }
-        outcome.push_str(spoken_text);
+        outcome.push_str(before);
         ipa = following;
     }
     if ipa.contains(')') {

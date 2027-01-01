@@ -134,7 +134,7 @@ pub trait ParentQueries {
         &mut self,
         request: &mut Self::Question,
         bus: &mut TextFixed<B>,
-        file_path: &mut TextFixed<R>,
+        path: &mut TextFixed<R>,
     ) -> Result<Search, QueryRefusal>;
 
     /// Cancels the request and discards its later replies.

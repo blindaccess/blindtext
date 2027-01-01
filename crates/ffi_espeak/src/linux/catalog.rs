@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::PreparationEspeak;
 use super::api::{Api, SpeechC};
-use decoding::{MAXIMUM_BYTES_TEXT, MAXIMUM_VOICES, book, languages, spoken_text};
+use decoding::{MAXIMUM_BYTES_TEXT, MAXIMUM_VOICES, book, languages, read_text};
 pub use faults::{CodeErrorCatalogVoices, ErrorCatalogVoices, FieldCatalogVoices};
 pub use types::{
     AgeSpeechEspeak, CatalogVoicesEspeak, GenderSpeechEspeak, LanguageSpeechEspeak,
@@ -64,7 +64,7 @@ fn list_items(api: &Api) -> Result<CatalogVoicesEspeak, ErrorCatalogVoices> {
     let listing = unsafe { (api.list_voices)(ptr::null_mut()) };
     if listing.is_null() {
         return Err(ErrorCatalogVoices::NullValue {
-            data_field: FieldCatalogVoices::Voices,
+            field: FieldCatalogVoices::Voices,
         });
     }
     let mut voices = Vec::new();
@@ -81,7 +81,7 @@ fn list_items(api: &Api) -> Result<CatalogVoicesEspeak, ErrorCatalogVoices> {
         voices.push(voice);
     }
     Err(ErrorCatalogVoices::WithoutTermination {
-        data_field: FieldCatalogVoices::Voices,
+        field: FieldCatalogVoices::Voices,
     })
 }
 
@@ -103,23 +103,19 @@ fn copy_speech(voice: &SpeechC) -> Result<SpeechEspeak, ErrorCatalogVoices> {
 
 fn copy_text(
     pointer: *const c_char,
-    data_field: FieldCatalogVoices,
+    field: FieldCatalogVoices,
 ) -> Result<String, ErrorCatalogVoices> {
-    check_pointer(pointer, data_field)?;
+    check_pointer(pointer, field)?;
     // SAFETY: non-null C field of the live voice, NUL-terminated per the backend.
-    spoken_text(
-        &mut unsafe { bytes_c(pointer) },
-        data_field,
-        MAXIMUM_BYTES_TEXT,
-    )
+    read_text(&mut unsafe { bytes_c(pointer) }, field, MAXIMUM_BYTES_TEXT)
 }
 
 fn check_pointer(
     pointer: *const c_char,
-    data_field: FieldCatalogVoices,
+    field: FieldCatalogVoices,
 ) -> Result<(), ErrorCatalogVoices> {
     if pointer.is_null() {
-        return Err(ErrorCatalogVoices::NullValue { data_field });
+        return Err(ErrorCatalogVoices::NullValue { field });
     }
     Ok(())
 }
@@ -140,7 +136,7 @@ unsafe fn bytes_c(pointer: *const c_char) -> impl Iterator<Item = u8> {
 fn complete(voices: Vec<SpeechEspeak>) -> Result<CatalogVoicesEspeak, ErrorCatalogVoices> {
     if voices.is_empty() {
         return Err(ErrorCatalogVoices::Blank {
-            data_field: FieldCatalogVoices::Voices,
+            field: FieldCatalogVoices::Voices,
         });
     }
     Ok(CatalogVoicesEspeak {

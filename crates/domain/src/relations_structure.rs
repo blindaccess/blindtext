@@ -101,7 +101,7 @@ pub enum LevelTree {
 /// `f17.053` and `f05.022`).
 ///
 /// `search_parent` returns the logical parent of each object (`ChildLogicalOf`, inverse of
-/// `ParentLogicalOf`). It bounds the traversal to the minimum between `limit` and [`CAPACITY_PARENTS`]
+/// `ParentLogicalOf`). It bounds the traversal to the minimum between `limit` and `CAPACITY_PARENTS`
 /// without reserving memory, and stops at cycles or on reaching the limit.
 #[must_use]
 pub fn level_per_parents<I: Copy + Eq>(
@@ -111,10 +111,10 @@ pub fn level_per_parents<I: Copy + Eq>(
 ) -> LevelTree {
     let limit_effective = RecordVisited::<I>::limit_effective(limit);
     let mut registration = RecordVisited::<I>::new(accessible_object);
-    let mut current_item = accessible_object;
+    let mut object = accessible_object;
 
     loop {
-        let Some(parent_node) = search_parent(current_item) else {
+        let Some(parent_node) = search_parent(object) else {
             return match level_tree_logical(registration.quantity()) {
                 Some(tier) => LevelTree::Level(tier),
                 None => LevelTree::LimitReached,
@@ -129,7 +129,7 @@ pub fn level_per_parents<I: Copy + Eq>(
             return LevelTree::LimitReached;
         }
         registration.register_entry(parent_node);
-        current_item = parent_node;
+        object = parent_node;
     }
 }
 
@@ -140,8 +140,8 @@ mod test_suite {
     use super::{LevelTree, level_per_parents, position_per_members};
     use crate::{GroupPosition, ObjectId};
 
-    fn id(input_value: u32) -> ObjectId {
-        ObjectId::new(input_value).expect("identificador distinto de cero")
+    fn id(number: u32) -> ObjectId {
+        ObjectId::new(number).expect("identificador distinto de cero")
     }
 
     #[test]
@@ -181,7 +181,7 @@ mod test_suite {
 
     #[test]
     fn parent_depth_works_for_trees_of_one_to_three_levels() {
-        let look_up = |current_item: ObjectId| match current_item.number() {
+        let look_up = |object: ObjectId| match object.number() {
             3 => Some(id(2)),
             2 => Some(id(1)),
             _ => None,
@@ -200,11 +200,11 @@ mod test_suite {
 
     #[test]
     fn parent_depth_detects_cycle_without_looping() {
-        let cycle_own = |current_item: ObjectId| Some(current_item);
+        let cycle_own = |object: ObjectId| Some(object);
         assert_eq!(level_per_parents(id(1), 10, cycle_own), LevelTree::Cycle);
 
-        let cycle_indirect = |current_item: ObjectId| {
-            Some(match current_item.number() {
+        let cycle_indirect = |object: ObjectId| {
+            Some(match object.number() {
                 2 => id(3),
                 _ => id(2),
             })
@@ -217,7 +217,7 @@ mod test_suite {
 
     #[test]
     fn parent_depth_stops_at_configured_limit() {
-        let string = |current_item: ObjectId| Some(id(current_item.number() + 1));
+        let string = |object: ObjectId| Some(id(object.number() + 1));
         assert_eq!(level_per_parents(id(1), 0, string), LevelTree::LimitReached);
         assert_eq!(level_per_parents(id(1), 2, string), LevelTree::LimitReached);
         assert_eq!(

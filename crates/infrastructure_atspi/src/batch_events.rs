@@ -13,9 +13,9 @@ use application_layer::queries::EVENTS_PER_BATCH;
 use domain::{AccessibleEvent, ReferenceObject};
 use infrastructure_dbus::MessageText;
 
+use crate::atspi_event::{AtspiEvent, decode_event};
 use crate::event_channel::{EventRaw, InputChannel, LossEvents, ReceiverEvents};
 use crate::event_discard::{KeyEvent, Pending, Priority, discard_cancelled, precedence};
-use crate::input_event::{AtspiEvent, decode_event};
 use crate::translated_event::translate;
 
 /// Empty key for the slots not yet in use.
@@ -97,14 +97,14 @@ impl BatchEvents {
         rescued: Option<EventRaw>,
     ) -> usize {
         self.clear_out();
-        if let Some(input_event) = rescued {
-            self.events.push(InputChannel::EventValue(input_event));
+        if let Some(event) = rescued {
+            self.events.push(InputChannel::EventValue(event));
         }
         while self.events.len() < EVENTS_PER_BATCH {
-            let Some(input_event) = receiver.following() else {
+            let Some(event) = receiver.following() else {
                 break;
             };
-            self.events.push(input_event);
+            self.events.push(event);
         }
         self.events.len()
     }
@@ -115,11 +115,11 @@ impl BatchEvents {
     /// The batch already has `EVENTS_PER_BATCH` events.
     // The error returns the whole slot on purpose: this way no memory is allocated on failure
     #[allow(clippy::result_large_err)]
-    pub fn add_to_end(&mut self, input_event: EventRaw) -> Result<(), EventRaw> {
+    pub fn add_to_end(&mut self, event: EventRaw) -> Result<(), EventRaw> {
         if self.events.len() >= EVENTS_PER_BATCH {
-            return Err(input_event);
+            return Err(event);
         }
-        self.events.push(InputChannel::EventValue(input_event));
+        self.events.push(InputChannel::EventValue(event));
         Ok(())
     }
 
@@ -149,17 +149,17 @@ impl BatchEvents {
         let mut positions = [0_usize; EVENTS_PER_BATCH];
         let mut how_many = 0_usize;
         for (item_position, input_entry) in self.events.iter().enumerate() {
-            let Some(input_event) = apply_input(input_entry, &mut apply, &mut summary) else {
+            let Some(event) = apply_input(input_entry, &mut apply, &mut summary) else {
                 continue;
             };
-            if input_entry.input_event().is_some_and(EventRaw::rescued) {
+            if input_entry.event().is_some_and(EventRaw::rescued) {
                 self.rescued_focus = Some(item_position);
                 continue;
             }
-            if self.rescued_focus.is_some() && input_event.is_gain_of_focus() {
+            if self.rescued_focus.is_some() && event.is_gain_of_focus() {
                 self.rescued_focus = None;
             }
-            let keycode = KeyEvent::from(&input_event);
+            let keycode = KeyEvent::from(&event);
             // The batch never has more than `EVENTS_PER_BATCH` events, so there is always room.
             let (Some(preceding), Some(place)) = (
                 pending_items.get_mut(..how_many),
@@ -201,10 +201,10 @@ impl BatchEvents {
     /// Last focus diverted to the reserve that still needs the provider's confirmation.
     #[must_use]
     pub(crate) fn rescued_focus(&self) -> Option<(ReferenceObject<'_>, Instant)> {
-        let raw_bytes = self.events.get(self.rescued_focus?)?.input_event()?;
+        let raw_bytes = self.events.get(self.rescued_focus?)?.event()?;
         let correspondence = raw_bytes.correspondence().ok()?;
-        let input_event = decode_event(&correspondence).ok()?;
-        Some((input_event.accessible_object, raw_bytes.delivered_value()))
+        let event = decode_event(&correspondence).ok()?;
+        Some((event.accessible_object, raw_bytes.delivered_value()))
     }
 
     /// Whether the batch replaced the recovered focus or removed that object from focus.
@@ -215,15 +215,15 @@ impl BatchEvents {
         hour: Instant,
     ) -> bool {
         self.displayable_with_time()
-            .any(|(input_event, _, delivered_value)| {
+            .any(|(event, _, delivered_value)| {
                 delivered_value > hour
-                    && (input_event.is_gain_of_focus()
-                        || (input_event.accessible_object == accessible_object
+                    && (event.is_gain_of_focus()
+                        || (event.accessible_object == accessible_object
                             && (
-                                input_event.class_kind,
-                                input_event.value_type,
-                                input_event.detail,
-                                input_event.data1,
+                                event.class_kind,
+                                event.value_type,
+                                event.detail,
+                                event.data1,
                             ) == ("Object", "StateChanged", "focused", 0)))
             })
     }
@@ -234,10 +234,10 @@ impl BatchEvents {
         self.order
             .iter()
             .filter_map(|&(precedence, item_position)| {
-                let raw_bytes = self.events.get(item_position)?.input_event()?;
+                let raw_bytes = self.events.get(item_position)?.event()?;
                 let correspondence = raw_bytes.correspondence().ok()?;
-                let input_event = decode_event(&correspondence).ok()?;
-                Some((input_event, precedence))
+                let event = decode_event(&correspondence).ok()?;
+                Some((event, precedence))
             })
     }
 
@@ -251,7 +251,7 @@ impl BatchEvents {
         self.events
             .iter()
             .rev()
-            .find_map(InputChannel::input_event)
+            .find_map(InputChannel::event)
             .map(EventRaw::delivered_value)
     }
 
@@ -268,10 +268,10 @@ impl BatchEvents {
         self.order
             .iter()
             .filter_map(|&(precedence, item_position)| {
-                let raw_bytes = self.events.get(item_position)?.input_event()?;
+                let raw_bytes = self.events.get(item_position)?.event()?;
                 let correspondence = raw_bytes.correspondence().ok()?;
-                let input_event = decode_event(&correspondence).ok()?;
-                Some((input_event, precedence, raw_bytes.delivered_value()))
+                let event = decode_event(&correspondence).ok()?;
+                Some((event, precedence, raw_bytes.delivered_value()))
             })
     }
 }
@@ -311,7 +311,7 @@ mod backpressure;
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::tests_common::{input_event, owner_changed};
+    use crate::tests_common::{event_bytes, owner_changed};
 
     const OBJECT: &str = "/org/a11y/atspi/accessible/3";
     const OTHER: &str = "/org/a11y/atspi/accessible/4";
@@ -320,20 +320,20 @@ mod test_suite {
         EventRaw::copy_contents(bytes).unwrap()
     }
 
-    fn current_status(file_path: &str, detail: &str, data1: i32) -> EventRaw {
-        raw_bytes(&input_event(
+    fn current_status(path: &str, detail: &str, data1: i32) -> EventRaw {
+        raw_bytes(&event_bytes(
             ["Object", "StateChanged"],
-            [":1.7", file_path],
+            [":1.7", path],
             detail,
             data1,
             None,
         ))
     }
 
-    fn spoken_text(file_path: &str) -> EventRaw {
-        raw_bytes(&input_event(
+    fn inserted_text(path: &str) -> EventRaw {
+        raw_bytes(&event_bytes(
             ["Object", "TextChanged"],
-            [":1.7", file_path],
+            [":1.7", path],
             "insert",
             0,
             None,
@@ -343,10 +343,10 @@ mod test_suite {
     fn types(verification_batch: &BatchEvents) -> Vec<(String, String, Priority)> {
         verification_batch
             .displayable()
-            .map(|(input_event, precedence)| {
+            .map(|(event, precedence)| {
                 (
-                    input_event.accessible_object.path.to_owned(),
-                    format!("{}:{}", input_event.value_type, input_event.detail),
+                    event.accessible_object.path.to_owned(),
+                    format!("{}:{}", event.value_type, event.detail),
                     precedence,
                 )
             })
@@ -367,8 +367,8 @@ mod test_suite {
         assert_eq!(summary.voided, 2);
         assert_eq!(summary.displayable, 1);
         // The last one stays, with focus on
-        let (input_event, _) = verification_batch.displayable().next().unwrap();
-        assert_eq!(input_event.data1, 1);
+        let (event, _) = verification_batch.displayable().next().unwrap();
+        assert_eq!(event.data1, 1);
     }
 
     #[test]
@@ -397,7 +397,7 @@ mod test_suite {
     fn presents_by_priority_then_by_arrival_order() {
         let mut verification_batch = BatchEvents::new();
         verification_batch
-            .add_to_end(spoken_text(OBJECT))
+            .add_to_end(inserted_text(OBJECT))
             .ok()
             .unwrap();
         verification_batch
@@ -405,7 +405,7 @@ mod test_suite {
             .ok()
             .unwrap();
         verification_batch
-            .add_to_end(spoken_text(OTHER))
+            .add_to_end(inserted_text(OTHER))
             .ok()
             .unwrap();
         verification_batch.sort_items(|_| true);
@@ -420,11 +420,11 @@ mod test_suite {
     fn inserted_text_is_never_cancelled() {
         let mut verification_batch = BatchEvents::new();
         verification_batch
-            .add_to_end(spoken_text(OBJECT))
+            .add_to_end(inserted_text(OBJECT))
             .ok()
             .unwrap();
         verification_batch
-            .add_to_end(spoken_text(OBJECT))
+            .add_to_end(inserted_text(OBJECT))
             .ok()
             .unwrap();
         let summary = verification_batch.sort_items(|_| true);
@@ -475,11 +475,15 @@ mod test_suite {
         let mut verification_batch = BatchEvents::new();
         for _ in 0..EVENTS_PER_BATCH {
             verification_batch
-                .add_to_end(spoken_text(OBJECT))
+                .add_to_end(inserted_text(OBJECT))
                 .ok()
                 .unwrap();
         }
-        assert!(verification_batch.add_to_end(spoken_text(OBJECT)).is_err());
+        assert!(
+            verification_batch
+                .add_to_end(inserted_text(OBJECT))
+                .is_err()
+        );
         assert_eq!(
             verification_batch.sort_items(|_| true).displayable,
             EVENTS_PER_BATCH
@@ -489,10 +493,10 @@ mod test_suite {
     #[test]
     fn coalesces_repeated_format_changes_for_same_object() {
         let mut verification_batch = BatchEvents::new();
-        for file_path in [OBJECT, OBJECT, OTHER, OBJECT] {
-            let change_event = input_event(
+        for path in [OBJECT, OBJECT, OTHER, OBJECT] {
+            let change_event = event_bytes(
                 ["Object", "TextAttributesChanged"],
-                [":1.7", file_path],
+                [":1.7", path],
                 "",
                 0,
                 None,
@@ -524,14 +528,13 @@ mod test_suite {
     #[test]
     fn preserves_minimize_restore_order_and_groups_repeats() {
         let mut verification_batch = BatchEvents::new();
-        for (file_path, value_type) in [
+        for (path, value_type) in [
             (OBJECT, "Minimize"),
             (OTHER, "Minimize"),
             (OBJECT, "Minimize"),
             (OBJECT, "Restore"),
         ] {
-            let change_event =
-                input_event(["Window", value_type], [":1.7", file_path], "", 0, None);
+            let change_event = event_bytes(["Window", value_type], [":1.7", path], "", 0, None);
             verification_batch
                 .add_to_end(raw_bytes(&change_event))
                 .ok()
@@ -553,10 +556,10 @@ mod test_suite {
         let (mut emitter, mut receiver) = crate::event_channel::create_channel_events(8).unwrap();
         let mut verification_batch = BatchEvents::new();
         verification_batch
-            .add_to_end(spoken_text(OTHER))
+            .add_to_end(inserted_text(OTHER))
             .ok()
             .unwrap();
-        let bytes = input_event(
+        let bytes = event_bytes(
             ["Object", "StateChanged"],
             [":1.7", OBJECT],
             "focused",

@@ -29,7 +29,7 @@ end_child() { # PID TENTHS
 close_child() { # PID TENTHS NAME
   end_child "$1" "$2"
   child_status=$?
-  [ "$child_status" -ne 137 ] || { echo "error: $3 no terminó cuando se le pidió" >&2; return 1; }
+  [ "$child_status" -ne 137 ] || { echo "error: $3 did not end when it was asked to" >&2; return 1; }
 }
 
 # Wait for a process that ends by itself, and force it if it does not in this many tenths of a second.
@@ -39,6 +39,16 @@ wait_child() { # PID TENTHS NAME
     sleep 0.1
     child_naps=$((child_naps - 1))
   done
-  ! kill -0 "$1" 2>/dev/null || { echo "error: $3 no terminó a tiempo" >&2; kill -KILL "$1" 2>/dev/null; }
+  ! kill -0 "$1" 2>/dev/null || { echo "error: $3 did not end in time" >&2; kill -KILL "$1" 2>/dev/null; }
   wait "$1" 2>/dev/null
+}
+
+# Ask the recorder to end. One that had ended before, or that fails, leaves a recording that nobody can trust.
+close_recorder() { # PID ERRORS
+  close_child "$1" 100 "the recorder" || return 1
+  [ "$child_status" -eq 0 ] || {
+    echo "error: the recorder ended with $child_status, and the audio may be cut" >&2
+    cat "$2" >&2
+    return 1
+  }
 }

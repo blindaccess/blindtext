@@ -163,7 +163,7 @@ class TestsAwake(unittest.TestCase):
             self.ns["node_links"]([{"id": 1, "type": "PipeWire:Interface:Link", "info": {}}], 10)
 
     def prepare_outcome(self, swap_values: bool = False, no_remove: bool = False) -> dict[str, Any]:
-        current_status = {"lista": self.objects(), "llamadas": [], "reloj": 0.0, "snapshots": 0}
+        current_status = {"lista": self.objects(), "llamadas": [], "clock": 0.0, "snapshots": 0}
         self.ns["awake_source"](current_status["lista"], 1)
 
         def objects(greatest: int) -> list[Any]:
@@ -194,11 +194,11 @@ class TestsAwake(unittest.TestCase):
 
     def execute(self, current_status: dict[str, Any]) -> None:
         with (
-            mock.patch.object(time, "monotonic", side_effect=lambda: current_status["reloj"]),
+            mock.patch.object(time, "monotonic", side_effect=lambda: current_status["clock"]),
             mock.patch.object(
                 time,
                 "sleep",
-                side_effect=lambda dt: current_status.update(reloj=current_status["reloj"] + dt),
+                side_effect=lambda dt: current_status.update(clock=current_status["clock"] + dt),
             ),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
@@ -228,7 +228,7 @@ class TestsAwake(unittest.TestCase):
         current_status = self.prepare_outcome(no_remove=True)
         with self.assertRaises(RuntimeError):
             self.execute(current_status)
-        self.assertLessEqual(current_status["reloj"], 10.0)
+        self.assertLessEqual(current_status["clock"], 10.0)
         self.assertFalse((self.runtime / "salida-desenlazada-1").exists())
         self.assertTrue(all(couple == (101, 201) for couple in current_status["llamadas"]))
 

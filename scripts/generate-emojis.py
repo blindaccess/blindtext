@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenera offline los nombres españoles desde fuentes Unicode fijadas."""
+"""Generates the Spanish names again from pinned Unicode sources, without network."""
 
 import argparse
 import hashlib
@@ -62,7 +62,7 @@ PATHS_CLDR = {
 
 
 class ErrorCatalog(ValueError):
-    """Indica una fuente inválida o una regeneración no reproducible."""
+    """A source is not valid, or what was generated is not reproducible."""
 
 
 def require(condition: bool, correspondence: str) -> None:
@@ -89,18 +89,18 @@ def read_provenance(root: Path) -> dict[str, Any]:
         "version_ucd": "18.0.0",
     }
     for data_field, anticipated in expected_values.items():
-        require(data.get(data_field) == anticipated, f"Procedencia inválida: {data_field}")
-    require(set(data["fuentes"]) == set(PATHS), "Lista de fuentes inválida")
+        require(data.get(data_field) == anticipated, f"Invalid origin: {data_field}")
+    require(set(data["fuentes"]) == set(PATHS), "Invalid list of sources")
     index_card = data["fuentes"]["GraphemeBreakProperty.txt"]
-    require(index_card.get("licencia") == "Unicode-3.0", "Licencia GCB inválida")
-    require(index_card.get("aviso") == "© 2026 Unicode®, Inc.", "Aviso GCB inválido")
+    require(index_card.get("licencia") == "Unicode-3.0", "Invalid GCB license")
+    require(index_card.get("aviso") == "© 2026 Unicode®, Inc.", "Invalid GCB notice")
     require(
         index_card.get("terminos") == "https://www.unicode.org/terms_of_use.html",
-        "Términos GCB inválidos",
+        "Invalid GCB terms",
     )
     require(
         index_card.get("licencia_completa") == PATHS["LICENSE-UNICODE"],
-        "Ruta de licencia GCB inválida",
+        "Invalid path of the GCB license",
     )
     return data
 
@@ -110,18 +110,18 @@ def read_sources(root: Path) -> dict[Any, Any]:
     source_items = {}
     for object_name, file_path in PATHS.items():
         index_card = provenance["fuentes"][object_name]
-        require(index_card["ruta"] == file_path, f"Ruta no fijada: {object_name}")
-        require(index_card["url"] == url_expected(object_name), f"URL no fijada: {object_name}")
+        require(index_card["ruta"] == file_path, f"Path not pinned: {object_name}")
+        require(index_card["url"] == url_expected(object_name), f"URL not pinned: {object_name}")
         contents_value = (root / file_path).read_bytes()
-        require(len(contents_value) == index_card["bytes"], f"Tamaño inválido: {object_name}")
+        require(len(contents_value) == index_card["bytes"], f"Invalid size: {object_name}")
         require(
             hashlib.sha256(contents_value).hexdigest() == index_card["sha256"],
-            f"Hash inválido: {object_name}",
+            f"Invalid hash: {object_name}",
         )
         source_items[object_name] = contents_value.decode("utf-8")
     require(
         "SPDX-License-Identifier: Unicode-3.0" in source_items["LICENSE-UNICODE"],
-        "Falta licencia Unicode-3.0",
+        "The Unicode-3.0 license is missing",
     )
     return source_items
 
@@ -131,21 +131,21 @@ def sin_selector(sequence_chain: str) -> str:
 
 
 def incorporate_name(names: dict[Any, Any], sequence_chain: str, object_name: str) -> None:
-    require(bool(sequence_chain), "Clave TTS vacía")
+    require(bool(sequence_chain), "Empty TTS key")
     require(
         not any(unicodedata.category(c) in ("Cc", "Cs") for c in sequence_chain),
-        "Clave TTS con caracteres de control",
+        "The TTS key has control characters",
     )
-    require(bool(object_name.strip()), "Nombre TTS vacío")
-    require(object_name == object_name.strip(), "Nombre TTS con espacios externos")
+    require(bool(object_name.strip()), "Empty TTS name")
+    require(object_name == object_name.strip(), "The TTS name has spaces around it")
     require(
         not any(unicodedata.category(c).startswith("C") for c in object_name),
-        "Nombre TTS con caracteres de control",
+        "The TTS name has control characters",
     )
     keycode = sin_selector(sequence_chain)
-    require(bool(keycode), "Clave TTS sin contenido")
+    require(bool(keycode), "The TTS key has no content")
     previous = names.get(keycode)
-    require(previous is None or previous == object_name, "Nombres TTS en conflicto")
+    require(previous is None or previous == object_name, "The TTS names contradict each other")
     names[keycode] = object_name
 
 
@@ -154,7 +154,7 @@ def extract_names(texts: list[Any]) -> dict[Any, Any]:
     for spoken_text in texts:
         document_value = ET.fromstring(spoken_text)  # noqa: S314 # a file of this repository
         language = document_value.find("./identity/language")
-        require(language is not None and language.get("type") == "es", "Idioma CLDR inválido")
+        require(language is not None and language.get("type") == "es", "Invalid CLDR language")
         for annotation in document_value.findall("./annotations/annotation[@type='tts']"):
             object_name = annotation.text or ""
             if object_name in ("↑↑↑", "∅∅∅"):
@@ -164,7 +164,7 @@ def extract_names(texts: list[Any]) -> dict[Any, Any]:
 
 
 def extract_sequences(spoken_text: str) -> list[Any]:
-    require("# Version: 18.0" in spoken_text.splitlines(), "Versión Emoji inválida")
+    require("# Version: 18.0" in spoken_text.splitlines(), "Invalid Emoji version")
     records = []
     for text_line in spoken_text.splitlines():
         primary = text_line.partition("#")[0].strip()
@@ -172,10 +172,10 @@ def extract_sequences(spoken_text: str) -> list[Any]:
             continue
         codes, separator, current_status = primary.partition(";")
         current_status = current_status.strip()
-        require(bool(separator) and current_status in STATES, "Registro Emoji inválido")
+        require(bool(separator) and current_status in STATES, "Invalid Emoji record")
         sequence_chain = "".join(chr(int(source_code, 16)) for source_code in codes.split())
-        require(bool(sequence_chain), "Secuencia Emoji vacía")
-        require(not any(0xD800 <= ord(c) <= 0xDFFF for c in sequence_chain), "Surrogado Emoji")
+        require(bool(sequence_chain), "Empty Emoji sequence")
+        require(not any(0xD800 <= ord(c) <= 0xDFFF for c in sequence_chain), "Emoji surrogate")
         records.append((sequence_chain, current_status))
     return records
 
@@ -187,7 +187,7 @@ def select_catalog(names: dict[Any, Any], records: list[Any]) -> tuple[Any, Any,
     for sequence_chain, current_status in records:
         require(
             sequence_chain not in states or states[sequence_chain] == current_status,
-            "Secuencia repetida con estado distinto",
+            "Repeated sequence with another state",
         )
         states[sequence_chain] = current_status
         object_name = names.get(sin_selector(sequence_chain))
@@ -195,7 +195,7 @@ def select_catalog(names: dict[Any, Any], records: list[Any]) -> tuple[Any, Any,
             without_tts[current_status] += 1
             continue
         catalog[sequence_chain] = object_name
-    require(without_tts["fully-qualified"] == 0, "Falta TTS fully-qualified")
+    require(without_tts["fully-qualified"] == 0, "A fully-qualified sequence has no TTS")
     pairs = sorted(catalog.items(), key=lambda couple: couple[0].encode("utf-8"))
     return pairs, states, without_tts
 
@@ -272,17 +272,17 @@ def format_rust(source_code: str) -> bytes:
 
 def read_interval(spoken_text: str) -> tuple[Any, Any]:
     found = re.fullmatch(r"([0-9A-F]{4,6})(?:\.\.([0-9A-F]{4,6}))?", spoken_text)
-    require(found is not None, "Intervalo GCB malformado")
+    require(found is not None, "Malformed GCB range")
     startup_state = int(found.group(1), 16)
     end_point = int(found.group(2) or found.group(1), 16)
-    require(0 <= startup_state <= end_point <= 0x10FFFF, "Intervalo GCB fuera de límite")
+    require(0 <= startup_state <= end_point <= 0x10FFFF, "GCB range out of bounds")
     return startup_state, end_point
 
 
 def validate_overlaps(intervals: Iterable[tuple[int, int]]) -> None:
     last_entry = -1
     for startup_state, end_point in sorted(intervals):
-        require(startup_state > last_entry, "Intervalos GCB solapados")
+        require(startup_state > last_entry, "The GCB ranges overlap")
         last_entry = end_point
 
 
@@ -290,11 +290,14 @@ def extract_properties(spoken_text: str) -> dict[str, list[Any]]:
     line_count = spoken_text.splitlines()
     require(
         bool(line_count) and line_count[0] == "# GraphemeBreakProperty-18.0.0.txt",
-        "Versión GCB inválida",
+        "Invalid GCB version",
     )
-    require("# © 2026 Unicode®, Inc." in spoken_text.splitlines(), "Falta aviso Unicode GCB")
     require(
-        "https://www.unicode.org/terms_of_use.html" in spoken_text, "Faltan términos Unicode GCB"
+        "# © 2026 Unicode®, Inc." in spoken_text.splitlines(), "The GCB Unicode notice is missing"
+    )
+    require(
+        "https://www.unicode.org/terms_of_use.html" in spoken_text,
+        "The GCB Unicode terms are missing",
     )
     properties = {input_value: [] for input_value in VALUES_GCB}
     for text_line in spoken_text.splitlines():
@@ -303,10 +306,12 @@ def extract_properties(spoken_text: str) -> dict[str, list[Any]]:
             continue
         range_extent, separator, property = primary.partition(";")
         property = property.strip()
-        require(bool(separator) and property in VALUES_GCB, "Propiedad GCB inválida")
+        require(bool(separator) and property in VALUES_GCB, "Invalid GCB property")
         startup_state, end_point = read_interval(range_extent.strip())
         preceding = properties[property]
-        require(not preceding or startup_state > preceding[-1][1], "Intervalos GCB desordenados")
+        require(
+            not preceding or startup_state > preceding[-1][1], "The GCB ranges are not in order"
+        )
         preceding.append((startup_state, end_point))
     validate_overlaps(interval for ranges in properties.values() for interval in ranges)
     return properties
@@ -315,10 +320,10 @@ def extract_properties(spoken_text: str) -> dict[str, list[Any]]:
 def merge_intervals(intervals: Iterable[tuple[int, int]]) -> list[Any]:
     merged = []
     for startup_state, end_point in sorted(intervals):
-        require(0 <= startup_state <= end_point <= 0x10FFFF, "Intervalo GCB fuera de límite")
+        require(0 <= startup_state <= end_point <= 0x10FFFF, "GCB range out of bounds")
         if merged:
             previous_start, prior_end = merged[-1]
-            require(startup_state > prior_end, "Intervalos GCB solapados")
+            require(startup_state > prior_end, "The GCB ranges overlap")
             if startup_state == prior_end + 1:
                 merged[-1] = (previous_start, end_point)
                 continue
@@ -418,13 +423,13 @@ def execute(call_arguments: argparse.Namespace | None = None) -> int:
     operation_mode.add_argument(
         "--comprobar",
         action="store_true",
-        help="Comparar las tres salidas sin escribir (predeterminado)",
+        help="Compare the three outputs without writing (default)",
         dest="inspect_state",
     )
     operation_mode.add_argument(
         "--escribir",
         action="store_true",
-        help="Reemplazar explícitamente las tres salidas",
+        help="Replace the three outputs",
         dest="author",
     )
     options = parser.parse_args(call_arguments)
@@ -435,7 +440,7 @@ def execute(call_arguments: argparse.Namespace | None = None) -> int:
         for file_path, contents_value in outputs.items():
             require(
                 read_plain(options.root / file_path, MAXIMUM_OUTPUT) == contents_value,
-                f"Archivo desactualizado: {file_path}; regenerar con --escribir",
+                f"Out of date: {file_path}; generate it again with --escribir",
             )
     print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
     return 0

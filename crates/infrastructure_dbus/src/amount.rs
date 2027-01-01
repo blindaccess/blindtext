@@ -114,8 +114,8 @@ impl<'a> Reader<'a> {
         let mut interior = self.inside()?;
         interior.line_up(Alignment::Eight)?;
         let mut traversal = interior;
-        for data_field in data_fields.clone() {
-            traversal.bypass(data_field)?;
+        for field in data_fields.clone() {
+            traversal.bypass(field)?;
         }
         self.reach(&traversal);
         Ok(Values::new(interior, data_fields))
@@ -158,11 +158,11 @@ impl<'a> Reader<'a> {
         let input_entry = value_type.element().ok_or(error)?;
         let mut data_fields = input_entry.data_fields().ok_or(error)?;
         let keycode = data_fields.next().ok_or(error)?;
-        let input_value = data_fields.next().ok_or(error)?;
+        let value = data_fields.next().ok_or(error)?;
         Ok(Dictionary {
             reader: self.enter_list(input_entry)?.inside()?,
             keycode,
-            input_value,
+            value,
             completed_record: false,
         })
     }
@@ -229,9 +229,9 @@ impl<'a> Iterator for Values<'a> {
         let Some(value_type) = self.types.next() else {
             return self.finalize().map(Err);
         };
-        let input_value = self.reader.fetch_value(value_type);
-        self.completed_record = input_value.is_err();
-        Some(input_value)
+        let value = self.reader.fetch_value(value_type);
+        self.completed_record = value.is_err();
+        Some(value)
     }
 }
 
@@ -253,7 +253,7 @@ impl<'a> Alternative<'a> {
     ///
     /// # Errors
     /// Any read error of the contents' type.
-    pub fn input_value(&self) -> Result<Amount<'a>, ErrorCable> {
+    pub fn value(&self) -> Result<Amount<'a>, ErrorCable> {
         let mut reader = self.reader;
         reader.fetch_value(self.value_type)
     }
@@ -282,9 +282,9 @@ impl<'a> Iterator for List<'a> {
         if self.finished_operation || self.reader.remaining() == 0 {
             return None;
         }
-        let input_value = self.reader.fetch_value(self.element);
-        self.finished_operation = input_value.is_err();
-        Some(input_value)
+        let value = self.reader.fetch_value(self.element);
+        self.finished_operation = value.is_err();
+        Some(value)
     }
 }
 
@@ -293,7 +293,7 @@ impl<'a> Iterator for List<'a> {
 pub struct Dictionary<'a> {
     reader: Reader<'a>,
     keycode: TypeUnique<'a>,
-    input_value: TypeUnique<'a>,
+    value: TypeUnique<'a>,
     completed_record: bool,
 }
 
@@ -301,8 +301,8 @@ impl<'a> Dictionary<'a> {
     fn read_input(&mut self) -> Result<(Amount<'a>, Amount<'a>), ErrorCable> {
         self.reader.line_up(Alignment::Eight)?;
         let keycode = self.reader.fetch_value(self.keycode)?;
-        let input_value = self.reader.fetch_value(self.input_value)?;
-        Ok((keycode, input_value))
+        let value = self.reader.fetch_value(self.value)?;
+        Ok((keycode, value))
     }
 }
 
@@ -324,16 +324,16 @@ mod test_suite {
     use super::*;
     use crate::order::OrderBytes;
 
-    fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-        TypeUnique::new(spoken_text.as_bytes()).unwrap()
+    fn value_type(signature: &str) -> TypeUnique<'_> {
+        TypeUnique::new(signature.as_bytes()).unwrap()
     }
 
     fn compact_object(project_data: &[u8]) -> Reader<'_> {
         Reader::new(project_data, OrderBytes::Small)
     }
 
-    fn u32_of(input_value: Result<Amount<'_>, ErrorCable>) -> u32 {
-        match input_value {
+    fn u32_of(amount: Result<Amount<'_>, ErrorCable>) -> u32 {
+        match amount {
             Ok(Amount::U32(number)) => number,
             other_item => panic!("se esperaba un u32: {other_item:?}"),
         }
@@ -362,7 +362,7 @@ mod test_suite {
         let mut reader = Reader::new(&project_data, OrderBytes::Large);
         let variant = reader.read_variant().unwrap();
         assert_eq!(variant.value_type().bytes(), b"t");
-        assert!(matches!(variant.input_value(), Ok(Amount::U64(5))));
+        assert!(matches!(variant.value(), Ok(Amount::U64(5))));
         assert_eq!(reader.remaining(), 0);
     }
 
@@ -436,7 +436,7 @@ mod test_suite {
         assert_eq!(reader.item_position(), 12);
         assert_eq!(reader.read_byte(), Ok(9));
         match data_fields.next() {
-            Some(Ok(Amount::StringValue(string))) => assert_eq!(string.spoken_text(), Ok("a")),
+            Some(Ok(Amount::StringValue(string))) => assert_eq!(string.text(), Ok("a")),
             other_item => panic!("{other_item:?}"),
         }
         assert_eq!(u32_of(data_fields.next().unwrap()), 7);
@@ -464,18 +464,18 @@ mod test_suite {
         ];
         let mut reader = compact_object(&project_data);
         let mut dictionary = reader.read_dictionary(value_type("a{sv}")).unwrap();
-        let (keycode, input_value) = dictionary.next().unwrap().unwrap();
+        let (keycode, value) = dictionary.next().unwrap().unwrap();
         assert!(matches!(keycode, Amount::StringValue(c) if c.bytes() == b"a"));
-        let Amount::Alternative(variant) = input_value else {
+        let Amount::Alternative(variant) = value else {
             panic!("se esperaba una variante");
         };
-        assert_eq!(u32_of(variant.input_value()), 5);
-        let (keycode, input_value) = dictionary.next().unwrap().unwrap();
+        assert_eq!(u32_of(variant.value()), 5);
+        let (keycode, value) = dictionary.next().unwrap().unwrap();
         assert!(matches!(keycode, Amount::StringValue(c) if c.bytes() == b"b"));
-        let Amount::Alternative(variant) = input_value else {
+        let Amount::Alternative(variant) = value else {
             panic!("se esperaba una variante");
         };
-        assert!(matches!(variant.input_value(), Ok(Amount::Byte(6))));
+        assert!(matches!(variant.value(), Ok(Amount::Byte(6))));
         assert!(dictionary.next().is_none());
         assert_eq!(reader.remaining(), 0);
     }
@@ -628,12 +628,18 @@ mod test_suite {
 
     #[test]
     fn variants_contribute_to_container_depth() {
-        // Array of arrays with a variant at the bottom: the counter does not reset.
-        let mut reader = compact_object(&[]);
-        for _ in 0..64 {
-            reader = reader.inside().unwrap();
+        // The list is one container more, and what is inside it goes on with the same count.
+        for (levels, expected) in [(63, Ok(())), (64, Err(ErrorCable::DepthTotalExceeded))] {
+            let variants = variants_nested(levels);
+            let mut project_data = u32::try_from(variants.len())
+                .unwrap()
+                .to_le_bytes()
+                .to_vec();
+            project_data.extend_from_slice(&variants);
+            let mut reader = compact_object(&project_data);
+            let mut items = reader.read_list(TypeUnique::new(b"av").unwrap()).unwrap();
+            assert_eq!(items.next().unwrap().map(|_| ()), expected, "{levels}");
         }
-        assert_eq!(reader.inside().unwrap_err(), ErrorCable::DepthTotalExceeded);
     }
 
     #[test]

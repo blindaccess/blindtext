@@ -29,10 +29,10 @@ proptest! {
 
     #[test]
     fn id_object_preserves_each_value_no_null_and_reserve_zero(
-        input_value in any::<u32>(),
+        number in any::<u32>(),
     ) {
-        let outcome = ObjectId::new(input_value).map(ObjectId::number);
-        let anticipated = if input_value == 0 { None } else { Some(input_value) };
+        let outcome = ObjectId::new(number).map(ObjectId::number);
+        let anticipated = if number == 0 { None } else { Some(number) };
         prop_assert_eq!(outcome, anticipated);
     }
 
@@ -101,10 +101,10 @@ proptest! {
     ) {
         let preceding: Vec<ObjectId> = name_prefix
             .iter()
-            .map(|input_value| ObjectId::new(*input_value).unwrap())
+            .map(|number| ObjectId::new(*number).unwrap())
             .collect();
         let mut current_items = preceding.clone();
-        current_items.extend(new_entries.into_iter().map(|input_value| ObjectId::new(input_value).unwrap()));
+        current_items.extend(new_entries.into_iter().map(|number| ObjectId::new(number).unwrap()));
 
         prop_assert_eq!(
             ancestors_new(&preceding, &current_items),
@@ -116,23 +116,23 @@ proptest! {
     fn ancestors_new_from_change_of_branch_returns_the_path_current_remaining(
         common in prop::collection::vec(1_u32.., 0..32),
         previous in 1_u32..,
-        current_item in 1_u32..,
+        current in 1_u32..,
         pending_queue in prop::collection::vec(1_u32.., 0..32),
     ) {
-        prop_assume!(previous != current_item);
+        prop_assume!(previous != current);
         prop_assume!(!common.is_empty() || !pending_queue.contains(&previous));
         let mut preceding: Vec<ObjectId> = common
             .iter()
-            .map(|input_value| ObjectId::new(*input_value).unwrap())
+            .map(|number| ObjectId::new(*number).unwrap())
             .collect();
         preceding.push(ObjectId::new(previous).unwrap());
 
         let mut current_items: Vec<ObjectId> = common
             .iter()
-            .map(|input_value| ObjectId::new(*input_value).unwrap())
+            .map(|number| ObjectId::new(*number).unwrap())
             .collect();
-        current_items.push(ObjectId::new(current_item).unwrap());
-        current_items.extend(pending_queue.into_iter().map(|input_value| ObjectId::new(input_value).unwrap()));
+        current_items.push(ObjectId::new(current).unwrap());
+        current_items.extend(pending_queue.into_iter().map(|number| ObjectId::new(number).unwrap()));
 
         prop_assert_eq!(
             ancestors_new(&preceding, &current_items),

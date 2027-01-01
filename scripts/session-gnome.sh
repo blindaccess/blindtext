@@ -8,10 +8,10 @@ directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 
 usage_text() {
   cat <<'EOF'
-uso: scripts/session-gnome.sh [--resolucion ANCHOxALTO] [--ayuda]
+usage: scripts/session-gnome.sh [--resolucion WIDTHxHEIGHT] [--ayuda]
 
-levanta gnome shell headless en un bus d-bus descartable.
-la resolución predeterminada del monitor virtual es 1280x720.
+starts a headless gnome shell on a throwaway d-bus bus.
+The default resolution of the virtual monitor is 1280x720.
 EOF
 }
 
@@ -19,7 +19,7 @@ resolution=1280x720
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --resolucion)
-      [ "$#" -ge 2 ] || session_error "falta la resolución después de --resolucion"
+      [ "$#" -ge 2 ] || session_error "the resolution after --resolucion is missing"
       resolution=$2
       shift 2
       ;;
@@ -27,7 +27,7 @@ while [ "$#" -gt 0 ]; do
       usage_text
       exit 0
       ;;
-    *) session_error "opción desconocida: $1" ;;
+    *) session_error "unknown option: $1" ;;
   esac
 done
 

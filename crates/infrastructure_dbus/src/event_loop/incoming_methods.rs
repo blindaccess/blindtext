@@ -63,7 +63,7 @@ impl HeldCall {
         }
         Some(Self::Refused {
             serial: header.fixed.serial,
-            sender: header.data_fields.sender?.spoken_text().ok()?.into(),
+            sender: header.data_fields.sender?.text().ok()?.into(),
         })
     }
 }

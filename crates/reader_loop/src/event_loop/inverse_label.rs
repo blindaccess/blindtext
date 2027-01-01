@@ -67,8 +67,8 @@ impl LabelInverse {
             Some(Ok(Search::Pending)) => None,
             Some(Ok(Search::Found)) => {
                 let candidate_option = self.candidate_option.take()?;
-                let current_item = origin_state.and_then(|id| label_previous(service.mirror(), id));
-                (current_item.as_ref() == Some(&candidate_option)).then_some(candidate_option)
+                let label_now = origin_state.and_then(|id| label_previous(service.mirror(), id));
+                (label_now.as_ref() == Some(&candidate_option)).then_some(candidate_option)
             }
             Some(Ok(Search::Nothing)) => {
                 self.denied = origin_state;

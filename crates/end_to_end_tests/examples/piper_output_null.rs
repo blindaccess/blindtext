@@ -115,7 +115,7 @@ mod linux {
         let model_decoder = fs::read(call_arguments.message_decoder)?;
         let runtime = RuntimeOnnx::load_data(&call_arguments.library)?;
         let phonemes =
-            super::input_entry::phonemes(call_arguments.spoken_text.as_deref(), &configuration)?;
+            super::input_entry::phonemes(call_arguments.text.as_deref(), &configuration)?;
         test_models(
             &runtime,
             &configuration,
@@ -170,7 +170,7 @@ mod linux {
         ids: &mut [i64],
     ) -> Outcome<()> {
         let generations = CounterGeneration::new();
-        let validity = ValidityPiper::of_order(&generations, generations.current_item());
+        let validity = ValidityPiper::of_order(&generations, generations.current());
         let mut area = AreaEncodingPiper::new(ids);
         let mut space = vec![0.0; message_decoder.capacity_area(MAXIMUM_SEGMENT)?];
         let cost = warm_daniela(serializer, message_decoder, &mut area, &mut space)?;
@@ -235,7 +235,7 @@ mod linux {
         let error = || io::Error::other("piper.sonda_requiere_audio_nulo");
         let pid = std::env::var("BLINDTEXT_PIPEWIRE_PID")
             .ok()
-            .and_then(|spoken_text| spoken_text.parse::<u32>().ok())
+            .and_then(|text| text.parse::<u32>().ok())
             .filter(|&pid| pid > 1)
             .ok_or_else(error)?;
         let procedure = PathBuf::from(format!("/proc/{pid}"));
@@ -280,7 +280,7 @@ mod linux {
             let library = LibraryPipewire::load_data()?;
             let (control, mut producer, processor) = create_stream_audio::<BLOCK>(BLOCKS_RING)?;
             let mark = control
-                .current_item()
+                .current()
                 .ok_or_else(|| io::Error::other("piper.sonda_marca_ausente"))?;
             producer.prepare_generation(&mark)?;
             let observation = Arc::new(Observation::default());

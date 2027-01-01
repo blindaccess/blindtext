@@ -202,7 +202,7 @@ class TestsConsumption(unittest.TestCase):
         def object_graph(cycle: int) -> dict[str, Any]:
             current_status["grafos"].append(self.clock.ns)
             if edges and len(current_status["grafos"]) == 2:
-                raise RuntimeError("reaparecieron edges")
+                raise RuntimeError("edges came back")
             return {"nodo": 10, "serial": 700, "objetos": []}
 
         def read_from(pid: int) -> dict[str, Any]:

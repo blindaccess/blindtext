@@ -175,6 +175,26 @@ def pass_through(session: Session) -> None:
     closes(session)
 
 
+# While the focus mode is on, the arrows are of the page. In navigation each one reads its line.
+def web_modes(session: Session) -> None:
+    answers_in_steps(
+        session,
+        {
+            "browse-arrow": ("La corriente baja despacio.",),
+            "pinned-browse-arrow": ("abxc",),
+            "pinned-link-arrow": ("Enlace de la plaza",),
+            "report": (
+                "Texto abxc. Flechas de la página 0, 1, 1, 1. Editor con abc. Con foco fijado.",
+            ),
+        },
+    )
+    for step in ("editor-arrow", "pinned-focus-arrow", "pinned-next-arrow"):
+        require(not session.during(step), f"{step}: {session.during(step)}")
+    modes = [text for text in session.texts() if text in ("Modo navegación.", "Modo foco.")]
+    require(modes == ["Modo navegación.", "Modo foco."], f"the modes were said as {modes}")
+    closes(session)
+
+
 # Whatever the moment in which a button changes its name, the user ends up knowing the last one, and
 # hears it once.
 def renamed_focus(session: Session) -> None:
@@ -201,6 +221,7 @@ def late_cursor(session: Session) -> None:
         moved = [at for at in late if mark.at <= at < named[0]]
         require(moved, f"{mark.text}: the cursor did not move before the answer")
     require(selections == 10, f"there were {selections} selections")
+    require(session.during("close")[-1:] == [CLOSED], "the reader did not say that it closed")
 
 
 CHECKS = {
@@ -216,4 +237,5 @@ CHECKS = {
     "selection-changed": selection_changed,
     "web-edit": web_edit,
     "web-metadata": web_metadata,
+    "web-modes": web_modes,
 }

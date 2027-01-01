@@ -16,14 +16,14 @@ pub enum Data {
 }
 
 impl From<&str> for Data {
-    fn from(spoken_text: &str) -> Self {
-        Self::TextContent(spoken_text.to_owned())
+    fn from(text: &str) -> Self {
+        Self::TextContent(text.to_owned())
     }
 }
 
 impl From<String> for Data {
-    fn from(spoken_text: String) -> Self {
-        Self::TextContent(spoken_text)
+    fn from(text: String) -> Self {
+        Self::TextContent(text)
     }
 }
 
@@ -34,8 +34,8 @@ impl From<i64> for Data {
 }
 
 impl From<bool> for Data {
-    fn from(input_value: bool) -> Self {
-        Self::Boolean(input_value)
+    fn from(is_true: bool) -> Self {
+        Self::Boolean(is_true)
     }
 }
 
@@ -62,12 +62,12 @@ fn assemble_text(value_type: &str, data_fields: &[(&str, Data)]) -> String {
         text_line.push_str(keycode);
         text_line.push('=');
         match data_record {
-            Data::TextContent(spoken_text) => write_text_flat(&mut text_line, spoken_text),
+            Data::TextContent(text) => write_text_flat(&mut text_line, text),
             Data::Number(number) => {
                 let _ = write!(text_line, "{number}");
             }
-            Data::Boolean(input_value) => {
-                text_line.push_str(if *input_value { "si" } else { "no" });
+            Data::Boolean(is_true) => {
+                text_line.push_str(if *is_true { "si" } else { "no" });
             }
             Data::Pairs(pairs) => write_pairs(&mut text_line, pairs, ("=", " "), write_quoted),
         }
@@ -97,24 +97,25 @@ fn write_pairs(
     output.push(']');
 }
 
-/// the text goes in quotes if it has spaces, quotes, or is empty; line breaks are written as `\n`
+/// the text goes in quotes if it has spaces, quotes, or is empty, and if it begins like a list; line breaks are written as `\n`
 /// so that each event takes up a single line.
-fn write_text_flat(output_result: &mut String, spoken_text: &str) {
-    let needs_quotes = spoken_text.is_empty()
-        || spoken_text
+fn write_text_flat(output_result: &mut String, text: &str) {
+    let needs_quotes = text.is_empty()
+        || text.starts_with(['[', '{'])
+        || text
             .chars()
             .any(|letter| letter.is_whitespace() || letter == '"' || letter.is_control());
     if needs_quotes {
-        write_quoted(output_result, spoken_text);
+        write_quoted(output_result, text);
     } else {
-        output_result.push_str(spoken_text);
+        output_result.push_str(text);
     }
 }
 
 // Write a text between quotes, in one line whatever it has.
-fn write_quoted(output_result: &mut String, spoken_text: &str) {
+fn write_quoted(output_result: &mut String, text: &str) {
     output_result.push('"');
-    for letter in spoken_text.chars() {
+    for letter in text.chars() {
         match letter {
             '"' => output_result.push_str("\\\""),
             '\\' => output_result.push_str("\\\\"),
@@ -138,12 +139,12 @@ fn assemble_json(value_type: &str, data_fields: &[(&str, Data)]) -> String {
         write_text_json(&mut text_line, keycode);
         text_line.push(':');
         match data_record {
-            Data::TextContent(spoken_text) => write_text_json(&mut text_line, spoken_text),
+            Data::TextContent(text) => write_text_json(&mut text_line, text),
             Data::Number(number) => {
                 let _ = write!(text_line, "{number}");
             }
-            Data::Boolean(input_value) => {
-                text_line.push_str(if *input_value { "true" } else { "false" });
+            Data::Boolean(is_true) => {
+                text_line.push_str(if *is_true { "true" } else { "false" });
             }
             Data::Pairs(pairs) => write_pairs(&mut text_line, pairs, (",", ","), write_text_json),
         }
@@ -152,9 +153,9 @@ fn assemble_json(value_type: &str, data_fields: &[(&str, Data)]) -> String {
     text_line
 }
 
-fn write_text_json(output_result: &mut String, spoken_text: &str) {
+fn write_text_json(output_result: &mut String, text: &str) {
     output_result.push('"');
-    for letter in spoken_text.chars() {
+    for letter in text.chars() {
         match letter {
             '"' => output_result.push_str("\\\""),
             '\\' => output_result.push_str("\\\\"),
@@ -194,13 +195,13 @@ mod test_suite {
 
     #[test]
     fn newline_in_text_does_not_split_line() {
-        let spoken_text = assemble(
+        let line = assemble(
             Format::TextContent,
             "evento",
             &[("valor", "uno\ndos".into())],
         );
-        assert!(!spoken_text.contains('\n'));
-        assert_eq!(spoken_text, "evento: valor=\"uno\\ndos\"");
+        assert!(!line.contains('\n'));
+        assert_eq!(line, "evento: valor=\"uno\\ndos\"");
         let json = assemble(
             Format::Json,
             "evento",

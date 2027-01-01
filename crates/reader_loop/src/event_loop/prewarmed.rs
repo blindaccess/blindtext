@@ -14,9 +14,9 @@
 use crate::applications::BatchFocus;
 use application_layer::{
     prepared_windows::{FocusCount, PreparedWindows, WindowEvent},
-    queries::{CardQueries, EventBatch, StateBatchFocus},
+    queries::{CardQueries, EventBatch, ResultBatch, StateBatchFocus},
 };
-use domain::{Happening, WindowChange};
+use domain::{Happening, ObjectAddress, WindowChange};
 
 use super::ReaderLoop;
 
@@ -24,11 +24,19 @@ use super::ReaderLoop;
 #[derive(Default)]
 pub(super) struct Prewarm {
     batch: Option<BatchFocus>,
+    /// the window of that batch.
+    window: Option<ObjectAddress>,
     /// `--no-warmup` turns it off to compare.
     pub(super) is_disabled: bool,
     pub(super) windows: PreparedWindows,
     /// the focus in progress, to compare with and without prewarm.
     count: FocusCount,
+}
+
+// Tell whether the mirror has everything that was asked. The walk may end at the window although some data
+// of it was refused.
+const fn was_prepared(outcome: &ResultBatch) -> bool {
+    outcome.complete_item && outcome.expired_items == 0 && outcome.rejected_items == 0
 }
 
 impl ReaderLoop {
@@ -49,6 +57,9 @@ impl ReaderLoop {
                 WindowChange::Destroyed => WindowEvent::Destroyed,
                 WindowChange::Minimized | WindowChange::Restored => continue,
             };
+            if change == WindowEvent::Destroyed {
+                self.prewarm.count.forget(event.source);
+            }
             windows.note(event.source, change);
         }
     }
@@ -67,11 +78,12 @@ impl ReaderLoop {
         self.release_prewarmed();
         // walking the mirror to find the focused one costs O(n) just when the focus is about to
         // arrive.
-        let window = window.as_reference();
-        let Some(batch) = self.take_batch(window.sender, window.path) else {
+        let reference = window.as_reference();
+        let Some(batch) = self.take_batch(reference.sender, reference.path) else {
             return;
         };
         self.prewarm.batch = Some(batch);
+        self.prewarm.window = Some(window);
         self.counters.warmed_started += 1;
     }
 
@@ -83,9 +95,9 @@ impl ReaderLoop {
         match self.desk.live.service().advance_batch_focus(&mut batch) {
             Ok(StateBatchFocus::InProgress) => self.prewarm.batch = Some(batch),
             Ok(StateBatchFocus::Completed(outcome)) => {
-                if outcome.complete_item && outcome.expired_items == 0 {
+                if was_prepared(&outcome) {
                     self.counters.warmed_complete += 1;
-                    self.prewarm.count.note_prepared();
+                    self.prewarm.count.note_prepared(self.prewarm.window);
                 }
                 self.details.free = Some(batch);
             }
@@ -109,10 +121,12 @@ impl ReaderLoop {
         self.counters.warmed_cancelled += u32::from(self.release_prewarmed());
     }
 
-    /// opens the count of the starting focus: whether it came from a complete prewarm.
+    /// opens the count of the starting focus: whether it came from a complete prewarm. a value or a state
+    /// that is announced is not another focus.
     pub(super) fn open_count_focus(&mut self) {
+        self.counters.focuses = self.counters.focuses.saturating_add(1);
         self.close_count_focus();
-        self.prewarm.count.open();
+        self.prewarm.count.open(self.prewarm.windows.foreground());
     }
 
     /// the focus in progress said its second part.
@@ -139,5 +153,37 @@ impl ReaderLoop {
         };
         *all += 1;
         *whole += u32::from(focus.was_whole);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A window whose answers were refused or never came is not prepared, although the walk ended.
+    #[test]
+    fn only_what_was_answered_is_prepared() {
+        let whole = ResultBatch {
+            replies_received: 1,
+            complete_item: true,
+            ..ResultBatch::default()
+        };
+        assert!(was_prepared(&whole));
+        for wrong in [
+            ResultBatch {
+                rejected_items: 1,
+                ..whole
+            },
+            ResultBatch {
+                expired_items: 1,
+                ..whole
+            },
+            ResultBatch {
+                complete_item: false,
+                ..whole
+            },
+        ] {
+            assert!(!was_prepared(&wrong), "{wrong:?}");
+        }
     }
 }

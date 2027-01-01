@@ -84,7 +84,7 @@ fn print_comparison(
     let living: HashSet<(&str, &str)> = traversal
         .nodes
         .iter()
-        .map(|n| (n.reference.bus.as_str(), n.reference.file_path.as_str()))
+        .map(|n| (n.reference.bus.as_str(), n.reference.path.as_str()))
         .collect();
     let only_live = living
         .iter()
@@ -133,8 +133,8 @@ fn count_in_mirror(mirror: &Mirror, bus: &str, living: &HashSet<(&str, &str)>) -
 
 fn fields_node(node: &NodeLive) -> Vec<(&'static str, Data)> {
     let index_card = &node.index_card;
-    let role = index_card.role.map_or_else(String::new, |input_value| {
-        text_role(Role::from_value(input_value)).to_owned()
+    let role = index_card.role.map_or_else(String::new, |number| {
+        text_role(Role::from_value(number)).to_owned()
     });
     let states = index_card
         .states
@@ -162,7 +162,7 @@ fn fields_node(node: &NodeLive) -> Vec<(&'static str, Data)> {
         ("error", index_card.with_error.into()),
         (
             "objeto",
-            format!("{}{}", node.reference.bus, node.reference.file_path).into(),
+            format!("{}{}", node.reference.bus, node.reference.path).into(),
         ),
     ]
 }

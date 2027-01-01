@@ -22,10 +22,10 @@ pub fn text_abbreviation(abbreviation: &str) -> Option<&'static str> {
         ("nro.", "número"),
     ]
     .into_iter()
-    .find_map(|(keycode, spoken_text)| {
+    .find_map(|(keycode, expansion)| {
         abbreviation
             .eq_ignore_ascii_case(keycode)
-            .then_some(spoken_text)
+            .then_some(expansion)
     })
 }
 
@@ -303,8 +303,8 @@ fn symbol_labels(symbol: char) -> Option<SymbolLabels> {
 /// # Errors
 ///
 /// Returns the writer's error if it cannot complete the output.
-pub fn write_mail(spoken_text: &str, destination: &mut impl Write) -> fmt::Result {
-    write_with_separators(spoken_text, destination)
+pub fn write_mail(address: &str, destination: &mut impl Write) -> fmt::Result {
+    write_with_separators(address, destination)
 }
 
 /// Writes a path naming slashes and separators without interpreting the file system.
@@ -312,8 +312,8 @@ pub fn write_mail(spoken_text: &str, destination: &mut impl Write) -> fmt::Resul
 /// # Errors
 ///
 /// Returns the writer's error if it cannot complete the output.
-pub fn write_path(spoken_text: &str, destination: &mut impl Write) -> fmt::Result {
-    write_with_separators(spoken_text, destination)
+pub fn write_path(path: &str, destination: &mut impl Write) -> fmt::Result {
+    write_with_separators(path, destination)
 }
 
 /// Writes a web address naming separators without validating or normalizing the address.
@@ -324,12 +324,12 @@ pub fn write_path(spoken_text: &str, destination: &mut impl Write) -> fmt::Resul
 /// # Errors
 ///
 /// Returns the writer's error if it cannot complete the output.
-pub fn write_url(spoken_text: &str, destination: &mut impl Write) -> fmt::Result {
-    write_with_separators(spoken_text, destination)
+pub fn write_url(url: &str, destination: &mut impl Write) -> fmt::Result {
+    write_with_separators(url, destination)
 }
 
-fn write_with_separators(spoken_text: &str, destination: &mut impl Write) -> fmt::Result {
-    let mut characters = spoken_text.chars().peekable();
+fn write_with_separators(address: &str, destination: &mut impl Write) -> fmt::Result {
+    let mut characters = address.chars().peekable();
     let mut there_is_output = false;
     let mut last_is_space = false;
 
@@ -383,7 +383,7 @@ mod test_suite {
     use domain::PunctuationLevel;
     #[test]
     fn expands_documented_abbreviations_and_leaves_unknowns_unchanged() {
-        for (abbreviation, spoken_text) in [
+        for (abbreviation, expansion) in [
             ("sr.", "señor"),
             ("sra.", "señora"),
             ("dr.", "doctor"),
@@ -394,7 +394,7 @@ mod test_suite {
             ("av.", "avenida"),
             ("nro.", "número"),
         ] {
-            assert_eq!(text_abbreviation(abbreviation), Some(spoken_text));
+            assert_eq!(text_abbreviation(abbreviation), Some(expansion));
         }
         assert_eq!(text_abbreviation("Sr."), Some("señor"));
         assert_eq!(text_abbreviation("DR."), Some("doctor"));
@@ -443,7 +443,7 @@ mod test_suite {
 
     #[test]
     fn names_ascii_and_spanish_unicode_symbols() {
-        for (symbol, spoken_text) in [
+        for (symbol, name) in [
             ('¿', "interrogación de apertura"),
             ('¡', "exclamación de apertura"),
             ('–', "guion medio"),
@@ -461,10 +461,7 @@ mod test_suite {
             ('-', "guion"),
             ('_', "guion bajo"),
         ] {
-            assert_eq!(
-                name_symbol(symbol, PunctuationLevel::Everyone),
-                Some(spoken_text)
-            );
+            assert_eq!(name_symbol(symbol, PunctuationLevel::Everyone), Some(name));
         }
     }
 
@@ -486,9 +483,9 @@ mod test_suite {
     }
 
     fn write_to_text(output_writer: impl FnOnce(&mut String) -> fmt::Result) -> String {
-        let mut spoken_text = String::new();
-        output_writer(&mut spoken_text).unwrap();
-        spoken_text
+        let mut written = String::new();
+        output_writer(&mut written).unwrap();
+        written
     }
 
     #[test]

@@ -11,6 +11,7 @@ use super::Outcome;
 use super::batch_line::print_batch;
 use super::effects::Effects;
 use super::linux::Live;
+use super::samples::BatchTally;
 use crate::diagnostics::output_result::{Output, write_notice_bus};
 
 /// how long it sleeps at most between checks.
@@ -44,8 +45,9 @@ impl Watch {
                 });
                 effects.voided += summary.voided;
                 effects.filtered_items += summary.filtered_items;
-                for (input_event, _) in verification_batch.told() {
-                    self.ask_batch(output_result, live, batches_of_unknowns, &input_event)?;
+                for (event, _) in verification_batch.told() {
+                    let counts = (&mut *batches_of_unknowns, &mut effects.batches);
+                    self.ask_batch(output_result, live, counts, &event)?;
                 }
             }
             let currently = Instant::now();
@@ -68,11 +70,11 @@ impl Watch {
         &self,
         output_result: &mut Output<'_>,
         live: &mut Live,
-        batches_of_unknowns: &mut usize,
-        input_event: &AccessibleEvent<'_>,
+        (batches_of_unknowns, batches): (&mut usize, &mut BatchTally),
+        event: &AccessibleEvent<'_>,
     ) -> Outcome {
-        let won_focus = input_event.turns(State::Focused, true);
-        let object = input_event.source;
+        let won_focus = event.turns(State::Focused, true);
+        let object = event.source;
         let service = live.service();
         if !(self.focus && won_focus) {
             let mirror = service.mirror();
@@ -83,6 +85,8 @@ impl Watch {
             }
             *batches_of_unknowns -= 1;
         }
-        print_batch(output_result, service, (object.sender, object.path), 0).map(|_| ())
+        let place = (object.sender, object.path);
+        batches.note(print_batch(output_result, service, place, 0)?);
+        Ok(())
     }
 }

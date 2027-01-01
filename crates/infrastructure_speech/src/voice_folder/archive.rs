@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 pub(super) use zip_reader::checksum;
 use zip_reader::{Entry, ZipReader};
 
+use application_layer::voice_choice::Lack;
+
 /// The largest file that is unpacked, more than any voice.
 const LARGEST_ZIP: u64 = 1 << 29;
 /// Names that are tried for the hidden folder of one `.zip`.
@@ -19,12 +21,13 @@ const MOST_ATTEMPTS: u32 = 100;
 /// The most that all the files of one `.zip` may take together.
 const LARGEST_CONTENTS: u64 = 1 << 29;
 
-/// Unpacks every `.zip` whose folder is not there yet. Returns the names of the damaged ones.
-pub(super) fn unpack_new(folder: &Path) -> Vec<String> {
+/// Unpacks every `.zip` whose folder is not there yet. Returns the names of the ones that could not
+/// be unpacked, with the reason.
+pub(super) fn unpack_new(folder: &Path) -> Vec<(String, Lack)> {
     let Ok(entries) = fs::read_dir(folder) else {
         return Vec::new();
     };
-    let mut damaged = Vec::new();
+    let mut refused = Vec::new();
     for path in entries.flatten().map(|entry| entry.path()) {
         let is_zip = path
             .extension()
@@ -32,12 +35,24 @@ pub(super) fn unpack_new(folder: &Path) -> Vec<String> {
         let Some(name) = path.file_stem().filter(|_| is_zip && !super::hidden(&path)) else {
             continue;
         };
-        if !folder.join(name).exists() && unpack(&path, folder, Path::new(name)).is_err() {
-            damaged.push(name.to_string_lossy().into_owned());
+        if let Err(lack) = unpack_once(&path, folder, Path::new(name)) {
+            refused.push((name.to_string_lossy().into_owned(), lack));
         }
     }
-    damaged.sort();
-    damaged
+    refused.sort_by(|(one, _), (other, _)| one.cmp(other));
+    refused
+}
+
+// Unpack a `.zip` unless its folder is there. A file in that place is of the user and stays.
+fn unpack_once(zip: &Path, folder: &Path, name: &Path) -> Result<(), Lack> {
+    let place = folder.join(name);
+    if place.is_dir() {
+        return Ok(());
+    }
+    if fs::symlink_metadata(&place).is_ok() {
+        return Err(Lack::Place);
+    }
+    unpack(zip, folder, name).map_err(|_| Lack::Damaged)
 }
 
 // Unpack in a hidden folder of its own that takes its name only when it is whole. What was in the

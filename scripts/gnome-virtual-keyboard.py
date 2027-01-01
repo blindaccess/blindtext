@@ -1,22 +1,23 @@
 #!/usr/bin/python3
-"""Abre una sesión de RemoteDesktop de mutter para que gnome headless tenga un teclado virtual.
+"""Opens a RemoteDesktop session of mutter, so a headless gnome has a virtual keyboard.
 
-uso: gnome-virtual-keyboard.py
+usage: gnome-virtual-keyboard.py
 
-Sin ningún teclado, el compositor headless no manda el foco de teclado a las ventanas y at-spi
-nunca marca un objeto como enfocado. Con la sesión iniciada la ventana nueva queda activa y los
-`grab_focus` de la aplicación de prueba producen cambios de foco reales. Escribe `listo` cuando la
-sesión está iniciada y la mantiene hasta recibir SIGTERM o SIGINT; entonces la detiene. Con SIGUSR1
-hace lo que la sonda de teclado: Escape (cierra la vista general) y Alt+Tab, que activa la ventana
-que acaba de abrirse si el compositor no lo hizo solo. Con SIGUSR2 teclea letras a 12 por segundo
-(cada 83 ms): ECO_TECLAS fija cuántas (por omisión 24). Avisa por la salida estándar `tecleo:
-inicio`
-y `tecleo: fin`.
-Con TECLADO_ORDENES (una fifo) acepta órdenes del guion que mide, una por línea: `tecla HEX` pulsa y
-suelta la tecla con ese keysym, y `teclear N MS` teclea N letras cada MS milisegundos.
-Con TECLADO_EVENTOS anota en ese archivo la hora monotónica de cada tecla que manda, antes de
-mandarla: `tecla n=N ns=NANOS simbolo=HEX`. Es el instante de la tecla para la medición externa.
-Solo para la sesión gnome privada de las pruebas.
+Without any keyboard, the headless compositor does not send the keyboard focus to the windows, and
+at-spi never marks an object as focused. With the session started, the new window is active and the
+`grab_focus` of the test application makes real changes of focus. It writes `listo` when the session
+has started, and keeps it until SIGTERM or SIGINT, when it stops it. On SIGUSR1 it does what the
+probe of the keyboard does: Escape (it closes the overview) and Alt+Tab, which activates the window
+that has just opened if the compositor did not. On SIGUSR2 it types letters at 12 a second (one each
+83 ms): ECO_TECLAS says how many (24 by default). It tells `tecleo: inicio` and `tecleo: fin` on the
+standard output.
+With TECLADO_ORDENES (a fifo) it accepts orders of the script that measures, one on each line:
+`tecla HEX` presses and releases the key of that keysym, and `teclear N MS` types N letters, one
+each MS milliseconds.
+With TECLADO_EVENTOS it notes in that file the monotonic time of each key, before sending it:
+`tecla n=N ns=NANOS simbolo=HEX`. That is the moment of the key for the external measurement.
+When mutter accepted the press and the release of an order or of a letter, it notes `confirmada`.
+Only for the private gnome session of the tests.
 """
 
 from __future__ import annotations
@@ -91,11 +92,11 @@ def wait_name(connection: Gio.DBusConnection) -> None:
         if response.unpack()[0]:
             return
         time.sleep(0.1)
-    raise RuntimeError("mutter no publicó RemoteDesktop")
+    raise RuntimeError("mutter did not publish RemoteDesktop")
 
 
 def create_session(connection: Gio.DBusConnection) -> str:
-    """Pide la sesión; mutter recién arrancado puede tardar en contestar, así que se repite."""
+    """Asks for the session again and again, because mutter may take a while to answer at first."""
     for attempt in range(ATTEMPTS):
         try:
             return invoke(
@@ -103,7 +104,7 @@ def create_session(connection: Gio.DBusConnection) -> str:
             ).unpack()[0]
         except GLib.Error as error:
             print(f"intento {attempt + 1}: {error.message}", file=sys.stderr, flush=True)
-    raise RuntimeError("mutter no creó la sesión de RemoteDesktop")
+    raise RuntimeError("mutter did not create the RemoteDesktop session")
 
 
 def key_button(
@@ -121,8 +122,16 @@ def key_button(
     )
 
 
+def tap(connection: Gio.DBusConnection, path_session: str, symbol: int) -> None:
+    """Press and release a key, and confirm it once the compositor has taken both."""
+    key_button(connection, path_session, symbol, True)
+    key_button(connection, path_session, symbol, False)
+    if events is not None:
+        events.write(f"confirmada ns={time.monotonic_ns()} simbolo={symbol}\n")
+
+
 def activate_window(connection: Gio.DBusConnection, path_session: str) -> bool:
-    """Escape y Alt+Tab; las teclas se sueltan aunque falle algo en el medio."""
+    """Escape and Alt+Tab. The keys are released even if something fails in between."""
     key_button(connection, path_session, SYMBOL_ESCAPE, True)
     key_button(connection, path_session, SYMBOL_ESCAPE, False)
     key_button(connection, path_session, SYMBOL_ALT, True)
@@ -135,15 +144,13 @@ def activate_window(connection: Gio.DBusConnection, path_session: str) -> bool:
 
 
 def type_keys(connection: Gio.DBusConnection, path_session: str) -> bool:
-    """manda la letra que toca y se reprograma; la última vuelta avisa que terminó."""
+    """Sends the next letter and schedules itself again. The last time tells that it ended."""
     item_index = typing_input["indice"]
     if item_index >= typing_input["total"]:
         print("tecleo: fin", flush=True)
         return GLib.SOURCE_REMOVE
     typing_input["indice"] = item_index + 1
-    symbol = ord("a") + item_index % 26
-    key_button(connection, path_session, symbol, True)
-    key_button(connection, path_session, symbol, False)
+    tap(connection, path_session, ord("a") + item_index % 26)
     return GLib.SOURCE_CONTINUE
 
 
@@ -153,7 +160,7 @@ def start_typing(
     total: int | None = None,
     interval_ms: int | None = None,
 ) -> bool:
-    """arranca el tecleo una sola vez, aunque lleguen varios SIGUSR2 o varias órdenes."""
+    """Starts to type only once, even if several SIGUSR2 or orders come."""
     if typing_input["activo"]:
         return GLib.SOURCE_REMOVE
     typing_input["activo"] = True
@@ -173,7 +180,7 @@ def start_typing(
 def read_commands(
     fd: int, connection: Gio.DBusConnection, path_session: str, pending: dict[str, str]
 ) -> bool:
-    """lee la fifo de órdenes sin bloquear y ejecuta las líneas completas."""
+    """Reads the fifo of orders without blocking and runs the complete lines."""
     try:
         data = os.read(fd, 4096)
     except BlockingIOError:
@@ -186,8 +193,7 @@ def read_commands(
             symbol = int(parts[1], 16)
             if events is not None:
                 events.write(f"orden ns={time.monotonic_ns()} tecla={symbol}\n")
-            key_button(connection, path_session, symbol, True)
-            key_button(connection, path_session, symbol, False)
+            tap(connection, path_session, symbol)
         elif len(parts) == 2 and parts[0] in ("pulsar", "soltar"):
             # allows combining with a modifier: press FFE3, press FF53, release FF53, release FFE3.
             key_button(connection, path_session, int(parts[1], 16), parts[0] == "pulsar")

@@ -59,7 +59,7 @@ impl StateXkb {
         unsafe {
             (self.mapping.api().update_key)(
                 self.pointer.as_ptr(),
-                source_code.input_value(),
+                source_code.number(),
                 i32::from(pressed),
             )
         };
@@ -98,11 +98,10 @@ impl StateXkb {
     pub fn translate(&self, source_code: CodeXkb) -> Result<TranslationXkb, ErrorXkb> {
         let api = self.mapping.api();
         // SAFETY: map alive, name query without dereferencing the result.
-        if unsafe { (api.key_label)(self.mapping.pointer.as_ptr(), source_code.input_value()) }
-            .is_null()
+        if unsafe { (api.key_label)(self.mapping.pointer.as_ptr(), source_code.number()) }.is_null()
         {
             return Err(ErrorXkb::CodeWithoutDefinition {
-                source_code: source_code.input_value(),
+                source_code: source_code.number(),
             });
         }
         let mut origin_state = ptr::null();
@@ -110,7 +109,7 @@ impl StateXkb {
         let quantity = unsafe {
             (api.symbols_key)(
                 self.pointer.as_ptr(),
-                source_code.input_value(),
+                source_code.number(),
                 &raw mut origin_state,
             )
         };
@@ -119,11 +118,10 @@ impl StateXkb {
         if quantity == 1 {
             // SAFETY: same state and code; this query applies Caps also before 1.9.
             symbols[0] =
-                unsafe { (api.symbol_unique)(self.pointer.as_ptr(), source_code.input_value()) };
+                unsafe { (api.symbol_unique)(self.pointer.as_ptr(), source_code.number()) };
         }
         // SAFETY: live state with the same code; no borrowed C pointer is retained.
-        let character =
-            unsafe { (api.character_key)(self.pointer.as_ptr(), source_code.input_value()) };
+        let character = unsafe { (api.character_key)(self.pointer.as_ptr(), source_code.number()) };
         Ok(TranslationXkb {
             symbols,
             quantity: usize::try_from(quantity)

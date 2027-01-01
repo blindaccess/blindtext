@@ -88,8 +88,8 @@ impl Mirror {
         let (table, comp) = self
             .table_and_shared(application_layer)
             .ok_or(ErrorMirror::ApplicationUnknown)?;
-        let file_path = card.object.path;
-        let (slot_index, _) = table.get_or_create(file_path, None, comp)?;
+        let path = card.object.path;
+        let (slot_index, _) = table.get_or_create(path, None, comp)?;
         let (parent_node, parent_flags) = parent_of(table, slot_index, card.parent, comp);
         let when = |applies: bool, flag: u16| if applies { flag } else { 0 };
         let stale_items = parent_flags
@@ -111,7 +111,7 @@ impl Mirror {
         r.interfaces = card.interfaces.bits();
         r.set_cache_flags(
             stale_items
-                | when(file_path == PATH_ROOT, option_flags::ROOT)
+                | when(path == PATH_ROOT, option_flags::ROOT)
                 | when(r.states & BIT_DEFUNCT != 0, option_flags::DEFUNCT),
         );
         r.usage_text.set(true);
@@ -168,10 +168,10 @@ impl Mirror {
     }
 
     /// Removes an object. Returns its identifier if it was there.
-    pub fn remove_object(&mut self, bus: &str, file_path: &str) -> Option<ObjectId> {
+    pub fn remove_object(&mut self, bus: &str, path: &str) -> Option<ObjectId> {
         let application_layer = self.application_layer(bus)?;
         let (table, comp) = self.table_and_shared(application_layer)?;
-        let slot_index = table.look_up(file_path)?;
+        let slot_index = table.look_up(path)?;
         let id = table.remove_from(slot_index, comp)?;
         ObjectId::new(id)
     }

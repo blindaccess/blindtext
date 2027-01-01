@@ -4,7 +4,7 @@ use accessible_mirror::navigation_target::ancestors_in;
 use domain::Role;
 
 use super::super::ReaderLoop;
-use super::super::spoken_text::{AncestorPresentation, write_ancestors, write_window_title};
+use super::super::focus_text::{AncestorPresentation, write_ancestors, write_window_title};
 use super::PendingBatch;
 use application_layer::{
     known_objects::shell::panel_in, spoken_focus::AncestorChain, window_notice::ActivatedWindow,

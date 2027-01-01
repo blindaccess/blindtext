@@ -29,7 +29,7 @@ pub struct Published {
 impl Published {
     pub fn new(name: &str, codes: &[u16]) -> Outcome<Self> {
         let keyboard = make(name, codes)?;
-        let path = file_path(&keyboard);
+        let path = device_folder(&keyboard);
         let index = wait_node(&path)?;
         Ok(Self {
             keyboard,
@@ -61,7 +61,7 @@ pub type Raw = (u16, u16, i32);
 pub const SYNC: Raw = (0, 0, 0);
 
 pub fn raw(event: &EventInputRaw) -> Raw {
-    (event.value_type, event.source_code, event.input_value)
+    (event.value_type, event.source_code, event.value)
 }
 
 /// The key counter of this thread works: a reservation is seen.
@@ -83,7 +83,7 @@ pub fn make(object_name: &str, codes: &[u16]) -> Outcome<KeyboardVirtual> {
     Ok(KeyboardVirtual::make(&configuration)?)
 }
 
-pub fn file_path(keyboard: &KeyboardVirtual) -> PathBuf {
+pub fn device_folder(keyboard: &KeyboardVirtual) -> PathBuf {
     PathBuf::from("/sys/devices/virtual/input").join(keyboard.sysname())
 }
 
@@ -93,11 +93,11 @@ pub fn open_monotonic(item_index: u32) -> Outcome<DeviceInput> {
     Ok(device)
 }
 
-pub fn wait_node(file_path: &Path) -> Outcome<u32> {
+pub fn wait_node(folder: &Path) -> Outcome<u32> {
     let upper_bound = Instant::now() + Duration::from_secs(3);
     while Instant::now() < upper_bound {
-        if file_path.try_exists()? {
-            for input_entry in std::fs::read_dir(file_path)? {
+        if folder.try_exists()? {
+            for input_entry in std::fs::read_dir(folder)? {
                 let object_name = input_entry?.file_name();
                 if let Some(item_index) = object_name
                     .to_str()
@@ -114,10 +114,10 @@ pub fn wait_node(file_path: &Path) -> Outcome<u32> {
     Err(failure("prueba.nodo_no_publicado").into())
 }
 
-pub fn wait_removal(file_path: &Path) -> Outcome<()> {
+pub fn wait_removal(folder: &Path) -> Outcome<()> {
     let upper_bound = Instant::now() + Duration::from_secs(3);
     while Instant::now() < upper_bound {
-        if !file_path.try_exists()? {
+        if !folder.try_exists()? {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(10));

@@ -34,7 +34,7 @@ use messages::screen_reader::sentence_cut;
 use messages::speak_focus::{FocusParts, write_focus, write_focus_continuation};
 
 use super::continuous_reading::WebSayAll;
-use super::spoken_text::{AncestorPresentation, write_ancestors};
+use super::focus_text::{AncestorPresentation, write_ancestors};
 use super::{CAPACITY_TEXT, ReaderLoop, desk::Desk};
 
 mod action_list;

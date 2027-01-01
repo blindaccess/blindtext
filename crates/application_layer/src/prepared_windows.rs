@@ -103,13 +103,20 @@ pub struct FocusTally {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FocusCount {
     current: Option<FocusTally>,
-    is_next_prepared: bool,
+    /// The last window that was prepared whole, until the next focus.
+    prepared: Option<ObjectAddress>,
 }
 
 impl FocusCount {
     /// A window has just been prepared whole.
-    pub const fn note_prepared(&mut self) {
-        self.is_next_prepared = true;
+    pub fn note_prepared(&mut self, window: Option<ObjectAddress>) {
+        self.prepared = window;
+    }
+
+    /// A window was destroyed, so its preparation is of no use.
+    pub fn forget(&mut self, window: ReferenceObject<'_>) {
+        self.prepared
+            .take_if(|known| known.as_reference() == window);
     }
 
     /// The focus in progress says its second part.
@@ -119,10 +126,11 @@ impl FocusCount {
         }
     }
 
-    /// Starts another focus.
-    pub fn open(&mut self) {
+    /// Starts another focus, with the window in front.
+    pub fn open(&mut self, front: Option<&ObjectAddress>) {
+        let prepared = self.prepared.take();
         self.current = Some(FocusTally {
-            was_prepared: std::mem::take(&mut self.is_next_prepared),
+            was_prepared: prepared.is_some() && prepared.as_ref() == front,
             was_whole: true,
         });
     }
@@ -200,13 +208,38 @@ mod test_suite {
         assert!(windows.foreground().is_none());
     }
 
+    // The preparation of a window says nothing of the focus in another one.
+    #[test]
+    fn a_preparation_is_of_its_window() {
+        let [mail, notes] = ["/mail", "/notes"].map(|path| address(window(path)));
+        for (front, is_gone, expected) in [
+            (&mail, false, true),
+            (&notes, false, false),
+            (&None, false, false),
+            (&mail, true, false),
+        ] {
+            let mut count = FocusCount::default();
+            count.note_prepared(mail);
+            count.forget(window("/notes"));
+            if is_gone {
+                count.forget(window("/mail"));
+            }
+            count.open(front.as_ref());
+            assert_eq!(count.close().unwrap().was_prepared, expected);
+            // and it is used once
+            count.open(mail.as_ref());
+            assert!(!count.close().unwrap().was_prepared);
+        }
+    }
+
     // Only the focus that comes after a whole preparation counts as prepared.
     #[test]
     fn each_focus_is_counted_once() {
         let mut count = FocusCount::default();
         assert_eq!(count.close(), None);
-        count.note_prepared();
-        count.open();
+        let front = address(window("/mail"));
+        count.note_prepared(front);
+        count.open(front.as_ref());
         count.note_second();
         let tally = |was_prepared, was_whole| {
             Some(FocusTally {
@@ -216,7 +249,7 @@ mod test_suite {
         };
         assert_eq!(count.close(), tally(true, false));
         assert_eq!(count.close(), None);
-        count.open();
+        count.open(front.as_ref());
         assert_eq!(count.close(), tally(false, true));
     }
 }

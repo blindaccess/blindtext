@@ -24,9 +24,9 @@ pub(super) struct PlanOfRound {
 }
 
 /// The mirror has the object's minimum data, not just its path.
-pub(super) fn known(mirror: &Mirror, bus: &str, file_path: &str) -> bool {
+pub(super) fn known(mirror: &Mirror, bus: &str, path: &str) -> bool {
     mirror
-        .id_of(bus, file_path)
+        .id_of(bus, path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some()
 }
@@ -39,10 +39,10 @@ pub(super) fn repeats_role(mirror: &Mirror, batch: &mut BatchFocus) -> bool {
     let Some(task) = first.copied() else {
         return false;
     };
-    let is_old = view_of(mirror, task.bus(), task.file_path())
+    let is_old = view_of(mirror, task.bus(), task.path())
         .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_ROLE));
     if is_old {
-        batch.continue_from(task.bus(), task.file_path());
+        batch.continue_from(task.bus(), task.path());
     }
     is_old
 }
@@ -59,10 +59,10 @@ pub(super) enum Rise {
 
 impl Rise {
     // What is above an object without a known parent.
-    fn above(mirror: &Mirror, bus: &str, file_path: &str) -> Self {
-        if mirror.parent_is_old(bus, file_path) {
+    fn above(mirror: &Mirror, bus: &str, path: &str) -> Self {
+        if mirror.parent_is_old(bus, path) {
             Self::ToNewParent
-        } else if mirror.parent_is_gone(bus, file_path) {
+        } else if mirror.parent_is_gone(bus, path) {
             Self::Further
         } else {
             Self::No
@@ -94,21 +94,21 @@ pub(super) fn plan_round<const B: usize, const R: usize>(
     let (with_focus, operation_mode) =
         (processing_round.with_focus, processing_round.operation_mode);
     let bus = *current_bus;
-    let mut file_path = *current_path;
+    let mut path = *current_path;
     let mut quantity = 0;
     let mut rises = Rise::No;
     for tier in 0..super::super::HEIGHT_MAXIMUM {
         let is_focus = with_focus && tier == 0;
-        let plan = mirror.plan_query(bus.as_str(), file_path.as_str(), is_focus);
+        let plan = mirror.plan_query(bus.as_str(), path.as_str(), is_focus);
         if !plan.blank() {
             let Some(task) = tasks.get_mut(quantity) else {
                 rises = Rise::Further;
                 break;
             };
-            task.load_data(bus.as_str(), file_path.as_str(), plan, operation_mode);
+            task.load_data(bus.as_str(), path.as_str(), plan, operation_mode);
             quantity += 1;
         }
-        let Some(view) = view_of(mirror, bus.as_str(), file_path.as_str()) else {
+        let Some(view) = view_of(mirror, bus.as_str(), path.as_str()) else {
             // Nothing is known about this object, not even its parent: it is discovered in the next
             // round.
             rises = Rise::Further;
@@ -117,26 +117,26 @@ pub(super) fn plan_round<const B: usize, const R: usize>(
         if is_role_of_window(view.role) {
             break;
         }
-        match mirror.parent_of(bus.as_str(), file_path.as_str()) {
+        match mirror.parent_of(bus.as_str(), path.as_str()) {
             // A path that does not fit would be the one of another object.
             Some((next_bus, next_path)) if next_bus == bus.as_str() && next_path.len() <= R => {
-                file_path.clear();
+                path.clear();
                 // The fixed buffers never return an error.
-                let _ = file_path.write_str(next_path);
+                let _ = path.write_str(next_path);
             }
             _ => {
-                rises = Rise::above(mirror, bus.as_str(), file_path.as_str());
+                rises = Rise::above(mirror, bus.as_str(), path.as_str());
                 break;
             }
         }
     }
-    *current_path = file_path;
+    *current_path = path;
     (quantity, rises)
 }
 
 // What the mirror knows of an object.
-fn view_of<'a>(mirror: &'a Mirror, bus: &str, file_path: &str) -> Option<ViewObject<'a>> {
-    mirror.accessible_object(mirror.id_of(bus, file_path)?)
+fn view_of<'a>(mirror: &'a Mirror, bus: &str, path: &str) -> Option<ViewObject<'a>> {
+    mirror.accessible_object(mirror.id_of(bus, path)?)
 }
 
 /// The walk up through the parents ends at the first window, dialog or application.
@@ -149,8 +149,8 @@ const fn is_role_of_window(role: Role) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use accessible_mirror::{LimitsMirror, interfaces::Interfaces};
-    use domain::StateSet;
+    use accessible_mirror::{Change, ChangeNotice, LimitsMirror, Property, interfaces::Interfaces};
+    use domain::{ReferenceObject, StateSet};
 
     use super::*;
 
@@ -178,6 +178,57 @@ mod tests {
             assert_ne!(rises, Rise::No);
             let last = if parent.is_some() { "/new" } else { "/field" };
             assert_eq!(current.as_str(), last);
+        }
+    }
+
+    // The field was in a window and goes to another parent. The batch goes on only once it knows which one.
+    #[test]
+    fn a_new_parent_is_asked_for_only_once() {
+        for answers in [true, false] {
+            let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
+            mirror.register_application(BUS).unwrap();
+            for (path, role, parent) in [
+                ("/window", Role::Pane, "/root"),
+                ("/field", Role::Paragraph, "/window"),
+            ] {
+                let mut object = mirror.edit(BUS, path).unwrap();
+                object.index_card("", "", 0, Some((BUS, parent)));
+                object.role(role.number());
+                object.states(StateSet::default());
+                object.interfaces(Interfaces::default());
+            }
+            let object = ReferenceObject {
+                sender: BUS,
+                path: "/field",
+            };
+            let mut batch = BatchFocus::new();
+            batch.continue_from(BUS, object.path);
+            let plan = |mirror: &Mirror, batch: &mut BatchFocus| {
+                let plan = PlanOfRound {
+                    with_focus: false,
+                    operation_mode: ModeToken::of_toolkit(None),
+                };
+                let (bus, path) = (&mut batch.current_bus, &mut batch.current_path);
+                (batch.amount_tasks, batch.rises) =
+                    plan_round(mirror, bus, path, plan, &mut batch.tasks);
+            };
+            plan(&mirror, &mut batch);
+            assert_eq!(batch.rises, Rise::No);
+            let change = Change::Parent(None);
+            mirror.apply(&ChangeNotice { object, change });
+            batch.continue_from(BUS, object.path);
+            plan(&mirror, &mut batch);
+            assert_eq!((batch.rises, batch.amount_tasks), (Rise::ToNewParent, 1));
+            assert_eq!(batch.current_path.as_str(), object.path);
+            if answers {
+                let mut field = mirror.edit(BUS, object.path).unwrap();
+                field.property(Property::Parent(Some((BUS, "/new"))));
+            }
+            assert_eq!(ends_here(&mirror, &batch), !answers);
+            if answers {
+                plan(&mirror, &mut batch);
+                assert_eq!(batch.current_path.as_str(), "/new");
+            }
         }
     }
 

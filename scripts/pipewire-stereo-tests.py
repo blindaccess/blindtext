@@ -1,4 +1,4 @@
-"""Pruebas aisladas: extrae el helper AST sin ejecutar el driver PipeWire."""
+"""Isolated tests: they extract the helper from the AST without running the PipeWire driver."""
 
 import ast
 import math
@@ -16,39 +16,29 @@ PATH_SCRIPT = Path(
 )
 
 
-def load_helper(file_path: Path) -> Callable[..., Any]:
+def load_parser(file_path: Path) -> dict[str, Any]:
     spoken_text = file_path.read_text()
     line_count = spoken_text.splitlines()
     startup_state = next(
         i
         for i, text_line in enumerate(line_count)
-        if text_line.startswith("cat > ") and "<<'PY_ESTEREO'" in text_line
+        if text_line.startswith("cat > ") and "<<'PY_STEREO'" in text_line
     )
     end_point = next(
-        i for i in range(startup_state + 1, len(line_count)) if line_count[i] == "PY_ESTEREO"
+        i for i in range(startup_state + 1, len(line_count)) if line_count[i] == "PY_STEREO"
     )
     source_object = "\n".join(line_count[startup_state + 1 : end_point]) + "\n"
     tree = ast.parse(source_object)
-    function = next(
-        n
-        for n in tree.body
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "analyze_stereo"
-    )
-    module = ast.Module(body=[function], type_ignores=[])
-    space = {
-        "__builtins__": __builtins__,
-        "math": math,
-        "struct": struct,
-        "A": (0.0625, 0.125),
-        "B": (0.125, 0.0625),
-        "MAX_FRAMES": 480000,
-        "MAX_ZEROS": 131072,
-    }
+    # the limits and the two phases are the ones of the parser, and what it imports comes from here
+    body = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.Assign))]
+    module = ast.Module(body=body, type_ignores=[])
+    space = {"__builtins__": __builtins__, "math": math, "struct": struct}
     exec(compile(module, str(file_path), "exec"), space)  # noqa: S102 # the code is of this repository
-    return space["analyze_stereo"]
+    return space
 
 
-analyze_stereo = load_helper(PATH_SCRIPT)
+PARSER = load_parser(PATH_SCRIPT)
+analyze_stereo: Callable[..., Any] = PARSER["analyze_stereo"]
 A, B = (0.0625, 0.125), (0.125, 0.0625)
 
 
@@ -76,7 +66,7 @@ class TestsAnalyzeStereo(unittest.TestCase):
             with self.subTest(couple=pairs[:1]), self.assertRaises(ValueError):
                 analyze_stereo(bundle_files(pairs))
 
-    def test_rejects_swap_mono_trim_offset_and_excess(self) -> None:
+    def test_rejects_swap_mono_trim_and_offset(self) -> None:
         mono = [(0.25, 0.25)] * 512
         valid_state = bundle_files([A] * 512 + [B] * 512)
         cases = (
@@ -88,9 +78,16 @@ class TestsAnalyzeStereo(unittest.TestCase):
         for data in cases:
             with self.subTest(sequence_length=len(data)), self.assertRaises(ValueError):
                 analyze_stereo(data)
-        overage = bytes((480000 + 1) * 8)
-        with self.assertRaises(ValueError):
-            analyze_stereo(overage, final=False)
+
+    # The longest capture is a good one, and the frame after it is refused also while it grows.
+    def test_the_length_of_a_capture_has_a_limit(self) -> None:
+        self.assertEqual((PARSER["A"], PARSER["B"], PARSER["MAX_FRAMES"]), (A, B, 480_000))
+        longest = struct.pack("<ff", *A) * 240_000 + struct.pack("<ff", *B) * 240_000
+        for final in (True, False):
+            with self.subTest(final=final):
+                self.assertEqual(analyze_stereo(longest, final=final), (240_000, 240_000))
+                with self.assertRaisesRegex(ValueError, "^the capture is too long$"):
+                    analyze_stereo(longest + struct.pack("<ff", *B), final=final)
 
 
 if __name__ == "__main__":

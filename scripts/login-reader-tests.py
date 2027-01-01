@@ -9,7 +9,8 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -154,6 +155,37 @@ esac
             0,
         )
 
+    # Start a program in a session of its own. Whatever fails, its barrier opens and nothing of it
+    # stays.
+    @contextmanager
+    def launched(self, command: list[str], barrier: Path) -> Iterator[subprocess.Popen[bytes]]:
+        launcher = subprocess.Popen(command, start_new_session=True)
+        try:
+            yield launcher
+        except BaseException:
+            barrier.touch()
+            # the launcher is not collected yet, so the number of its group is still its own
+            with suppress(ProcessLookupError):
+                os.killpg(launcher.pid, signal.SIGKILL)
+            launcher.wait(timeout=10)
+            raise
+
+    # A barrier that comes too late fails the test, which does not wait for it nor leaves anybody.
+    def test_a_late_barrier_ends_the_test(self) -> None:
+        go = self.directory / "go"
+        script = f"sleep 60 & until [ -e '{go}' ]; do sleep 0.02; done; wait"
+        start = time.monotonic()
+        with (
+            self.assertRaises(subprocess.TimeoutExpired),
+            self.launched(["sh", "-c", script], go) as launcher,
+        ):
+            launcher.wait(timeout=0.5)
+        self.assertLess(time.monotonic() - start, 10)
+        left = ["pgrep", "-g", str(launcher.pid)]
+        self.wait_until(
+            lambda: subprocess.run(left, check=False, stdout=subprocess.DEVNULL).returncode == 1
+        )
+
     # A request that comes before the number of a new process is known still ends it.
     def test_a_stop_request_during_a_start_leaves_nobody(self) -> None:
         gap, go = self.directory / "gap", self.directory / "go"
@@ -167,7 +199,7 @@ esac
                     left.unlink(missing_ok=True)
                 self.launcher.write_text(shipped.replace(line, hold + line, 1))
                 command = ["sh", str(self.launcher), str(greeter)]
-                with subprocess.Popen(command, start_new_session=True) as launcher:
+                with self.launched(command, go) as launcher:
                     self.wait_until(gap.exists)
                     launcher.send_signal(signal.SIGTERM)
                     time.sleep(0.2)

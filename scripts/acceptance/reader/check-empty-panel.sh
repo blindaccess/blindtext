@@ -32,11 +32,13 @@ AGAIN = bool(os.environ.get("AGAIN"))
 class GeckoWindow(fake.ApplicationFalse):
     def __init__(self, *arguments):
         super().__init__(*arguments)
-        self.field, self.panel = self.focusable[:2]
-        self.field.role, self.field.object_name, self.field.states_extra = ENTRY, "Campo", FOCUSED
-        self.panel.role, self.panel.object_name, self.panel.states_extra = PANEL, "", FOCUSED
+        # there is an object for each focus that is asked for, and the second one is the panel
+        self.targets = self.focusable[: self.call_arguments.events]
+        for target, role, name in zip(self.targets, (ENTRY, PANEL), ("Campo", "")):
+            target.role, target.object_name, target.states_extra = role, name, FOCUSED
         # nobody knows them before their focus
-        self.ancestors_outside_of_cache = (self.field.file_path, self.panel.file_path)
+        self.ancestors_outside_of_cache = tuple(target.file_path for target in self.targets)
+        self.panel_path = self.targets[1].file_path if len(self.targets) > 1 else None
 
     def property_application(self, *question):
         if question[-1] == "ToolkitName":
@@ -44,11 +46,11 @@ class GeckoWindow(fake.ApplicationFalse):
         return super().property_application(*question)
 
     def method_accessible(self, connection, sender, path, interface, method, parameters, reply):
-        if method == "GetAttributes" and path == self.panel.file_path:
+        if method == "GetAttributes" and path == self.panel_path:
             reply.return_value(GLib.Variant("(a{ss})", ({"toolkit": "gtk"},)))
             return
         question = (connection, sender, path, interface, method, parameters, reply)
-        if AGAIN and path == self.panel.file_path:
+        if AGAIN and path == self.panel_path:
             GLib.timeout_add(80, self.answer_late, question)
             return
         super().method_accessible(*question)
@@ -64,15 +66,14 @@ class GeckoWindow(fake.ApplicationFalse):
         self.application_layer.flush_sync(None)
         return GLib.SOURCE_REMOVE
 
-    # Both focuses go out together, and nothing comes after them.
+    # Both focuses go out together, and nothing comes after them. The bench ends the application.
     def emit(self):
-        for target in (self.field, self.panel)[:1 if os.environ.get("WITHOUT_PANEL") else 2]:
+        for target in self.targets:
             self.focus(target)
         if AGAIN:
-            GLib.timeout_add(20, self.focus, self.panel)
-        self.dispatched = 2
-        Path(os.environ["EMITTED"]).write_text("both focuses\n", encoding="utf-8")
-        GLib.timeout_add(2500, self.complete)
+            GLib.timeout_add(20, self.focus, self.targets[-1])
+        self.dispatched = len(self.targets)
+        Path(os.environ["EMITTED"]).write_text("focuses\n", encoding="utf-8")
         return GLib.SOURCE_REMOVE
 
 
@@ -80,8 +81,11 @@ fake.ApplicationFalse = GeckoWindow
 fake.main()
 PY
 export EMITTED="$output/emitted"
+# the reader ends when it has this many focuses, so they are the ones that the window gives
+focuses=2
+[ -z "${WITHOUT_PANEL:-}" ] || focuses=1
 measured=0
-timeout -k 5 60 "$lab/synthetic-benchmark.sh" --escenario frio --eventos 2 --pausa-ms 300 --jitter-ms 0 \
+timeout -k 5 60 "$lab/synthetic-benchmark.sh" --escenario frio --eventos "$focuses" --pausa-ms 300 --jitter-ms 0 \
     --salida "$output/run.txt" --binario "${READER:-$code/target/debug/blindtext}" >"$output/run.log" 2>&1 || measured=$?
 grep '^dicho:' "$output/run.txt" || echo "nothing was said"
 [ "$measured" -eq 0 ] || { tail -3 "$output/run.log"; exit "$measured"; }

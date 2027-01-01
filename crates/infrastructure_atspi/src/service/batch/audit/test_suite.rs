@@ -56,7 +56,7 @@ fn a_line_of_one_letter_is_not_skipped() {
     request.sequence_length = 10;
     request.fragments.push(super::FragmentReview {
         range_extent: line(0, 5),
-        spoken_text: domain::TextFixed::new(),
+        text: domain::TextFixed::new(),
         strip_off: None,
         is_wide: false,
     });
@@ -79,16 +79,16 @@ fn a_line_is_kept_when_its_object_has_no_box() {
     request.chromium = true;
     request.sequence_length = 5;
     request.read_without_geometry();
-    let mut spoken_text = domain::TextFixed::new();
-    std::fmt::Write::write_str(&mut spoken_text, "Total").unwrap();
+    let mut text = domain::TextFixed::new();
+    std::fmt::Write::write_str(&mut text, "Total").unwrap();
     let piece = super::FragmentReview {
         range_extent: domain::RangeText::new(0, 5, 5).unwrap(),
-        spoken_text,
+        text,
         strip_off: None,
         is_wide: false,
     };
     let view = super::protocol::box_validated(0, 0, 1, 1).unwrap();
     request.prepare_strip(view, piece);
     assert!(request.clipping.is_none() && request.pending.is_none());
-    assert_eq!(request.fragments()[0].spoken_text.as_str(), "Total");
+    assert_eq!(request.fragments()[0].text.as_str(), "Total");
 }

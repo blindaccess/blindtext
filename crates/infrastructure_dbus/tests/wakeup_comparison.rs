@@ -58,9 +58,9 @@ mod linux {
     fn loop_delays(event: &[u8]) -> Vec<u64> {
         // A new folder, so nothing of anybody is in the way of the socket.
         let folder = tempfile::tempdir().unwrap();
-        let file_path = folder.path().join("wakeup.sock");
-        let server = UnixListener::bind(&file_path).unwrap();
-        let address = crate::common::address::unix_path_address(&file_path);
+        let socket_path = folder.path().join("wakeup.sock");
+        let server = UnixListener::bind(&socket_path).unwrap();
+        let address = crate::common::address::unix_path_address(&socket_path);
         let mut connection =
             ConnectionUnix::establish_connection(&address, Instant::now() + TIMEOUT).unwrap();
         let (mut peer, _) = server.accept().unwrap();

@@ -10,8 +10,8 @@ use std::hint::black_box;
 
 use common::{EventValue, signal_event};
 use ffi_linux::{AllocatorCounter, count_reservations};
+use infrastructure_atspi::atspi_event::decode_event;
 use infrastructure_atspi::event_channel::create_channel_events;
-use infrastructure_atspi::input_event::decode_event;
 use infrastructure_dbus::{Amount, MessageText, OrderBytes};
 
 #[global_allocator]
@@ -28,20 +28,20 @@ fn decode_and_traverse_event_without_allocation() {
         let bytes = signal_event(order, &suffixed);
         let (outcome, reservations) = count_reservations(|| {
             let correspondence = MessageText::decode_message(black_box(&bytes))?;
-            let input_event = decode_event(&correspondence).map_err(|_| "no decodifica")?;
+            let event = decode_event(&correspondence).map_err(|_| "no decodifica")?;
             let mut properties = 0;
-            for input_entry in input_event.properties() {
+            for input_entry in event.properties() {
                 input_entry.map_err(|_| "propiedad inválida")?;
                 properties += 1;
             }
-            let object_name = input_event.property("Name").map_err(|_| "nombre")?;
-            let accessible_object = input_event.accessible_object.sender.len()
-                + input_event.accessible_object.path.len();
+            let object_name = event.property("Name").map_err(|_| "nombre")?;
+            let accessible_object =
+                event.accessible_object.sender.len() + event.accessible_object.path.len();
             Ok::<_, Box<dyn std::error::Error>>((
                 properties,
                 matches!(object_name, Some(Amount::StringValue(_))),
                 accessible_object,
-                input_event.operating_system,
+                event.operating_system,
             ))
         });
         let (properties, there_is_name, accessible_object, operating_system) = outcome.unwrap();

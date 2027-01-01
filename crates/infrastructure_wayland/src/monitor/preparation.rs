@@ -32,7 +32,7 @@ impl MonitorKeyboard {
         // Keep the process and executables open until the first Watch finishes.
         let identity = self.verify_identity_owner(&asset_owner, upper_bound)?;
         self.ping_owner(&asset_owner, upper_bound)?;
-        let rule_set = keyboard::rule_events(asset_owner.spoken_text());
+        let rule_set = keyboard::rule_events(asset_owner.text());
         self.administration(
             RequestBus::AddMatch(&rule_set),
             upper_bound,
@@ -98,8 +98,8 @@ impl MonitorKeyboard {
             SourceRpc::Manager,
             |buffer_data, serial| {
                 ObjectDiagnostic {
-                    destination: Some(asset_owner.spoken_text()),
-                    file_path: DirectoryPath::new(keyboard::PATH_MONITOR_KEYBOARD.as_bytes())?,
+                    destination: Some(asset_owner.text()),
+                    path: DirectoryPath::new(keyboard::PATH_MONITOR_KEYBOARD.as_bytes())?,
                 }
                 .ping(buffer_data, OrderBytes::Small, serial)
                 .map(<[u8]>::len)
@@ -118,7 +118,7 @@ impl MonitorKeyboard {
             SourceRpc::Manager,
             |buffer_data, serial| {
                 let data_fields = DataFields::call_method(
-                    Some(asset_owner.spoken_text()),
+                    Some(asset_owner.text()),
                     DirectoryPath::new(keyboard::PATH_MONITOR_KEYBOARD.as_bytes())?,
                     keyboard::INTERFACE_MONITOR_KEYBOARD,
                     "WatchKeyboard",
@@ -187,7 +187,7 @@ impl MonitorKeyboard {
         upper_bound: Instant,
     ) -> Result<(u32, u32), ErrorMonitorKeyboard> {
         let pid = self.administration(
-            RequestBus::GetConnectionUnixProcessID(asset_owner.spoken_text()),
+            RequestBus::GetConnectionUnixProcessID(asset_owner.text()),
             upper_bound,
             |correspondence| {
                 Ok(infrastructure_dbus::decode_response_credential_unix(
@@ -196,7 +196,7 @@ impl MonitorKeyboard {
             },
         )?;
         let uid = self.administration(
-            RequestBus::GetConnectionUnixUser(asset_owner.spoken_text()),
+            RequestBus::GetConnectionUnixUser(asset_owner.text()),
             upper_bound,
             |correspondence| {
                 Ok(infrastructure_dbus::decode_response_credential_unix(
@@ -213,7 +213,7 @@ impl MonitorKeyboard {
         asset_owner: &NameUniqueInline,
         upper_bound: Instant,
     ) -> Result<bool, ErrorMonitorKeyboard> {
-        let current_item = self.administration(
+        let owner_now = self.administration(
             RequestBus::GetNameOwner(NAME_MANAGER),
             upper_bound,
             |correspondence| {
@@ -223,7 +223,7 @@ impl MonitorKeyboard {
             },
         )?;
         self.check_reception()?;
-        Ok(current_item.spoken_text() == asset_owner.spoken_text())
+        Ok(owner_now.text() == asset_owner.text())
     }
 
     pub(super) fn failure_identity(

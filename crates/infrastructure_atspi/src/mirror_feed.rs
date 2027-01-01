@@ -7,11 +7,11 @@ use accessible_mirror::{
 use domain::{ReferenceObject, State};
 use infrastructure_dbus::{Amount, MessageText};
 
-use crate::cache::{ElementCache, ErrorCache, ItemsCache, reference_from_signal};
-use crate::event_filter::registry_input;
-use crate::input_event::{
+use crate::atspi_event::{
     AtspiEvent, PREFIX_INTERFACE_EVENT, changes_geometry_terminal, decode_event,
 };
+use crate::cache::{ElementCache, ErrorCache, ItemsCache, reference_from_signal};
+use crate::event_filter::registry_input;
 use crate::interface_names::interface_named;
 use crate::property_table::field_table;
 use crate::states::value_of_detail;
@@ -51,7 +51,7 @@ pub trait MirrorFeed {
 impl MirrorFeed for Mirror {
     fn apply_message(&mut self, message: &MessageText<'_>) -> Effect {
         let fields = message.masthead().data_fields;
-        let interface = fields.interface.and_then(|name| name.spoken_text().ok());
+        let interface = fields.interface.and_then(|name| name.text().ok());
         let Some(interface) = interface else {
             return Effect::Ignored;
         };
@@ -65,7 +65,7 @@ impl MirrorFeed for Mirror {
         if interface != INTERFACE_CACHE {
             return Effect::Ignored;
         }
-        match fields.member.and_then(|member| member.spoken_text().ok()) {
+        match fields.member.and_then(|member| member.text().ok()) {
             Some("AddAccessible") => add_from_signal(self, message),
             Some("RemoveAccessible") => remove_from_signal(self, message),
             Some("Ready") => Effect::CacheList,
@@ -109,7 +109,7 @@ impl MirrorFeed for Mirror {
 // Tell whether a signal talks about its sender. A direct connection does not name it.
 fn is_own(message: &MessageText<'_>, bus: &str) -> bool {
     let sender = message.masthead().data_fields.sender;
-    sender.is_none_or(|sender| sender.spoken_text().is_ok_and(|sender| sender == bus))
+    sender.is_none_or(|sender| sender.text().is_ok_and(|sender| sender == bus))
 }
 
 // Add the object of a signal, which has to belong to the application that sends it.
@@ -131,7 +131,7 @@ fn remove_from_signal(mirror: &mut Mirror, message: &MessageText<'_>) -> Effect 
         return Effect::Ignored;
     }
     mirror
-        .remove_object(reference.name_bus, reference.file_path.spoken_text())
+        .remove_object(reference.name_bus, reference.path.text())
         .map_or(Effect::ObjectUnknown, Effect::DestroyedObject)
 }
 
@@ -140,7 +140,7 @@ fn card_of<'a>(element: &ElementCache<'a>) -> ObjectCard<'a> {
     let mut interfaces = Interfaces::default();
     for interface in element.interfaces.clone() {
         if let Ok(Amount::StringValue(name)) = interface
-            && let Ok(name) = name.spoken_text()
+            && let Ok(name) = name.text()
             && let Some(interface) = interface_named(name)
         {
             interfaces.add(interface);
@@ -148,7 +148,7 @@ fn card_of<'a>(element: &ElementCache<'a>) -> ObjectCard<'a> {
     }
     let address = |reference: &crate::cache::ReferenceObject<'a>| ReferenceObject {
         sender: reference.name_bus,
-        path: reference.file_path.spoken_text(),
+        path: reference.path.text(),
     };
     ObjectCard {
         object: address(&element.reference),
@@ -174,19 +174,19 @@ pub(crate) fn reference_in_value(value: Amount<'_>) -> Option<(&str, &str)> {
     let Amount::DirectoryPath(path) = fields.next()?.ok()? else {
         return None;
     };
-    Some((bus.spoken_text().ok()?, path.spoken_text()))
+    Some((bus.text().ok()?, path.text()))
 }
 
 /// The object that an event brings in its value.
 pub(crate) fn object_of<'a>(event: &AtspiEvent<'a>) -> Option<ReferenceObject<'a>> {
-    let (sender, path) = reference_in_value(event.input_value.input_value().ok()?)?;
+    let (sender, path) = reference_in_value(event.value.value().ok()?)?;
     Some(ReferenceObject { sender, path })
 }
 
 // The text that an event brings in its value.
 fn text_of<'a>(event: &AtspiEvent<'a>) -> Option<&'a str> {
-    match event.input_value.input_value().ok()? {
-        Amount::StringValue(text) => text.spoken_text().ok(),
+    match event.value.value().ok()? {
+        Amount::StringValue(text) => text.text().ok(),
         _ => None,
     }
 }
@@ -285,7 +285,7 @@ fn change_of_document(value_type: &str) -> Option<Change<'static>> {
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::tests_common::input_event;
+    use crate::tests_common::event_bytes;
 
     const BUS: &str = ":1.7";
 
@@ -295,7 +295,7 @@ mod test_suite {
         child: Option<(&str, &str)>,
         expected: Option<Change<'_>>,
     ) {
-        let bytes = input_event([class, kind], [BUS, "/object"], detail, 1, child);
+        let bytes = event_bytes([class, kind], [BUS, "/object"], detail, 1, child);
         let message = MessageText::decode_message(&bytes).unwrap();
         let event = decode_event(&message).unwrap();
         assert_eq!(change_of(&event), expected, "{class} {kind} {detail}");

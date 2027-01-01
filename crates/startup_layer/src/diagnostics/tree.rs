@@ -112,7 +112,7 @@ mod linux {
         // normal end: the registry is notified, without anything depending on it answering.
         let unregistration = live.close_unregistering(TIMEOUT_DEREGISTRATION)?;
         write_deregistration(&mut output_result, unregistration)?;
-        Ok(())
+        effects.batches.require(texts::NO_BATCH_ANSWERED)
     }
 
     /// The live trees, if they were asked for, and what the mirror holds.

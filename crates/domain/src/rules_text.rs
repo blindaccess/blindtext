@@ -8,8 +8,8 @@ use std::iter::FusedIterator;
 /// two. The result contains the run with the character, the starting offset in bytes and the full
 /// length; it does not build text nor decide how to pronounce the repetition.
 #[must_use]
-pub fn repetition_character(spoken_text: &str, threshold: usize) -> Option<SegmentRepeated> {
-    segments_repeated(spoken_text, threshold).next()
+pub fn repetition_character(text: &str, threshold: usize) -> Option<SegmentRepeated> {
+    segments_repeated(text, threshold).next()
 }
 
 /// Run of the same consecutive Unicode character that reaches the repetition threshold.
@@ -35,30 +35,30 @@ impl Iterator for SegmentsRepeated<'_> {
     type Item = SegmentRepeated;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let (mut startup_state, mut current_item) =
+        let (mut startup_state, mut repeated) =
             self.pending.take().or_else(|| self.indices.next())?;
         let mut quantity = 1;
 
         for (item_index, character) in self.indices.by_ref() {
-            if character == current_item {
+            if character == repeated {
                 quantity += 1;
                 continue;
             }
             if quantity >= self.threshold {
                 self.pending = Some((item_index, character));
                 return Some(SegmentRepeated {
-                    character: current_item,
+                    character: repeated,
                     startup_state,
                     quantity,
                 });
             }
             startup_state = item_index;
-            current_item = character;
+            repeated = character;
             quantity = 1;
         }
 
         (quantity >= self.threshold).then_some(SegmentRepeated {
-            character: current_item,
+            character: repeated,
             startup_state,
             quantity,
         })
@@ -73,13 +73,13 @@ impl FusedIterator for SegmentsRepeated<'_> {}
 /// The threshold is the minimum number of consecutive identical characters and must be at least
 /// two. If it is less than two, the iterator returns nothing.
 pub fn segments_repeated(
-    spoken_text: &str,
+    text: &str,
     threshold: usize,
 ) -> impl FusedIterator<Item = SegmentRepeated> + '_ {
     let indices = if threshold < 2 {
         "".char_indices()
     } else {
-        spoken_text.char_indices()
+        text.char_indices()
     };
     SegmentsRepeated {
         indices,
@@ -163,8 +163,8 @@ mod test_suite {
 
     #[test]
     fn repeated_spans_multiple_spans_and_final_span() {
-        let spoken_text = "aabbbcccc";
-        let spans = segments_repeated(spoken_text, 2).collect::<Vec<_>>();
+        let text = "aabbbcccc";
+        let spans = segments_repeated(text, 2).collect::<Vec<_>>();
         assert_eq!(
             spans,
             vec![
@@ -198,8 +198,8 @@ mod test_suite {
     #[test]
     fn repeated_segments_handle_multibyte_chars_and_byte_offsets() {
         // 'é' takes 2 bytes (0..2, 2..4), '🙂' takes 4 bytes (5..9, 9..13)
-        let spoken_text = "éé!🙂🙂";
-        let spans = segments_repeated(spoken_text, 2).collect::<Vec<_>>();
+        let text = "éé!🙂🙂";
+        let spans = segments_repeated(text, 2).collect::<Vec<_>>();
         assert_eq!(
             spans,
             vec![
@@ -229,12 +229,12 @@ mod test_suite {
             ("aaa", 1),
         ];
 
-        for (spoken_text, threshold) in cases {
-            let first_element = segments_repeated(spoken_text, threshold).next();
-            let anticipated = repetition_character(spoken_text, threshold);
+        for (text, threshold) in cases {
+            let first_element = segments_repeated(text, threshold).next();
+            let anticipated = repetition_character(text, threshold);
             assert_eq!(
                 first_element, anticipated,
-                "desacople en ({spoken_text:?}, {threshold})"
+                "desacople en ({text:?}, {threshold})"
             );
         }
     }

@@ -41,13 +41,13 @@ impl EngineEspeak {
     /// rejects invalid input, insufficient capacity, cancellation, reentry and invalid reply.
     pub fn phonemize(
         &mut self,
-        spoken_text: &CStr,
+        text: &CStr,
         destination: &mut [u8],
         keep_going: impl FnMut() -> bool,
     ) -> Result<usize, ErrorEspeak> {
         let conversion = Conversion::WithSeparators(self.current_status.api.phonemes);
         let mut written_items = 0;
-        let _ = traverse(spoken_text, conversion, keep_going, |response, probe| {
+        let _ = traverse(text, conversion, keep_going, |response, probe| {
             // SAFETY: walking keeps the engine and the C string until the copy ends.
             unsafe { copy_phonemes(response.phonemes, destination, &mut written_items, probe) }?;
             Ok(ControlFlow::<()>::Continue(()))
@@ -68,14 +68,14 @@ impl EngineEspeak {
     /// reentry, invalid text, cancellation, lack of space and invalid C replies.
     pub fn phonemize_clauses<B>(
         &mut self,
-        spoken_text: &CStr,
+        text: &CStr,
         area: &mut [u8],
         keep_going: impl FnMut() -> bool,
         receive: impl FnMut(ClauseEspeak<'_>) -> ControlFlow<B>,
     ) -> Result<ControlFlow<B>, ErrorEspeak> {
         deliver_clauses(
             self.current_status.api.phonemes_with_terminator,
-            spoken_text,
+            text,
             area,
             keep_going,
             receive,
@@ -85,14 +85,14 @@ impl EngineEspeak {
 
 fn deliver_clauses<B>(
     function: Option<PhonemesWithTerminator>,
-    spoken_text: &CStr,
+    text: &CStr,
     area: &mut [u8],
     keep_going: impl FnMut() -> bool,
     mut receive: impl FnMut(ClauseEspeak<'_>) -> ControlFlow<B>,
 ) -> Result<ControlFlow<B>, ErrorEspeak> {
     let conversion =
         Conversion::WithTerminator(function.ok_or(ErrorEspeak::TerminatorNoAvailable)?);
-    traverse(spoken_text, conversion, keep_going, |response, probe| {
+    traverse(text, conversion, keep_going, |response, probe| {
         let mut written_items = 0;
         // SAFETY: the reply remains current and is copied before invoking the receiver.
         unsafe { copy_phonemes(response.phonemes, area, &mut written_items, probe) }?;
@@ -106,12 +106,12 @@ fn deliver_clauses<B>(
 impl Conversion {
     fn transform(
         self,
-        spoken_text: &CStr,
+        text: &CStr,
         keep_going: &mut impl FnMut() -> bool,
     ) -> Result<ResponseC, ErrorEspeak> {
         check_cancellation(keep_going)?;
         check_reentry()?;
-        let mut cursor = spoken_text.as_ptr().cast();
+        let mut cursor = text.as_ptr().cast();
         let mut terminator = 0;
         // SAFETY: walking only requests positions up to and including the NUL. The voice is
         // selected, the engine is exclusive and both functions update local variables.
@@ -135,21 +135,21 @@ impl Conversion {
 }
 
 fn traverse<B, F: FnMut() -> bool>(
-    spoken_text: &CStr,
+    text: &CStr,
     conversion: Conversion,
     mut keep_going: F,
     mut receive: impl FnMut(ResponseC, &mut F) -> Result<ControlFlow<B>, ErrorEspeak>,
 ) -> Result<ControlFlow<B>, ErrorEspeak> {
-    let input_entry = validate_text(spoken_text)?;
+    let input_entry = validate_text(text)?;
     check_reentry()?;
     check_cancellation(&mut keep_going)?;
     // Each non-null cursor advances at least one byte and at most reaches the NUL.
     let mut item_position = (!input_entry.is_empty()).then_some(0);
-    while let Some(current_item) = item_position {
-        let response = conversion.transform(&spoken_text[current_item..], &mut keep_going)?;
-        item_position = response.following(input_entry, current_item)?;
-        if let ControlFlow::Break(input_value) = receive(response, &mut keep_going)? {
-            return Ok(ControlFlow::Break(input_value));
+    while let Some(position) = item_position {
+        let response = conversion.transform(&text[position..], &mut keep_going)?;
+        item_position = response.following(input_entry, position)?;
+        if let ControlFlow::Break(value) = receive(response, &mut keep_going)? {
+            return Ok(ControlFlow::Break(value));
         }
     }
     Ok(ControlFlow::Continue(()))
@@ -181,13 +181,11 @@ impl ResponseC {
     }
 }
 
-fn validate_text(spoken_text: &CStr) -> Result<&str, ErrorEspeak> {
-    if spoken_text.to_bytes().len() > 4096 {
+fn validate_text(text: &CStr) -> Result<&str, ErrorEspeak> {
+    if text.to_bytes().len() > 4096 {
         return Err(ErrorEspeak::TextPhonemesInvalid);
     }
-    spoken_text
-        .to_str()
-        .map_err(|_| ErrorEspeak::TextPhonemesInvalid)
+    text.to_str().map_err(|_| ErrorEspeak::TextPhonemesInvalid)
 }
 
 fn check_reentry() -> Result<(), ErrorEspeak> {

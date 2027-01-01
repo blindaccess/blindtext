@@ -8,7 +8,7 @@ use infrastructure_dbus::{
     DataFields, ErrorCable, Header, MessageText, MethodSignature, TypeUnique, Writer, WriterMessage,
 };
 
-use crate::input_event::{AtspiEvent, SUFFIX_SYSTEM, decode_event};
+use crate::atspi_event::{AtspiEvent, SUFFIX_SYSTEM, decode_event};
 
 /// Bytes of a slot: a bigger event is shortened or discarded.
 pub const BYTES_SLOT_EVENT: usize = 4096;
@@ -45,10 +45,10 @@ impl EventRaw {
 
     #[cfg(target_os = "linux")]
     pub(crate) fn for_confirm(origin_state: &[u8], delivered_value: Instant) -> Option<Self> {
-        let mut input_event = Self::copy_contents(origin_state)?;
-        input_event.delivered_value = delivered_value;
-        input_event.mark_rescued();
-        Some(input_event)
+        let mut event = Self::copy_contents(origin_state)?;
+        event.delivered_value = delivered_value;
+        event.mark_rescued();
+        Some(event)
     }
 
     /// When the bus loop received it. A monotonic process time.
@@ -66,31 +66,29 @@ impl EventRaw {
     }
 
     pub(super) fn summarize_focus(correspondence: &MessageText<'_>) -> Option<Self> {
-        let input_event = decode_event(correspondence).ok()?;
-        if !input_event.is_gain_of_focus() {
+        let event = decode_event(correspondence).ok()?;
+        if !event.is_gain_of_focus() {
             return None;
         }
-        Self::rewrite(correspondence, &input_event, None)
+        Self::rewrite(correspondence, &event, None)
     }
 
     // Keep a change whose text does not fit in a slot, because only that text is missing.
     pub(super) fn shorten_change(correspondence: &MessageText<'_>) -> Option<Self> {
-        let input_event = decode_event(correspondence).ok()?;
-        let text = input_event.text_of_value();
-        match (input_event.class_kind, input_event.value_type) {
+        let event = decode_event(correspondence).ok()?;
+        let text = event.text_of_value();
+        match (event.class_kind, event.value_type) {
             ("Object", "TextChanged" | "Announcement") => {
                 let ends = both_ends(text?);
-                Self::rewrite(correspondence, &input_event, Some(ends.as_str()))
+                Self::rewrite(correspondence, &event, Some(ends.as_str()))
             }
             // The mirror asks again for a property that arrives without its value.
             ("Object" | "Window", "PropertyChange") => {
                 let whole = text.filter(|text| text.len() <= BYTES_SHORTENED_TEXT);
-                Self::rewrite(correspondence, &input_event, whole)
+                Self::rewrite(correspondence, &event, whole)
             }
             // A state is whole in its detail and its number.
-            ("Object" | "Window", "StateChanged") => {
-                Self::rewrite(correspondence, &input_event, None)
-            }
+            ("Object" | "Window", "StateChanged") => Self::rewrite(correspondence, &event, None),
             _ => None,
         }
     }
@@ -98,11 +96,11 @@ impl EventRaw {
     // Write the event again without its properties and with another text.
     fn rewrite(
         correspondence: &MessageText<'_>,
-        input_event: &AtspiEvent<'_>,
+        event: &AtspiEvent<'_>,
         text: Option<&str>,
     ) -> Option<Self> {
         let original = correspondence.masthead();
-        let data_fields = header_without_properties(original, input_event.value_type)?;
+        let data_fields = header_without_properties(original, event.value_type)?;
         let mut raw_bytes = Self::copy_contents(&[])?;
         let mut output_writer = WriterMessage::event_signal(
             &mut raw_bytes.bytes,
@@ -111,7 +109,7 @@ impl EventRaw {
             &data_fields,
         )
         .ok()?;
-        write_event(output_writer.message_body(), input_event, text).ok()?;
+        write_event(output_writer.message_body(), event, text).ok()?;
         raw_bytes.length = output_writer.complete().ok()?.len();
         Some(raw_bytes)
     }
@@ -136,8 +134,8 @@ fn header_without_properties<'a>(original: &Header<'a>, member: &'a str) -> Opti
     Some(DataFields {
         sender: original.data_fields.sender,
         ..DataFields::event_signal(
-            original.data_fields.file_path?,
-            original.data_fields.interface?.spoken_text().ok()?,
+            original.data_fields.path?,
+            original.data_fields.interface?.text().ok()?,
             member,
             MethodSignature::new(b"siiva{sv}").ok()?,
         )
@@ -147,19 +145,19 @@ fn header_without_properties<'a>(original: &Header<'a>, member: &'a str) -> Opti
 // Write the body of an event without its properties.
 fn write_event(
     message_body: &mut Writer<'_>,
-    input_event: &AtspiEvent<'_>,
+    event: &AtspiEvent<'_>,
     text: Option<&str>,
 ) -> Result<(), ErrorCable> {
-    if input_event.operating_system {
+    if event.operating_system {
         // The page made this change, not the user.
         let mut detail = TextFixed::<DETAIL_BYTES>::new();
-        let _ = write!(detail, "{}{SUFFIX_SYSTEM}", input_event.detail);
+        let _ = write!(detail, "{}{SUFFIX_SYSTEM}", event.detail);
         message_body.write_string(detail.as_str())?;
     } else {
-        message_body.write_string(input_event.detail)?;
+        message_body.write_string(event.detail)?;
     }
-    message_body.write_i32(input_event.data1)?;
-    message_body.write_i32(input_event.data2)?;
+    message_body.write_i32(event.data1)?;
+    message_body.write_i32(event.data2)?;
     write_value(message_body, text)?;
     let properties = message_body.open_list(TypeUnique::new(b"(sv)")?)?;
     message_body.close_list(properties)

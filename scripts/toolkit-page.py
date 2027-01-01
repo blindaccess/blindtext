@@ -1,11 +1,11 @@
 #!/usr/bin/python3
-"""Escribe la página de prueba de los navegadores para medir viajes por foco (f06.030).
+"""Writes the test page of the browsers, to measure round trips by focus (f06.030).
 
-uso: scripts/toolkit-page.py MODO ARCHIVO
+usage: scripts/toolkit-page.py MODE FILE
 
-MODO es controles (12 botones «Botón 1» a «Botón 12», el foco lo mueve la tecla Tab) o lista (una
-lista de 40 opciones «Fila 1» a «Fila 40» con el foco, que la flecha abajo recorre). Es lo mismo que
-`application-toolkit.py` hace para GTK y Qt.
+MODE is controles (12 buttons «Botón 1» to «Botón 12», where the Tab key moves the focus) or lista
+(a list of 40 options «Fila 1» to «Fila 40» with the focus, which the down arrow goes through). It
+is what `application-toolkit.py` does for GTK and Qt.
 """
 
 from __future__ import annotations

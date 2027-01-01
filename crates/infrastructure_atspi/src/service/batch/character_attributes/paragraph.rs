@@ -5,36 +5,36 @@ use domain::{CharacterFormat, DecorationLines, LineHeight, VerticalAlign, Writin
 use super::composition::save_spacing;
 
 // Decode the paragraph and line attributes exposed by LibreOffice and the ATK bridge.
-pub(super) fn save_extended(value_format: &mut CharacterFormat, keycode: &str, input_value: &str) {
+pub(super) fn save_extended(value_format: &mut CharacterFormat, keycode: &str, value: &str) {
     match keycode {
-        "paragraph-style" => save_style_name(value_format, input_value),
-        "line-height" => value_format.paragraph.line_height = read_line_height(input_value),
-        "writing-mode" => value_format.paragraph.writing_mode = read_writing_mode(input_value),
+        "paragraph-style" => save_style_name(value_format, value),
+        "line-height" => value_format.paragraph.line_height = read_line_height(value),
+        "writing-mode" => value_format.paragraph.writing_mode = read_writing_mode(value),
         "text-decoration" => {
-            value_format.composition.decoration_lines = read_decoration_lines(input_value);
+            value_format.composition.decoration_lines = read_decoration_lines(value);
         }
         "vertical-align" => {
-            value_format.composition.vertical_align = read_vertical_align(input_value);
+            value_format.composition.vertical_align = read_vertical_align(value);
         }
-        _ => save_spacing(&mut value_format.dimensions, keycode, input_value),
+        _ => save_spacing(&mut value_format.dimensions, keycode, value),
     }
 }
 
 // Keep the style name only when it fits whole.
-fn save_style_name(value_format: &mut CharacterFormat, input_value: &str) {
+fn save_style_name(value_format: &mut CharacterFormat, value: &str) {
     let style_name = &mut value_format.paragraph.style_name;
     style_name.clear();
-    if style_name.write_str(input_value.trim()).is_err() || style_name.trimmed() {
+    if style_name.write_str(value.trim()).is_err() || style_name.trimmed() {
         style_name.clear();
     }
 }
 
 // Read a proportional height in percent or a fixed one in millimetres.
-fn read_line_height(input_value: &str) -> Option<LineHeight> {
-    if let Some(percent) = input_value.strip_suffix('%') {
+fn read_line_height(value: &str) -> Option<LineHeight> {
+    if let Some(percent) = value.strip_suffix('%') {
         return percent.trim().parse().ok().map(LineHeight::Percent);
     }
-    let millimetres: f64 = input_value.strip_suffix("mm")?.trim().parse().ok()?;
+    let millimetres: f64 = value.strip_suffix("mm")?.trim().parse().ok()?;
     if !(0.0..=10_000.0).contains(&millimetres) {
         return None;
     }
@@ -44,8 +44,8 @@ fn read_line_height(input_value: &str) -> Option<LineHeight> {
 }
 
 // Decode the CSS writing modes that LibreOffice reports.
-fn read_writing_mode(input_value: &str) -> Option<WritingMode> {
-    match input_value {
+fn read_writing_mode(value: &str) -> Option<WritingMode> {
+    match value {
         "lr-tb" | "lr" => Some(WritingMode::LeftToRightTopToBottom),
         "rl-tb" | "rl" => Some(WritingMode::RightToLeftTopToBottom),
         "tb-rl" | "tb" => Some(WritingMode::TopToBottomRightToLeft),
@@ -55,9 +55,9 @@ fn read_writing_mode(input_value: &str) -> Option<WritingMode> {
 }
 
 // Read every line the decoration lists; an unknown word discards the value.
-fn read_decoration_lines(input_value: &str) -> Option<DecorationLines> {
+fn read_decoration_lines(value: &str) -> Option<DecorationLines> {
     let mut lines = DecorationLines::default();
-    for word in input_value.split_whitespace() {
+    for word in value.split_whitespace() {
         match word {
             "none" => {}
             "underline" => lines.underline = true,
@@ -71,15 +71,15 @@ fn read_decoration_lines(input_value: &str) -> Option<DecorationLines> {
 }
 
 // Decode the vertical alignment keywords.
-fn read_vertical_align(input_value: &str) -> Option<VerticalAlign> {
-    match input_value {
+fn read_vertical_align(value: &str) -> Option<VerticalAlign> {
+    match value {
         "baseline" => Some(VerticalAlign::Baseline),
         "super" => Some(VerticalAlign::Superscript),
         "sub" => Some(VerticalAlign::Subscript),
         "top" | "text-top" => Some(VerticalAlign::Top),
         "middle" => Some(VerticalAlign::Middle),
         "bottom" | "text-bottom" => Some(VerticalAlign::Bottom),
-        _ => input_value
+        _ => value
             .strip_suffix('%')?
             .trim()
             .parse()

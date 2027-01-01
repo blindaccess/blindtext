@@ -50,12 +50,12 @@ fn coverage(service: &mut ServiceMirror, navigation_target: ObjectId) -> Option<
 }
 
 fn prepare(mirror: &Mirror, navigation_target: ObjectId) -> Option<PlanCoverage> {
-    let current_item = mirror.accessible_object(navigation_target)?;
-    let parent_node = current_item.as_domain().parent_node?;
-    if !is_component(current_item)
+    let focused = mirror.accessible_object(navigation_target)?;
+    let parent_node = focused.as_domain().parent_node?;
+    if !is_component(focused)
         || !is_component(mirror.accessible_object(parent_node)?)
         || !mirror
-            .objects_of(current_item.application_layer)
+            .objects_of(focused.application_layer)
             .any(|view| candidate_option(view, navigation_target, parent_node))
     {
         return None;
@@ -70,10 +70,9 @@ fn prepare(mirror: &Mirror, navigation_target: ObjectId) -> Option<PlanCoverage>
 
 fn object_in_center(service: &mut ServiceMirror, plan: &PlanCoverage) -> Option<ObjectId> {
     let point = read_center(service.bus(), borrowed_value(&plan.accessible_object)).ok()??;
-    let file_path =
-        read_path_in_point(service.bus(), borrowed_value(&plan.container), point).ok()??;
+    let path = read_path_in_point(service.bus(), borrowed_value(&plan.container), point).ok()??;
     let mirror = service.mirror();
-    let id = mirror.id_of(&plan.accessible_object.sender, &file_path)?;
+    let id = mirror.id_of(&plan.accessible_object.sender, &path)?;
     candidate_option(
         mirror.accessible_object(id)?,
         plan.navigation_target,

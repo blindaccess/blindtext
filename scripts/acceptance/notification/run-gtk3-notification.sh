@@ -90,7 +90,8 @@ def steps(fifo, file_item, interval_ms):
         wait_until_ready(16000)
         return
 
-    wait_until_ready(8000)
+    # the reading has to be heard again before anything else speaks
+    wait_until_ready(14000)
     note(file_item, "close-notification")
     notification_call("CloseNotification", first_id)
     wait_until_ready(1800)
@@ -141,12 +142,12 @@ if sys.argv[2] in {"history", "list"}:
         tail = [phrase.split("\t", 1)[1] for phrase in phrases[-4:]]
         assert all(phrase.startswith(heading) for phrase, heading in zip(tail, headings)), phrases
         assert "Copia terminada" in tail[0] and "Descarga terminada" in tail[1], phrases
-        print("pasó: lista de dos avisos, posiciones y cierre")
+        print("passed: list of two notices, positions and close")
     else:
         assert actual == expected, phrases
-    print("pasó: historial vacío, último aviso, anterior, siguiente y límites")
+    print("passed: empty history, last notice, previous, next and limits")
 else:
     assert len(banners) == 1, phrases
-    print("pasó: aviso completo una vez")
+    print("passed: the whole notice once")
 PY_CHECK
 python3 -I "$code/scripts/acceptance/lib/judge.py" notification "$output/notification.dichos" "$output/notification"

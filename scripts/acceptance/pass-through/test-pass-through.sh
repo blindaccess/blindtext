@@ -30,7 +30,7 @@ source = source[:start] + '''    driver.transmit_message(fifo, "tecla FFC5")
     driver.transmit_message(fifo, "tecla FFC6")
     driver.wait_until_ready(2500)
 ''' + source[end:]
-Path(sys.argv[2]).write_text(source[:source.index('python3 - "$BLINDTEXT_REGISTRAR_DICHOS"')])
+Path(sys.argv[2]).write_text(source[:source.index('cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"')])
 PY
 bash "$output/browser.sh" "$1" "$2" "$3" "${4:-firefox}"
 

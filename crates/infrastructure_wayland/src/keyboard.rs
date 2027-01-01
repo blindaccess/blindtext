@@ -36,7 +36,7 @@ pub enum ErrorEventKeyboard {
 fn is_key_event(masthead: &Header<'_>, asset_owner: &str) -> bool {
     let data_fields = &masthead.data_fields;
     masthead.fixed.value_type == TypeMessage::Signal
-        && data_fields.file_path.map(DirectoryPath::spoken_text) == Some(PATH_MONITOR_KEYBOARD)
+        && data_fields.path.map(DirectoryPath::text) == Some(PATH_MONITOR_KEYBOARD)
         && data_fields.interface.map(StringValue::bytes)
             == Some(INTERFACE_MONITOR_KEYBOARD.as_bytes())
         && data_fields.member.map(StringValue::bytes) == Some(MEMBER_EVENT_KEYBOARD.as_bytes())
@@ -70,7 +70,7 @@ pub fn decode_message(
 /// Reads the five values of the body, and nothing else.
 fn read_event(correspondence: &MessageText<'_>) -> Result<KeyEvent, ErrorEventKeyboard> {
     let mut message_body = correspondence.message_body();
-    let input_event = KeyEvent {
+    let key = KeyEvent {
         released_resource: message_body.read_boolean()?,
         current_status: message_body.read_u32()?,
         symbol: message_body.read_u32()?,
@@ -83,7 +83,7 @@ fn read_event(correspondence: &MessageText<'_>) -> Result<KeyEvent, ErrorEventKe
             remaining_excess,
         }));
     }
-    Ok(input_event)
+    Ok(key)
 }
 
 #[cfg(test)]
@@ -102,7 +102,7 @@ mod test_suite {
         order: OrderBytes,
         sender: &'a str,
         value_type: TypeMessage,
-        file_path: &'a str,
+        path: &'a str,
         interface: &'a str,
         member: &'a str,
         signature: &'a [u8],
@@ -115,7 +115,7 @@ mod test_suite {
         order: OrderBytes::Small,
         sender: OWNER,
         value_type: TypeMessage::Signal,
-        file_path: PATH_MONITOR_KEYBOARD,
+        path: PATH_MONITOR_KEYBOARD,
         interface: INTERFACE_MONITOR_KEYBOARD,
         member: MEMBER_EVENT_KEYBOARD,
         signature: SIGNATURE_EVENT_KEYBOARD,
@@ -129,7 +129,7 @@ mod test_suite {
             order,
             sender,
             value_type,
-            file_path,
+            path,
             interface,
             member,
             signature,
@@ -141,7 +141,7 @@ mod test_suite {
         let data_fields = DataFields {
             sender: Some(StringValue::of_text(sender)),
             ..DataFields::event_signal(
-                DirectoryPath::new(file_path.as_bytes()).unwrap(),
+                DirectoryPath::new(path.as_bytes()).unwrap(),
                 interface,
                 member,
                 MethodSignature::new(signature).unwrap(),
@@ -176,18 +176,14 @@ mod test_suite {
                     unichar: u32::from('A'),
                     ..SIGNAL
                 });
-                let input_event = decode_bytes(&bytes).unwrap().unwrap();
-                assert_eq!(input_event.released_resource, !pressed_key);
-                assert_eq!(input_event.pressed_key(), pressed_key);
+                let key = decode_bytes(&bytes).unwrap().unwrap();
+                assert_eq!(key.released_resource, !pressed_key);
+                assert_eq!(key.pressed_key(), pressed_key);
                 assert_eq!(
-                    (
-                        input_event.current_status,
-                        input_event.symbol,
-                        input_event.source_code
-                    ),
+                    (key.current_status, key.symbol, key.source_code),
                     (0x1234, 0x41, 30)
                 );
-                assert_eq!(input_event.character(), Some('A'));
+                assert_eq!(key.character(), Some('A'));
             }
         }
     }
@@ -201,9 +197,9 @@ mod test_suite {
             (0x1F600, Some('😀')),
         ] {
             let bytes = correspondence(&Signal { unichar, ..SIGNAL });
-            let input_event = decode_bytes(&bytes).unwrap().unwrap();
-            assert_eq!(input_event.unichar, unichar);
-            assert_eq!(input_event.character(), anticipated);
+            let key = decode_bytes(&bytes).unwrap().unwrap();
+            assert_eq!(key.unichar, unichar);
+            assert_eq!(key.character(), anticipated);
         }
     }
 
@@ -219,7 +215,7 @@ mod test_suite {
                 ..SIGNAL
             },
             Signal {
-                file_path: "/otra",
+                path: "/otra",
                 ..SIGNAL
             },
             Signal {
@@ -289,28 +285,25 @@ mod test_suite {
     }
     #[test]
     fn num_lock_distinguishes_unknown_maps_and_preserves_unrelated_bits() {
-        let mut input_event = KeyEvent {
+        let mut key = KeyEvent {
             released_resource: false,
             current_status: 0x8000_0010,
             symbol: 97,
             unichar: 97,
             source_code: 30,
         };
-        assert_eq!(input_event.lock_numeric_active(None), None);
+        assert_eq!(key.lock_numeric_active(None), None);
         assert_eq!(
-            input_event.lock_numeric_active(NonZeroU32::new(0x8000_0000)),
+            key.lock_numeric_active(NonZeroU32::new(0x8000_0000)),
             Some(true)
         );
+        assert_eq!(key.lock_numeric_active(NonZeroU32::new(0x20)), Some(false));
+        assert_eq!(key.current_status, 0x8000_0010);
+        key.current_status = 0x10;
         assert_eq!(
-            input_event.lock_numeric_active(NonZeroU32::new(0x20)),
+            key.lock_numeric_active(NonZeroU32::new(0x8000_0000)),
             Some(false)
         );
-        assert_eq!(input_event.current_status, 0x8000_0010);
-        input_event.current_status = 0x10;
-        assert_eq!(
-            input_event.lock_numeric_active(NonZeroU32::new(0x8000_0000)),
-            Some(false)
-        );
-        assert_eq!(input_event.lock_numeric_active(NonZeroU32::new(0)), None);
+        assert_eq!(key.lock_numeric_active(NonZeroU32::new(0)), None);
     }
 }

@@ -33,7 +33,7 @@ impl ServiceMirror {
     ) -> Result<(), QueryRefusal> {
         let reference = ReferenceObject {
             sender: &request.accessible_object.sender,
-            path: &request.accessible_object.file_path,
+            path: &request.accessible_object.path,
         };
         let id = self.mirror.id_of(reference.sender, reference.path);
         // Read logical lines directly when the object exposes no geometry interface.

@@ -65,6 +65,7 @@ mod linux {
             first: [(1.0, -1.0), (1.0, 1.0)],
             changed: [(1.0, 1.0), (1.0, -1.0)],
             counts_all: true,
+            phase_frames: None,
         };
         let gates = Gates::new(cycle)?;
         let running = Running::open(library, cycle, &setup)?;

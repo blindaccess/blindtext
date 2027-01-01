@@ -14,7 +14,7 @@ impl ReaderLoop {
     // Ask again for a selection that did not come, or say its change without the text.
     pub(super) fn failure_selection(&mut self, pending: Pending) -> Result<(), LoopError> {
         let selection = &mut self.announcement.selection;
-        selection.spoken_text.clear();
+        selection.text.clear();
         self.desk
             .live
             .service()

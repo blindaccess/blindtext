@@ -68,9 +68,9 @@ simple_types! {
     Double(f64) = 'd', any::<f64>(), |v| write_double(*v), [a b] a.to_bits() == b.to_bits();
     Descriptor(u32) = 'h', any::<u32>(), |v| write_descriptor(*v), [a b] a == b;
     StringValue(String) = 's', string(), |v| write_string(v),
-        [a b] b.spoken_text() == Ok(a.as_str());
-    DirectoryPath(String) = 'o', file_path(),
-        |v| write_path(DirectoryPath::new(v.as_bytes())?), [a b] b.spoken_text() == a;
+        [a b] b.text() == Ok(a.as_str());
+    DirectoryPath(String) = 'o', object_path(),
+        |v| write_path(DirectoryPath::new(v.as_bytes())?), [a b] b.text() == a;
     MethodSignature(String) = 'g', signature_of_value(),
         |v| write_signature(MethodSignature::new(v.as_bytes())?),
         [a b] b.bytes() == a.as_bytes();
@@ -106,16 +106,16 @@ impl Kind {
                 output_result.push('a');
                 element.signature(output_result);
             }
-            Self::Dictionary(keycode, input_value) => {
+            Self::Dictionary(keycode, value) => {
                 output_result.push_str("a{");
                 keycode.signature(output_result);
-                input_value.signature(output_result);
+                value.signature(output_result);
                 output_result.push('}');
             }
             Self::Structure(data_fields) => {
                 output_result.push('(');
-                for data_field in data_fields {
-                    data_field.signature(output_result);
+                for field in data_fields {
+                    field.signature(output_result);
                 }
                 output_result.push(')');
             }
@@ -172,7 +172,7 @@ fn string() -> impl Strategy<Value = String> {
     "[^\u{0}]{0,12}"
 }
 
-fn file_path() -> impl Strategy<Value = String> {
+fn object_path() -> impl Strategy<Value = String> {
     prop_oneof![Just("/".to_owned()), "(/[A-Za-z0-9_]{1,6}){1,4}"]
 }
 
@@ -192,39 +192,44 @@ pub fn data_record(type_request: Kind) -> BoxedStrategy<Data> {
     data_with_variants(type_request, 3)
 }
 
-// The types that a variant may carry at this level.
+// The types that a variant may carry at this level, before knowing whether their signature fits.
 fn variant_content(variants: u32) -> BoxedStrategy<Kind> {
-    let interior = if variants == 0 {
+    if variants == 0 {
         type_basic().boxed()
     } else {
         value_type().boxed()
-    };
-    interior.prop_filter("firma corta", fits_signature).boxed()
+    }
+}
+
+/// A variant with a value of one of these types, without the ones whose signature does not fit.
+pub fn variant_of(types: BoxedStrategy<Kind>, variants: u32) -> BoxedStrategy<Data> {
+    types
+        .prop_filter("firma corta", fits_signature)
+        .prop_flat_map(move |interior| {
+            let value_copy = interior.clone();
+            data_with_variants(interior, variants.saturating_sub(1)).prop_map(move |data_record| {
+                Data::Alternative(value_copy.clone(), Box::new(data_record))
+            })
+        })
+        .boxed()
 }
 
 fn data_with_variants(type_request: Kind, variants: u32) -> BoxedStrategy<Data> {
     match type_request {
         Kind::Simple(simple) => simple.values(),
-        Kind::Alternative => variant_content(variants)
-            .prop_flat_map(move |interior| {
-                let value_copy = interior.clone();
-                data_with_variants(interior, variants.saturating_sub(1)).prop_map(
-                    move |data_record| Data::Alternative(value_copy.clone(), Box::new(data_record)),
-                )
-            })
-            .boxed(),
+        Kind::Alternative => variant_of(variant_content(variants), variants),
         Kind::List(element) => {
             let value_copy = (*element).clone();
             prop::collection::vec(data_with_variants(*element, variants), 0..4)
                 .prop_map(move |elements| Data::List(value_copy.clone(), elements))
                 .boxed()
         }
-        Kind::Dictionary(keycode, input_value) => {
-            let (copy_key, copy_value) = ((*keycode).clone(), (*input_value).clone());
+        Kind::Dictionary(keycode, value) => {
+            let (copy_key, copy_value) = ((*keycode).clone(), (*value).clone());
             prop::collection::vec(
                 (
                     data_with_variants(*keycode, variants),
-                    data_with_variants(*input_value, variants),
+                    data_with_variants(*value, variants),
                 ),
                 0..4,
             )
@@ -235,7 +240,7 @@ fn data_with_variants(type_request: Kind, variants: u32) -> BoxedStrategy<Data> 
         }
         Kind::Structure(data_fields) => data_fields
             .into_iter()
-            .map(|data_field| data_with_variants(data_field, variants))
+            .map(|field| data_with_variants(field, variants))
             .collect::<Vec<_>>()
             .prop_map(Data::Structure)
             .boxed(),
@@ -271,7 +276,7 @@ pub fn depth(data_record: &Data) -> usize {
         Data::Dictionary(_, _, entries) => {
             2 + entries
                 .iter()
-                .map(|(keycode, input_value)| depth(keycode).max(depth(input_value)))
+                .map(|(keycode, value)| depth(keycode).max(depth(value)))
                 .max()
                 .unwrap_or(0)
         }
@@ -282,7 +287,7 @@ pub fn depth(data_record: &Data) -> usize {
 /// Writes a value with the crate's writer.
 pub fn author(data_record: &Data, output_writer: &mut Writer<'_>) -> Result<(), ErrorCable> {
     match data_record {
-        Data::Simple(input_value) => input_value.write(output_writer),
+        Data::Simple(value) => value.write(output_writer),
         Data::Alternative(type_interior, interior) => {
             let signature = type_interior.signature_text();
             output_writer.open_variant(TypeUnique::new(signature.as_bytes())?)?;
@@ -291,8 +296,8 @@ pub fn author(data_record: &Data, output_writer: &mut Writer<'_>) -> Result<(), 
             Ok(())
         }
         Data::List(element, elements) => write_list(element, elements, output_writer),
-        Data::Dictionary(keycode, input_value, entries) => {
-            write_dictionary([keycode, input_value], entries, output_writer)
+        Data::Dictionary(keycode, value, entries) => {
+            write_dictionary([keycode, value], entries, output_writer)
         }
         Data::Structure(data_fields) => write_structure(data_fields, output_writer),
     }
@@ -312,22 +317,22 @@ fn write_list(
 }
 
 fn write_dictionary(
-    [keycode, input_value]: [&Kind; 2],
+    [keycode, value]: [&Kind; 2],
     entries: &[(Data, Data)],
     output_writer: &mut Writer<'_>,
 ) -> Result<(), ErrorCable> {
     let signature = format!(
         "a{{{}{}}}",
         keycode.signature_text(),
-        input_value.signature_text()
+        value.signature_text()
     );
     let complete_item = TypeUnique::new(signature.as_bytes())?;
     let input_entry = complete_item
         .element()
         .ok_or(ErrorCable::SignatureIncomplete)?;
     let listing = output_writer.open_list(input_entry)?;
-    for (keycode, input_value) in entries {
-        write_structure([keycode, input_value], output_writer)?;
+    for (keycode, value) in entries {
+        write_structure([keycode, value], output_writer)?;
     }
     output_writer.close_list(listing)
 }
@@ -338,21 +343,21 @@ fn write_structure<'a>(
     output_writer: &mut Writer<'_>,
 ) -> Result<(), ErrorCable> {
     output_writer.open_structure()?;
-    for data_field in data_fields {
-        author(data_field, output_writer)?;
+    for field in data_fields {
+        author(field, output_writer)?;
     }
     output_writer.close_structure();
     Ok(())
 }
 
 /// `true` if what was read matches what was written. It walks everything, validating everything.
-pub fn coincides(data_record: &Data, input_value: Amount<'_>) -> bool {
-    match (data_record, input_value) {
+pub fn coincides(data_record: &Data, amount: Amount<'_>) -> bool {
+    match (data_record, amount) {
         (Data::Simple(written), read) => written.same(&read),
         (Data::Alternative(type_interior, interior), Amount::Alternative(variant)) => {
             variant.value_type().bytes() == type_interior.signature_text().as_bytes()
                 && variant
-                    .input_value()
+                    .value()
                     .is_ok_and(|contents_value| coincides(interior, contents_value))
         }
         (Data::List(_, elements), Amount::List(listing)) => are_equal(elements, listing),
@@ -376,8 +381,8 @@ fn are_equal<'a>(
     mut input_values: impl Iterator<Item = Result<Amount<'a>, ErrorCable>>,
 ) -> bool {
     project_data.iter().all(|data_record| {
-        input_values.next().is_some_and(|input_value| {
-            input_value.is_ok_and(|input_value| coincides(data_record, input_value))
-        })
+        input_values
+            .next()
+            .is_some_and(|amount| amount.is_ok_and(|amount| coincides(data_record, amount)))
     }) && input_values.next().is_none()
 }

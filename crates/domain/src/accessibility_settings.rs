@@ -111,10 +111,10 @@ pub fn decide_settings(
 fn decide_key(
     plan: &mut PlanSettings,
     keycode: KeySetting,
-    current_item: Option<bool>,
+    is_on: Option<bool>,
     veto: Option<ReasonOmission>,
 ) {
-    match (current_item, veto) {
+    match (is_on, veto) {
         (None, _) => plan
             .skipped_items
             .push((keycode, ReasonOmission::NoCouldRead)),

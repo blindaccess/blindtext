@@ -1,27 +1,27 @@
 #!/bin/bash
 # In the VM: take the tree that comes by the input and commit it: tree.sh FOLDER TREE
-# It ends well only with that tree committed and clean. FOLDER has the list of its files, in tree-files.txt. The other files of the tree go to ~/extra-files.
+# It ends well only with that tree committed and clean. Until the whole tree is there and is the expected one,
+# nothing changes in the repository, so a copy that fails can be tried again.
 folder=$1
 expected=$2
 set -o pipefail
 cd ~/blindtext-claude || exit 1
-export BLINDTEXT_SIN_PUSH=1
 # what somebody left there without saving is not written over
 changes=$(git status --porcelain) && [ -z "$changes" ] ||
     { echo "The tree of the machine has changes that are not saved."; exit 1; }
-tar xf - || exit 1
-# without a whole list every file of the tree would be moved away
-[ -s "$folder/tree-files.txt" ] || { echo "The list of files is empty."; exit 1; }
-git -c core.quotepath=false ls-files -co --exclude-standard | sort >"$folder/vm-files.txt" || exit 1
-sort "$folder/tree-files.txt" | comm -23 "$folder/vm-files.txt" - | while IFS= read -r file; do
-    [ -e "$file" ] || continue
-    echo "extra: $file"
-    mkdir -p ~/extra-files/"$(dirname "$file")" && mv -n "$file" ~/extra-files/"$file" || exit 1
-done || exit 1
+incoming=$(mktemp -d "$folder/tree.XXXXXX") || exit 1
+trap 'rm -rf -- "$incoming"' EXIT
+mkdir "$incoming/files" && tar xf - -C "$incoming/files" || exit 1
+# The repository gets the files, with an index that is only of this copy
+own_index() { GIT_INDEX_FILE=$incoming/index git --work-tree="$incoming/files" "$@"; }
+own_index add -A -f || exit 1
+[ "$(own_index write-tree)" = "$expected" ] || { echo "The files are not the ones of the expected tree."; exit 1; }
+# git only writes the files that change, and deletes the ones that are not in the new tree, which stay in its history
+if [ "$(git rev-parse 'HEAD^{tree}')" != "$expected" ]; then
+    commit=$(git -c user.name=blindtext -c user.email=blindtext@localhost commit-tree "$expected" -p HEAD \
+        -m "tree of the claude branch") && git merge -q --ff-only "$commit" || exit 1
+fi
 # git keeps no empty folder, and Cargo takes one in crates for a package without its manifest
 [ ! -d crates ] || find crates -mindepth 1 -type d -empty -delete || exit 1
-git add -A || exit 1
-[ "$(git write-tree)" = "$expected" ] || { echo "The index does not have the expected tree."; exit 1; }
-git diff --cached --quiet || git -c user.name=blindtext -c user.email=blindtext@localhost commit -q -m "árbol de la rama claude" || exit 1
 changes=$(git status --porcelain) && [ -z "$changes" ] || { echo "The tree is not clean."; exit 1; }
 git rev-parse 'HEAD^{tree}'

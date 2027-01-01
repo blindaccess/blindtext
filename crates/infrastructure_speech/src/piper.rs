@@ -128,10 +128,8 @@ impl ConfigurationPiper {
         if bytes.len() > MAX_BYTES_JSON {
             return Err(ErrorConfigurationPiper::LimitJson);
         }
-        let spoken_text =
-            std::str::from_utf8(bytes).map_err(|_| ErrorConfigurationPiper::Utf8Invalid)?;
-        let configuration =
-            json::read_from(spoken_text).map_err(ErrorConfigurationPiper::JsonInvalid)?;
+        let json = std::str::from_utf8(bytes).map_err(|_| ErrorConfigurationPiper::Utf8Invalid)?;
+        let configuration = json::read_from(json).map_err(ErrorConfigurationPiper::JsonInvalid)?;
         Self::validate_value(configuration)
     }
 
@@ -221,9 +219,9 @@ impl InferencePiper {
     clippy::cast_possible_truncation,
     reason = "El tensor de Piper usa f32"
 )]
-fn scale_extent(input_value: f64) -> Result<f32, ErrorConfigurationPiper> {
-    if (0.0..=f64::from(f32::MAX)).contains(&input_value) {
-        Ok(input_value as f32)
+fn scale_extent(scale: f64) -> Result<f32, ErrorConfigurationPiper> {
+    if (0.0..=f64::from(f32::MAX)).contains(&scale) {
+        Ok(scale as f32)
     } else {
         Err(ErrorConfigurationPiper::InferenceInvalidates)
     }

@@ -13,14 +13,14 @@ impl<'a> BoundedText<'a> {
 }
 
 impl Write for BoundedText<'_> {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
         let destination = self
             .space
             .get_mut(self.used..)
-            .and_then(|free| free.get_mut(..spoken_text.len()))
+            .and_then(|free| free.get_mut(..text.len()))
             .ok_or(fmt::Error)?;
-        destination.copy_from_slice(spoken_text.as_bytes());
-        self.used += spoken_text.len();
+        destination.copy_from_slice(text.as_bytes());
+        self.used += text.len();
         Ok(())
     }
 }

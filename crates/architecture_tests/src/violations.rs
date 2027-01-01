@@ -37,7 +37,7 @@ pub enum AttributeRequired {
 impl AttributeRequired {
     /// the attribute as it is written in the code.
     #[must_use]
-    pub fn spoken_text(self) -> &'static str {
+    pub fn text(self) -> &'static str {
         match self {
             Self::ForbidUnsafeCode => "#![forbid(unsafe_code)]",
             Self::AllowUnsafeCode => "#![allow(unsafe_code)]",
@@ -104,8 +104,8 @@ fn reason_code(layer_source: Layer, layer_destination: Layer) -> String {
         return format!("la capa {layer_source} no puede depender de la capa {layer_destination}");
     }
     if layer_source == Layer::Infrastructure {
-        return "la capa infraestructura no puede depender de otra infraestructura, salvo \
-                infraestructura_atspi e infraestructura_wayland sobre infraestructura_dbus"
+        return "la capa infraestructura no puede depender de otra infraestructura, salvo los pares \
+                de EXCEPTIONS_BETWEEN_INFRASTRUCTURES"
             .to_owned();
     }
     format!("la capa {layer_source} no puede depender de otro crate de la capa {layer_source}")
@@ -209,7 +209,7 @@ impl fmt::Display for Violation {
             } => write!(
                 f,
                 "falta {} en {file_path}: {}",
-                attribute_field.spoken_text(),
+                attribute_field.text(),
                 attribute_field.reason_code(object_name)
             ),
         }

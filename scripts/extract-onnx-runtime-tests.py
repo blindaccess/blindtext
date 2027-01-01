@@ -1,4 +1,4 @@
-"""Prueba sin red el recorrido de preparación y sus garantías de publicación."""
+"""Tests, without network, how it prepares and what it guarantees when it publishes."""
 
 import contextlib
 import hashlib
@@ -34,11 +34,11 @@ MEMBERS = [
 
 class TestsExtractOnnxRuntime(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory(prefix="pruebas-onnx-runtime.")
+        temporary = tempfile.TemporaryDirectory(prefix="tests-onnx-runtime.")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.wheel = self.root / next(iter(SETTINGS["WHEELS"]))
-        self.destination = self.root / "runtime con espacios"
+        self.destination = self.root / "runtime with spaces"
 
     def create_wheel(self, participants: list[str]) -> None:
         with zipfile.ZipFile(self.wheel, "w", zipfile.ZIP_DEFLATED) as zip_wheel:

@@ -2,11 +2,11 @@
 
 use crate::constants::generate_constants;
 use crate::decoders::{generate_responses, generate_signals};
+use crate::folder::read_plain;
 use crate::methods::generate_requests;
 use crate::model::Interface;
 use crate::properties::generate_properties;
 use std::fmt::Write;
-use std::fs;
 use std::path::Path;
 
 /// XML folders whose code goes into `infrastructure_atspi`, from the repository root.
@@ -30,7 +30,7 @@ const TYPES_DBUS: [&str; 7] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileGenerated {
     pub object_name: &'static str,
-    pub spoken_text: String,
+    pub contents: String,
 }
 
 fn header_state(output_result: &mut String, documentation: &str) {
@@ -64,8 +64,8 @@ fn uses_word(message_body: &str, lexical_item: &str) -> bool {
 }
 
 fn file_item(object_name: &'static str, documentation: &str, message_body: &str) -> FileGenerated {
-    let mut spoken_text = String::new();
-    header_state(&mut spoken_text, documentation);
+    let mut contents = String::new();
+    header_state(&mut contents, documentation);
     let used: Vec<&str> = TYPES_DBUS
         .into_iter()
         .filter(|value_type| uses_word(message_body, value_type))
@@ -73,26 +73,26 @@ fn file_item(object_name: &'static str, documentation: &str, message_body: &str)
     if !used.is_empty() {
         // Writing to a String never fails.
         let _ = writeln!(
-            spoken_text,
+            contents,
             "\nuse infrastructure_dbus::{{{}}};",
             used.join(", ")
         );
     }
-    spoken_text.push('\n');
-    spoken_text.push_str(message_body.trim_start());
+    contents.push('\n');
+    contents.push_str(message_body.trim_start());
     FileGenerated {
         object_name,
-        spoken_text,
+        contents,
     }
 }
 
 fn item_index() -> FileGenerated {
-    let mut spoken_text = String::new();
+    let mut contents = String::new();
     header_state(
-        &mut spoken_text,
+        &mut contents,
         "code generated from the XML of the interfaces.",
     );
-    spoken_text.push('\n');
+    contents.push('\n');
     for module in [
         "constants",
         "requests",
@@ -100,11 +100,11 @@ fn item_index() -> FileGenerated {
         "responses",
         "signals",
     ] {
-        let _ = writeln!(spoken_text, "pub mod {module};");
+        let _ = writeln!(contents, "pub mod {module};");
     }
     FileGenerated {
         object_name: "mod.rs",
-        spoken_text,
+        contents,
     }
 }
 
@@ -147,8 +147,8 @@ pub fn files_distinct(files: &[FileGenerated], folder: &Path) -> Vec<&'static st
     files
         .iter()
         .filter(|file_item| {
-            fs::read_to_string(folder.join(file_item.object_name))
-                .map_or(true, |current_item| current_item != file_item.spoken_text)
+            read_plain(&folder.join(file_item.object_name))
+                .map_or(true, |written| written != file_item.contents)
         })
         .map(|file_item| file_item.object_name)
         .collect()

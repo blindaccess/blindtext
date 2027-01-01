@@ -113,18 +113,18 @@ impl EngineEspeak {
     }
     /// # Errors
     /// returns an error if the speed is outside 80 to 450 or espeak fails.
-    pub fn speed(&mut self, input_value: i32) -> Result<(), ErrorEspeak> {
-        self.apply_setting(SettingEspeak::speed(input_value)?)
+    pub fn speed(&mut self, value: i32) -> Result<(), ErrorEspeak> {
+        self.apply_setting(SettingEspeak::speed(value)?)
     }
     /// # Errors
     /// returns an error if the pitch is outside 0 to 100 or espeak fails.
-    pub fn tone(&mut self, input_value: i32) -> Result<(), ErrorEspeak> {
-        self.apply_setting(SettingEspeak::tone(input_value)?)
+    pub fn tone(&mut self, value: i32) -> Result<(), ErrorEspeak> {
+        self.apply_setting(SettingEspeak::tone(value)?)
     }
     /// # Errors
     /// returns an error if the volume is outside 0 to 200 or espeak fails.
-    pub fn volume(&mut self, input_value: i32) -> Result<(), ErrorEspeak> {
-        self.apply_setting(SettingEspeak::volume(input_value)?)
+    pub fn volume(&mut self, value: i32) -> Result<(), ErrorEspeak> {
+        self.apply_setting(SettingEspeak::volume(value)?)
     }
     /// applies an already validated adjustment, between syntheses and on the thread that owns the
     /// engine.
@@ -135,7 +135,7 @@ impl EngineEspeak {
         // SAFETY: exclusive engine, call between synthesis and validated adjustment of private
         // fields.
         inspect_state(object_name, unsafe {
-            (self.current_status.api.parameter)(parameter, setting.input_value, 0)
+            (self.current_status.api.parameter)(parameter, setting.value, 0)
         })?;
         let item_index = match setting.parameter {
             ParameterEspeak::Speed => 0,
@@ -153,7 +153,7 @@ impl EngineEspeak {
     /// returns espeak errors, reentry, invalid samples or receiver panic.
     pub fn synthesize(
         &mut self,
-        spoken_text: &CStr,
+        text: &CStr,
         receiver: impl FnMut(&[i16]) -> bool,
         cancel: &AtomicBool,
     ) -> Result<ResultSynthesis, ErrorEspeak> {
@@ -163,8 +163,8 @@ impl EngineEspeak {
             // reentry.
             unsafe {
                 (api.synthesize)(
-                    spoken_text.as_ptr().cast(),
-                    spoken_text.to_bytes_with_nul().len(),
+                    text.as_ptr().cast(),
+                    text.to_bytes_with_nul().len(),
                     0,
                     1,
                     0,
@@ -218,10 +218,10 @@ impl EngineEspeak {
             .ok_or(ErrorEspeak::CharacterNoAvailable)?;
         // The Rust scalar reaches at most 0x10ffff and fits in Linux wchar_t.
         #[allow(clippy::cast_possible_wrap)]
-        let input_value = u32::from(character) as libc::wchar_t;
+        let code_point = u32::from(character) as libc::wchar_t;
         self.synthesize_with("sintetizar_caracter", receiver, cancel, || {
             // SAFETY: synchronous output and valid context until the C return.
-            unsafe { function(input_value) }
+            unsafe { function(code_point) }
         })
     }
 
@@ -231,8 +231,8 @@ impl EngineEspeak {
             let (_, identifier, _, _) = parameter.limits();
             // SAFETY: getter of the same library, owner thread, and no synthesis or callback
             // active.
-            let input_value = unsafe { (self.current_status.api.parameter_current)(identifier, 1) };
-            SettingEspeak::new(parameter, input_value)
+            let value = unsafe { (self.current_status.api.parameter_current)(identifier, 1) };
+            SettingEspeak::new(parameter, value)
         };
         Ok([
             read_from(ParameterEspeak::Speed)?,
@@ -438,10 +438,10 @@ mod test_suite {
         ] {
             assert!(SettingEspeak::new(parameter, minimum).is_ok());
             assert!(SettingEspeak::new(parameter, greatest).is_ok());
-            for input_value in [minimum - 1, greatest + 1] {
+            for value in [minimum - 1, greatest + 1] {
                 assert!(matches!(
-                    SettingEspeak::new(parameter, input_value),
-                    Err(ErrorEspeak::Parameter { input_value: declined, .. }) if declined == input_value
+                    SettingEspeak::new(parameter, value),
+                    Err(ErrorEspeak::Parameter { input_value: declined, .. }) if declined == value
                 ));
             }
         }
@@ -598,21 +598,7 @@ mod test_suite {
             .unwrap();
         assert_eq!(&destination[..repeated_instance], phonemes_word);
         assert_eq!(engine.parameters_current().unwrap(), preceding);
-        let mut samples = 0;
-        assert_eq!(
-            engine
-                .synthesize(
-                    c"voz posterior a los fonemas",
-                    |block_segment| {
-                        samples += block_segment.len();
-                        true
-                    },
-                    cancel
-                )
-                .unwrap(),
-            ResultSynthesis::Finished
-        );
-        assert!(samples > 0);
+        check_voice(engine, c"voz posterior a los fonemas", cancel);
     }
 
     fn check_first_key(engine: &mut EngineEspeak) {
@@ -632,21 +618,9 @@ mod test_suite {
     }
 
     fn check_keys(engine: &mut EngineEspeak, cancel: &AtomicBool) {
-        let mut samples = 0_usize;
-        assert_eq!(
-            engine
-                .synthesize_key(
-                    c"a",
-                    |block_segment| {
-                        samples += block_segment.len();
-                        true
-                    },
-                    cancel
-                )
-                .unwrap(),
-            ResultSynthesis::Finished
-        );
-        assert!(samples > 0);
+        check_sound("a key", |receive| {
+            engine.synthesize_key(c"a", receive, cancel)
+        });
         engine.speed(200).unwrap();
         engine.tone(65).unwrap();
         engine.volume(80).unwrap();
@@ -680,14 +654,36 @@ mod test_suite {
 
     // A phrase that ends well also has to sound.
     fn check_voice(engine: &mut EngineEspeak, text: &CStr, cancel: &AtomicBool) {
+        check_sound(&format!("{text:?}"), |receive| {
+            engine.synthesize(text, receive, cancel)
+        });
+    }
+
+    // Blocks of zeros, or none at all, are not a sound.
+    fn check_sound(
+        what: &str,
+        synthesize: impl FnOnce(&mut dyn FnMut(&[i16]) -> bool) -> Result<ResultSynthesis, ErrorEspeak>,
+    ) {
         let mut has_signal = false;
-        let receive = |block: &[i16]| {
+        let outcome = synthesize(&mut |block| {
             has_signal |= block.iter().any(|sample| *sample != 0);
             true
-        };
-        let outcome = engine.synthesize(text, receive, cancel).unwrap();
-        assert_eq!(outcome, ResultSynthesis::Finished);
-        assert!(has_signal, "{text:?} had no sound");
+        });
+        assert_eq!(outcome.unwrap(), ResultSynthesis::Finished);
+        assert!(has_signal, "{what} had no sound");
+    }
+
+    #[test]
+    fn silence_is_not_a_voice() {
+        for (block, is_heard) in [(&[0_i16; 64][..], false), (&[], false), (&[0, 9], true)] {
+            let check = || {
+                check_sound("a block", |receive| {
+                    receive(block);
+                    Ok(ResultSynthesis::Finished)
+                });
+            };
+            assert_eq!(std::panic::catch_unwind(check).is_ok(), is_heard);
+        }
     }
 
     #[test]

@@ -80,6 +80,17 @@ class LiveImageTests(unittest.TestCase):
         self.assertEqual(self.stage().returncode, 0)
         self.assertTrue((self.destination / "build-live-image.sh").is_file())
 
+    # The shell takes the newlines at the end of a name away, and what is left is another folder.
+    def test_a_newline_does_not_lead_to_another_folder(self) -> None:
+        for wrong in (
+            self.directory / "live build\n",
+            self.directory / "live build\n/inside",
+        ):
+            self.destination = wrong
+            result = self.stage()
+            self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual([path.name for path in self.directory.glob("*l*ive*")], [])
+
     # Verify the complete configuration and the portable executable's contents.
     def test_stages_accessible_debian_image(self) -> None:
         result = self.stage()

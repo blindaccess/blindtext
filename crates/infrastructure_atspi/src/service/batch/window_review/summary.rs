@@ -70,11 +70,11 @@ impl PageSummaryQueries for ServiceMirror {
             self.mirror
                 .invalidate_data(document, option_flags::OBSOLETE_STATES);
         }
-        let (sender, file_path) = self.mirror.reference(document)?;
+        let (sender, path) = self.mirror.reference(document)?;
         Some(RequestPageSummary {
             document,
             sender: sender.to_owned(),
-            discovery: DocumentDiscovery::new(file_path, DiscoveryScope::Document)?,
+            discovery: DocumentDiscovery::new(path, DiscoveryScope::Document)?,
         })
     }
 

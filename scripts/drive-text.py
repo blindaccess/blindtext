@@ -1,38 +1,38 @@
 #!/usr/bin/env python3
-"""Manda por la fifo del teclado virtual la secuencia de teclas del escenario de texto.
+"""Sends the sequence of keys of the scenario of text through the fifo of the virtual keyboard.
 
-uso: drive-text.py FIFO PASOS [--modo pasos|flecha] [--repeticiones N] [--intervalo-ms MS]
+usage: drive-text.py FIFO STEPS [--modo pasos|flecha] [--repeticiones N] [--intervalo-ms MS]
         [--tecla-lector insert|caps]
 
-escribe una orden por línea en la fifo (`tecla HEX`, `pulsar HEX` o `soltar HEX`) y anota en PASOS
-la hora monotónica y el nombre de cada paso, para que la medición sepa qué se esperaba oír.
+It writes an order on each line of the fifo (`tecla HEX`, `pulsar HEX` or `soltar HEX`) and notes in
+STEPS the monotonic time and the name of each step, so the measurement knows what should be heard.
 
-`pasos` recorre: bajar a la línea vacía, bajar a la tercera, subir dos veces, ir al principio de la
-línea, avanzar y retroceder por carácter, avanzar y retroceder por palabra con control, escribir
-una letra, borrarla con retroceso, escribir otra y borrarla con suprimir, y en la entrada de una
-línea escribir una letra y pulsar Enter; Escape y F1 van al final para comprobar que no hacen eco.
+`pasos` goes down to the empty line, down to the third one, up twice, to the start of the line,
+forward and back by character, forward and back by word with Control, writes a letter, deletes it
+with Backspace, writes another and deletes it with Delete, and in the entry of one line writes a
+letter and presses Enter. Escape and F1 go at the end, to check that they make no echo.
 
-`flecha` baja de línea `--repeticiones` veces, una cada `--intervalo-ms`, para medir la latencia de
-la tecla al primer cuadro audible.
+`flecha` goes down a line `--repeticiones` times, one each `--intervalo-ms`, to measure the latency
+from the key to the first audible frame.
 
-`atajos` recorre los atajos del lector: lector+flecha abajo dice todo desde el cursor, una flecha
-sola lo corta, lector+Tab dice dónde estoy en el campo, en una fila de la lista y en la casilla,
-un espacio sobre la casilla la marca y otro la desmarca (el lector dice «marcada» y «no marcada»),
-y lector+Q cierra el lector; después del cierre manda una flecha sola para comprobar que el
-teclado vuelve a funcionar.
+`atajos` goes through the shortcuts of the reader: reader+down says all from the cursor, an arrow
+alone cuts it, reader+Tab says where I am in the field, in a row of the list and in the check box, a
+space on the check box checks it and another one clears it (the reader says «marcada» and «no
+marcada»), and reader+Q closes the reader. After that it sends an arrow alone, to check that the
+keyboard works again.
 
-con `--tecla-lector caps` el modificador del lector es Bloq Mayús (f08.013) y el modo `atajos` suma,
-antes de salir, un toque simple de esa tecla y una letra escrita después: la letra tiene que salir
-en minúscula, porque el toque simple no cambia las mayúsculas.
+With `--tecla-lector caps` the modifier of the reader is Caps Lock (f08.013), and the `atajos` mode
+adds, before the end, a single tap of that key and a letter typed later: the letter has to come in
+lower case, because the single tap does not change the capitals.
 
-`atajos-orca` es el mismo recorrido con las teclas del perfil de escritorio de orca: KP_Add para
-decir todo, KP_Enter para dónde estoy e Insert+Q para salir.
+`atajos-orca` is the same with the keys of the desktop profile of Orca: KP_Add to say all, KP_Enter
+for where I am and Insert+Q to quit.
 
-`donde-estoy` repite lector+Tab `--repeticiones` veces para medir la latencia del atajo.
+`donde-estoy` repeats reader+Tab `--repeticiones` times, to measure the latency of the shortcut.
 
-`corte-decirtodo` repite `--repeticiones` veces: lector+flecha abajo para decir todo, una pausa
-corta para que suene la primera línea, una flecha sola que lo corta y otra pausa. cada corte deja
-sus marcas internas (tecla, generación subida y primer cuadro tras el corte) en el interno.
+`corte-decirtodo` repeats `--repeticiones` times: reader+down to say all, a short pause so the first
+line sounds, an arrow alone that cuts it and another pause. Each cut leaves its internal marks (key,
+raised generation and first frame after the cut) in the internal file.
 """
 
 from __future__ import annotations
@@ -69,15 +69,16 @@ READER = INSERT
 
 
 def transmit_message(fifo: str, order: str) -> None:
-    """escribe una orden completa en la fifo; el teclado virtual la lee sin bloquear."""
+    """Writes a whole order in the fifo, which the virtual keyboard reads without blocking."""
     send_order(fifo, order)
 
 
 def combination(fifo: str, modifier: int, key_button: int) -> None:
-    """manda una combinación: aprieta el modificador, pulsa y suelta la tecla, y lo suelta.
+    """Sends a combination: holds the modifier, presses and releases the key, and releases it.
 
-    la fifo del teclado virtual acepta `pulsar HEX` y `soltar HEX`, que es lo que permite
-    combinaciones como Ctrl+L (Control_L = 0xFFE3, l = 0x6C) sin las teclas sueltas de siempre.
+    The fifo of the virtual keyboard accepts `pulsar HEX` and `soltar HEX`, which allow combinations
+    such as Ctrl+L (Control_L = 0xFFE3, l = 0x6C), and not only the usual single keys.
+
     """
     for order in (
         f"pulsar {modifier:X}",
@@ -88,7 +89,7 @@ def combination(fifo: str, modifier: int, key_button: int) -> None:
 
 
 def note(file_item: Path, object_name: str) -> None:
-    """anota la hora monotónica y el nombre del paso, si se pidió archivo."""
+    """Notes the monotonic time and the name of the step, if a file was given."""
     if file_item is None:
         return
     with Path(file_item).open("a", encoding="utf-8") as output_result:
@@ -100,7 +101,7 @@ def wait_until_ready(ms: int) -> None:
 
 
 def steps(fifo: str, file_item: Path, interval_ms: int) -> None:
-    """la secuencia del escenario de pasos, con una pausa entre teclas."""
+    """The sequence of the scenario of steps, with a pause between keys."""
     sequence_chain = [
         ("bajar-a-vacia", ["tecla FF54"]),
         ("bajar-a-tres", ["tecla FF54"]),
@@ -131,7 +132,7 @@ def steps(fifo: str, file_item: Path, interval_ms: int) -> None:
 
 
 def arrows(fifo: str, file_item: Path, repetitions: int, interval_ms: int) -> None:
-    """baja de línea varias veces, una por repetición, para medir la latencia."""
+    """Goes down a line several times, to measure the latency."""
     for number in range(1, repetitions + 1):
         note(file_item, f"flecha-{number}")
         transmit_message(fifo, "tecla FF54")
@@ -139,7 +140,7 @@ def arrows(fifo: str, file_item: Path, repetitions: int, interval_ms: int) -> No
 
 
 def with_reader(fifo: str, key_button: int) -> None:
-    """pulsa la tecla del lector, la tecla pedida y suelta todo."""
+    """Presses the key of the reader and the given key, and releases everything."""
     transmit_message(fifo, f"pulsar {READER:X}")
     wait_until_ready(40)
     transmit_message(fifo, f"tecla {key_button:02X}")
@@ -148,14 +149,14 @@ def with_reader(fifo: str, key_button: int) -> None:
 
 
 def touch_simple(fifo: str) -> None:
-    """aprieta y suelta la tecla del lector sola, sin otra tecla en el medio."""
+    """Presses and releases the key of the reader alone, without another key in between."""
     transmit_message(fifo, f"pulsar {READER:X}")
     wait_until_ready(60)
     transmit_message(fifo, f"soltar {READER:X}")
 
 
 def shortcuts(fifo: str, file_item: Path, interval_ms: int, reader: int = 0) -> None:
-    """el guion de los atajos del lector, con una pausa entre pasos."""
+    """The script of the shortcuts of the reader, with a pause between steps."""
     steps = [
         ("decir-todo", lambda: with_reader(fifo, DOWN)),
         ("cortar-decirtodo", lambda: transmit_message(fifo, "tecla FF54")),
@@ -192,28 +193,33 @@ def shortcuts(fifo: str, file_item: Path, interval_ms: int, reader: int = 0) -> 
     wait_until_ready(interval_ms)
 
 
-# Espera a que un proceso termine, también si nadie lo recogió todavía.
+# Tells if a process ended, even if nobody collected it yet.
+def has_ended(process: int) -> bool:
+    try:
+        stat = Path(f"/proc/{process}/stat").read_text(encoding="utf-8")
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return stat.rpartition(")")[2].split()[0] == "Z"
+
+
+# Waits for a process to end.
 def wait_end(process: int, limit_s: float = 10.0) -> None:
     upper_bound = time.monotonic() + limit_s
     while time.monotonic() < upper_bound:
-        try:
-            with Path(f"/proc/{process}/stat").open(encoding="utf-8") as stat:
-                if stat.read().rpartition(")")[2].split()[0] == "Z":
-                    return
-        except FileNotFoundError:
+        if has_ended(process):
             return
         time.sleep(0.05)
-    raise RuntimeError("el lector no cerró a tiempo")
+    raise RuntimeError("the reader did not close in time")
 
 
-def shortcuts_orca(fifo: str, file_item: Path, interval_ms: int) -> None:
-    """el mismo guion de atajos, con la distribución de portátil de orca.
+def shortcuts_orca(fifo: str, file_item: Path, interval_ms: int, orca: int = 0) -> None:
+    """The same script of shortcuts, with the laptop layout of Orca.
 
-    las teclas sin modificador del perfil de escritorio (KP_Add para decir todo,
-    KP_Enter para dónde estoy) no consiguen captura en esta sesión: la a11y
-    devuelve id 0. con la distribución de portátil, y el modificador de orca en
-    Insert, decir todo es Insert + punto y coma y dónde estoy es Insert + Enter,
-    que son capturas con modificador como la de salir (Insert + Q), que sí anda.
+    The keys without a modifier of the desktop profile (KP_Add to say all, KP_Enter for where I am)
+    get no grab in this session: the a11y gives back id 0. With the laptop layout and the modifier
+    of Orca on Insert, say all is Insert+semicolon and where I am is Insert+Enter, which are grabs
+    with a modifier like that of quitting (Insert+Q), which does work.
+
     """
     steps = [
         ("decir-todo", lambda: with_reader(fifo, POINT_AND_COMMA)),
@@ -226,10 +232,15 @@ def shortcuts_orca(fifo: str, file_item: Path, interval_ms: int) -> None:
         ("ir-a-casilla-2", lambda: transmit_message(fifo, "tecla FF09")),
         ("ir-a-casilla-3", lambda: transmit_message(fifo, "tecla FF09")),
         ("donde-estoy-casilla", lambda: with_reader(fifo, RETURN)),
+        ("marcar-casilla", lambda: transmit_message(fifo, "tecla 20")),
+        ("desmarcar-casilla", lambda: transmit_message(fifo, "tecla 20")),
         ("volver-al-texto", lambda: transmit_message(fifo, "tecla FF09")),
         ("salir", lambda: with_reader(fifo, KEY_Q)),
     ]
     for object_name, action_event in steps:
+        # the silence of a reader that is gone says nothing of what it would have said
+        if orca and has_ended(orca):
+            raise RuntimeError(f"orca ended before step {object_name}")
         note(file_item, object_name)
         action_event()
         wait_until_ready(interval_ms)
@@ -239,7 +250,7 @@ def shortcuts_orca(fifo: str, file_item: Path, interval_ms: int) -> None:
 
 
 def where_i_am(fifo: str, file_item: Path, repetitions: int, interval_ms: int) -> None:
-    """repite lector+Tab para medir la latencia del atajo."""
+    """Repeats reader+Tab, to measure the latency of the shortcut."""
     for number in range(1, repetitions + 1):
         note(file_item, f"donde-estoy-{number}")
         with_reader(fifo, TABULATOR)
@@ -247,7 +258,7 @@ def where_i_am(fifo: str, file_item: Path, repetitions: int, interval_ms: int) -
 
 
 def cutoff_say_all(fifo: str, file_item: Path, repetitions: int, interval_ms: int) -> None:
-    """arranca decir todo, lo deja sonar un momento y lo corta con una flecha sola."""
+    """Starts to say all, lets it sound for a moment and cuts it with an arrow alone."""
     for number in range(1, repetitions + 1):
         note(file_item, f"decir-todo-{number}")
         with_reader(fifo, DOWN)
@@ -258,7 +269,7 @@ def cutoff_say_all(fifo: str, file_item: Path, repetitions: int, interval_ms: in
 
 
 def query_relations(fifo: str, file_item: Path, provider: str) -> None:
-    """Pide Dónde estoy después de cada foco y deja que el cuarto cierre el lector."""
+    """Asks where I am after each focus, and lets the fourth one close the reader."""
     for number in range(1, 5):
         name_prefix = f"emitido: causa={number} "
         for _ in range(150):
@@ -267,17 +278,24 @@ def query_relations(fifo: str, file_item: Path, provider: str) -> None:
                     break
             wait_until_ready(50)
         else:
-            raise RuntimeError(f"el proveedor no emitió el foco {number}")
+            raise RuntimeError(f"the provider did not emit focus {number}")
         wait_until_ready(425)
         if number < 4:
             note(file_item, f"donde-estoy-{number}")
             with_reader(fifo, TABULATOR)
 
 
+def read_repetitions(text: str) -> int:
+    """How many times a key is sent, which is once at least."""
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"needs an integer above zero, got {text!r}")
+    return int(text)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("fifo")
-    parser.add_argument("steps", nargs="?", default=None, metavar="pasos")
+    parser.add_argument("steps", nargs="?", default=None, metavar="steps")
     parser.add_argument(
         "--modo",
         choices=(
@@ -297,7 +315,7 @@ def main() -> int:
     parser.add_argument(
         "--tecla-lector", choices=("insert", "caps"), default="insert", dest="key_reader"
     )
-    parser.add_argument("--repeticiones", type=int, default=32, dest="repetitions")
+    parser.add_argument("--repeticiones", type=read_repetitions, default=32, dest="repetitions")
     parser.add_argument("--intervalo-ms", type=int, default=700, dest="interval_ms")
     parser.add_argument("--lector-pid", type=int, default=0, dest="reader")
     options = parser.parse_args()
@@ -310,7 +328,7 @@ def main() -> int:
     elif options.operation_mode == "atajos":
         shortcuts(options.fifo, options.steps, options.interval_ms, options.reader)
     elif options.operation_mode == "atajos-orca":
-        shortcuts_orca(options.fifo, options.steps, options.interval_ms)
+        shortcuts_orca(options.fifo, options.steps, options.interval_ms, options.reader)
     elif options.operation_mode == "donde-estoy":
         where_i_am(options.fifo, options.steps, options.repetitions, options.interval_ms)
     elif options.operation_mode == "control-relacion":

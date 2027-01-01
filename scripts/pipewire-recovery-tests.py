@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""reinicia sólo pipewire del lanzador privado y prueba recuperación del mismo dueño."""
+"""Restarts only the pipewire of the private launcher and tests how the same owner recovers."""
 
 import importlib.util
 import json
@@ -38,9 +38,11 @@ class TrialRecovery(tracking.Trial):
         current_status = Path(f"/proc/{pid}/status").read_text()
         require(
             re.search(rf"^PPid:\s*{os.getpid()}\s*$", current_status, re.MULTILINE),
-            "el servidor inicial no es hijo de este driver",
+            "the first server is not a child of this driver",
         )
-        require(Path(f"/proc/{pid}/exe").readlink().name == "pipewire", "pid ajeno a pipewire")
+        require(
+            Path(f"/proc/{pid}/exe").readlink().name == "pipewire", "the pid is not of pipewire"
+        )
         self.servers.append(pid)
         return pid
 
@@ -54,7 +56,7 @@ class TrialRecovery(tracking.Trial):
             time.sleep(0.02)
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
-        raise RuntimeError("el servidor inicial requirió kill")
+        raise RuntimeError("the first server needed a kill")
 
     def start_server(self, phase: int) -> int:
         self.server = self.fire(["pipewire"], f"pipewire-{phase}.log")
@@ -87,24 +89,24 @@ class TrialRecovery(tracking.Trial):
         node = self.wait_until_ready(lambda: self.node(object_name))
         self.wait_until_ready(lambda: self.configured_default(object_name))
         self.reader_command(["wpctl", "set-volume", str(node["id"]), "1.0"])
-        self.serial = None  # transporte nuevo, mismo proceso y productor comprobado por rust.
+        self.serial = None  # new transport, same process, and the producer is checked by rust.
         return node
 
-    def sondear(self) -> dict[str, Any]:
+    def poll(self) -> dict[str, Any]:
         text_line = self.order("sondear")
         m = re.fullmatch(
             r"sondeo estado (Esperando|Conectando|Disponible|Terminal) error (.+) resets "
             r"(\d+) callbacks (\d+)",
             text_line,
         )
-        require(m is not None, "respuesta de sondeo inválida")
+        require(m is not None, "invalid answer to the poll")
         return {"estado": m[1], "error": m[2], "resets": int(m[3]), "callbacks": int(m[4])}
 
     def wait_available(self, resets: int) -> dict[str, Any] | bool:
         def search_query() -> dict[str, Any] | bool:
-            polling = self.sondear()
-            require(polling["estado"] != "Terminal", f"fallo terminal inesperado: {polling}")
-            require(polling["resets"] == resets, "se reinició dsp más de una vez por pérdida")
+            polling = self.poll()
+            require(polling["estado"] != "Terminal", f"unexpected terminal failure: {polling}")
+            require(polling["resets"] == resets, "dsp restarted more than once for a loss")
             if polling["estado"] == "Disponible":
                 return polling
             time.sleep(self.remaining(0.26))
@@ -121,16 +123,16 @@ class TrialRecovery(tracking.Trial):
         whole = data[: len(data) // 8 * 8]
         require(
             all(couple in ((0.0, 0.0), anticipated) for couple in struct.iter_unpack("<ff", whole)),
-            "se reprodujo pcm obsoleto después de la reconexión",
+            "old pcm was played after the reconnection",
         )
         try:
             return analyze_pcm(data, phase, final=True)
         except ErrorCapture as error:
-            if not final and "menos de 512" in str(error):
+            if not final and "fewer than 512" in str(error):
                 return 0
             raise
 
-    # Arranca el lector sin servidor de audio, que espera sin reintentar de más. Da lo que contestó.
+    # Starts the reader without an audio server. It waits, with few attempts. Gives its answer.
     def start_without_server(self) -> dict[str, Any]:
         self.stop_server_initial(self.server_initial())
         log = (self.destination / "rust.stderr").open("xb")
@@ -141,55 +143,55 @@ class TrialRecovery(tracking.Trial):
         self.processes.append(self.child)
         os.set_blocking(self.child.stdout.fileno(), False)
         self.selector.register(self.child.stdout, tracking.selectors.EVENT_READ)
-        require(self.get_line() == f"preparada pid {self.child.pid}", "protocolo inicial inválido")
+        require(self.get_line() == f"preparada pid {self.child.pid}", "invalid first protocol")
         answered = time.monotonic()
-        first_entry = self.sondear()
+        first_entry = self.poll()
         require(
             first_entry["estado"] == "Esperando"
             and first_entry["error"] != "ninguno"
             and first_entry["resets"] == 0,
-            "servidor ausente no conservó el procesador para reintentar",
+            "without a server the processor was not kept to try again",
         )
         # do not consume additional attempts within the spacing.
-        immediate = self.sondear()
+        immediate = self.poll()
         # a computer that was busy meanwhile may have reached the time of the next attempt
         is_late = time.monotonic() - answered >= 0.25
         require(
             immediate["estado"] == "Esperando" and (is_late or immediate["error"] == "ninguno"),
-            "reintento ocupado",
+            "the new attempt is busy",
         )
         return immediate
 
-    # Se cansa de esperar, lo dice una vez y cierra bien.
+    # It gives up waiting, says so once and closes well.
     def give_up(self, immediate: dict[str, Any]) -> None:
         time.sleep(self.remaining(0.26))
         if immediate["error"] == "ninguno":
-            require(self.sondear()["estado"] == "Esperando", "segundo intento inválido")
-        terminal = self.sondear()
+            require(self.poll()["estado"] == "Esperando", "invalid second attempt")
+        terminal = self.poll()
         require(
             terminal["estado"] == "Terminal"
             and "intentos_recuperacion_agotados" in terminal["error"],
-            "no agotó intentos",
+            "the attempts did not run out",
         )
         for _ in range(3):
-            current_item = self.sondear()
+            current_item = self.poll()
             require(
                 current_item["estado"] == "Terminal" and current_item["error"] == "ninguno",
-                "reintentó tras agotar",
+                "it tried again after running out",
             )
         close_out = self.order("cerrar")
         require(
             "destrucciones 1" in close_out and "resets 0 callbacks 0" in close_out,
-            "cierre de sesión agotada inválido",
+            "the exhausted session closed wrongly",
         )
         self.child.wait(timeout=self.remaining())
-        require(self.child.returncode == 0, "fallo de propietario al cancelar agotada")
+        require(self.child.returncode == 0, "the owner failed when the exhausted one was cancelled")
         self.processes.remove(self.child)
         self.destination.joinpath("resultado.json").write_text(
             json.dumps({"agotada": True, "protocolo": self.records})
         )
 
-    # Un servidor nuevo recibe la voz de su fase, y nada de la anterior.
+    # A new server gets the voice of its phase, and nothing of the previous one.
     def run_phase(self, phase: int) -> tuple[dict[str, Any], int]:
         node = self.start_server(phase)
         self.wait_available(phase - 1)
@@ -202,7 +204,7 @@ class TrialRecovery(tracking.Trial):
             data = self.read_pcm(capture)
             require(
                 all(input_value == 0 for input_value in data),
-                "señal antes de habilitar la fase",
+                "signal before the phase was enabled",
             )
             return len(data) >= 512 * 8
 
@@ -211,29 +213,27 @@ class TrialRecovery(tracking.Trial):
         require(
             text_line
             == f"fase {phase} muestras 16384 obsoletas {int(phase > 1)} resets {phase - 1}",
-            "productor o generación sustituidos",
+            "the producer or the generation was replaced",
         )
         self.wait_until_ready(lambda: self.pcm_new(capture, phase) >= 512)
         self.halt(capture["proceso"])
         # what was recorded has ended, so half a frame or a short phrase is a failure
         return stage, self.pcm_new(capture, phase, final=True)
 
-    # El servidor se va. El lector espera otro, sin repetir el corte.
+    # The server goes away. The reader waits for another, without repeating the cut.
     def lose_server(self, phase: int) -> None:
         self.halt(self.administrator)
         self.halt(self.server)
         # observing loss must recover P, invalidate both queues and not build yet.
-        loss = self.wait_until_ready(
-            lambda: d if (d := self.sondear())["resets"] == phase else False
-        )
-        require(loss["estado"] == "Esperando", "pérdida no estacionó al procesador")
+        loss = self.wait_until_ready(lambda: d if (d := self.poll())["resets"] == phase else False)
+        require(loss["estado"] == "Esperando", "the loss did not park the processor")
         time.sleep(self.remaining(0.26))
-        absent = self.sondear()
+        absent = self.poll()
         require(
             absent["estado"] == "Esperando"
             and absent["error"] != "ninguno"
             and absent["resets"] == phase,
-            "fallo sin servidor perdió el procesador o repitió corte",
+            "the failure without a server lost the processor or repeated the cut",
         )
 
     def execute(self) -> None:
@@ -256,12 +256,12 @@ class TrialRecovery(tracking.Trial):
         )
         require(
             m is not None and all(int(m[i]) > 0 for i in (1, 2, 3, 5)),
-            "cierre sin señal, descarte o identidad",
+            "close without signal, discard or identity",
         )
         self.child.wait(timeout=self.remaining())
-        require(self.child.returncode == 0, "rust no cerró correctamente")
+        require(self.child.returncode == 0, "rust did not close well")
         self.processes.remove(self.child)
-        require(len(set(self.servers)) == 4, "no hubo tres servidores nuevos distintos")
+        require(len(set(self.servers)) == 4, "there were not three different new servers")
         self.destination.joinpath("resultado.json").write_text(
             json.dumps(
                 {
@@ -273,8 +273,7 @@ class TrialRecovery(tracking.Trial):
             )
         )
         print(
-            "recuperación comprobada: ausencia inicial y dos reinicios, mismos productores, "
-            "sin pcm viejo",
+            "recovery checked: no server at first and two restarts, same producers, no old pcm",
             flush=True,
         )
 

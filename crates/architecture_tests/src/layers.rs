@@ -452,11 +452,11 @@ mod test_suite {
     }
 
     #[test]
-    fn infrastructures_are_independent_except_for_dbus() {
+    fn infrastructures_are_independent_except_for_the_table() {
         assert_eq!(
             with_arrow("infrastructure_speech", "infrastructure_audio", Normal),
             [
-                "sobra la dependencia infrastructure_audio en infrastructure_speech: la capa infraestructura no puede depender de otra infraestructura, salvo infraestructura_atspi e infraestructura_wayland sobre infraestructura_dbus"
+                "sobra la dependencia infrastructure_audio en infrastructure_speech: la capa infraestructura no puede depender de otra infraestructura, salvo los pares de EXCEPTIONS_BETWEEN_INFRASTRUCTURES"
             ]
         );
         assert!(dependency_allowed(
@@ -467,7 +467,18 @@ mod test_suite {
             "infrastructure_wayland",
             "infrastructure_dbus"
         ));
-        // the exception is only toward dbus, and only for those two
+        // the output of the voice joins two of them, and no other
+        for (destination, is_allowed) in [
+            ("infrastructure_audio", true),
+            ("infrastructure_speech", true),
+            ("infrastructure_dbus", false),
+        ] {
+            let origin_state = "infrastructure_voice_output";
+            assert_eq!(dependency_allowed(origin_state, destination), is_allowed);
+            let found = with_arrow(origin_state, destination, Normal);
+            assert_eq!(found.is_empty(), is_allowed, "{found:?}");
+        }
+        // the exception toward dbus is only for those two
         assert!(!dependency_allowed(
             "infrastructure_atspi",
             "infrastructure_wayland"

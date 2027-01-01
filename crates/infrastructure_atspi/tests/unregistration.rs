@@ -1,9 +1,7 @@
 //! `DeregisterEvent` on exit: a courtesy with short deadlines that never changes the result.
 //!
-//! requires `dbus-daemon`. there is no fake registry that answers (the loop client cannot answer
-//! calls), so the two failures that matter on exit are tested: the registry does not exist, and the
-//! registry exists but does not answer. the content of the request is tested in
-//! `registration_events.rs` and the real call was seen with `dbus-monitor` in the VM.
+//! requires `dbus-daemon`. the two failures that matter on exit are tested with it: the registry does
+//! not exist, and the registry exists but does not answer. a scripted bus answers, to see each call.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -18,18 +16,26 @@ fn unregistration_requires_linux() {}
 mod bus;
 
 #[cfg(target_os = "linux")]
+#[path = "common/fake_peer.rs"]
+mod fake_peer;
+
+#[cfg(target_os = "linux")]
+#[path = "../../infrastructure_dbus/tests/common/address.rs"]
+mod address;
+
+#[cfg(target_os = "linux")]
 mod linux {
     use std::time::{Duration, Instant};
 
     use accessible_mirror::LimitsMirror;
     use infrastructure_atspi::access_path::{SummaryDeregistration, unregister_events};
     use infrastructure_atspi::event_list::{RECORD_DESTINATION, session_events};
-    use infrastructure_atspi::generated::constants::METHOD_ORG_A11Y_ATSPI_REGISTRY_DEREGISTER_EVENT;
     use infrastructure_atspi::service::{AtspiServiceConfig, ServiceMirror};
     use infrastructure_atspi::session::SessionBus;
     use infrastructure_dbus::{RequestBus, decode_response_request_name};
 
     use super::bus::BusPrivate;
+    use super::fake_peer::{accept, answer, read_call};
 
     const TIMEOUT_OPEN: Duration = Duration::from_secs(5);
     const TIMEOUT_SHORT: Duration = Duration::from_secs(1);
@@ -74,13 +80,41 @@ mod linux {
         }
     }
 
+    // Each event is given up with its own call, and the next one waits for the answer.
     #[test]
-    fn request_is_registry_deregister_event() {
+    fn every_event_is_unregistered_by_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("bus.sock");
+        let server = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let registry = std::thread::spawn(move || {
+            let mut stream = accept(&server);
+            let mut asked = Vec::new();
+            while let Some(call) = read_call(&mut stream) {
+                match call.member.as_str() {
+                    "Hello" => answer(&mut stream, call.serial, Some("s"), |body| {
+                        body.write_string(":1.5").unwrap();
+                    }),
+                    _ => answer(&mut stream, call.serial, Some(""), |_| {}),
+                }
+                if call.destination == "org.a11y.atspi.Registry" {
+                    asked.push([call.interface, call.member, call.signature, call.text]);
+                }
+            }
+            asked
+        });
+        let address = super::address::unix_path_address(&path);
+        let mut session = SessionBus::open_resource(&address, TIMEOUT_OPEN, |_| {}).unwrap();
+        let summary = unregister_events(&mut session, TIMEOUT_SHORT);
+        session.shut().unwrap();
+        let expected = session_events().iter().map(|event| {
+            let method = ["org.a11y.atspi.Registry", "DeregisterEvent", "ss"];
+            [method[0], method[1], method[2], event].map(str::to_owned)
+        });
+        assert_eq!(registry.join().unwrap(), expected.collect::<Vec<_>>());
         assert_eq!(
-            METHOD_ORG_A11Y_ATSPI_REGISTRY_DEREGISTER_EVENT,
-            "DeregisterEvent"
+            (summary.unregistered, summary.skipped_items),
+            (session_events().len(), 0)
         );
-        assert_eq!(RECORD_DESTINATION, "org.a11y.atspi.Registry");
     }
 
     #[test]

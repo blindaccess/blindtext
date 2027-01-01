@@ -15,7 +15,7 @@ fn order(shared_value: &Shared, id: u64) -> OrderText {
     OrderText::new(
         id,
         "a",
-        shared_value.epoch.current_item(),
+        shared_value.epoch.current(),
         ModeSynthesis::TextContent,
     )
     .unwrap()

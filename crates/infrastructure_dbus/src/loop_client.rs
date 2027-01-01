@@ -151,7 +151,7 @@ impl ClientLoop {
     }
 
     /// Writes the call into the buffer of a new request and leaves it to the loop, without waiting
-    /// for the reply. The result arrives later through [`gather`](Self::recoger), with the given
+    /// for the reply. The result arrives later through [`gather`](Self::gather), with the given
     /// `context`. With `deadline`, if there is no reply in time, it ends with [`EndRequest::Deadline`].
     ///
     /// `author` receives the buffer and the serial the call must carry, and returns how many
@@ -273,7 +273,7 @@ impl ClientLoop {
     }
 
     /// Descriptor that becomes readable when the loop leaves results, to wait on it with the
-    /// thread's own `epoll`. After waking, [`consume_notice`](Self::consumir_aviso) must be called
+    /// thread's own `epoll`. After waking, [`consume_notice`](Self::consume_notice) must be called
     /// and all results collected.
     #[must_use]
     pub fn descriptor_results(&self) -> BorrowedFd<'_> {
@@ -290,7 +290,7 @@ impl ClientLoop {
 
     /// Waits until `upper_bound` for a notice of new results, and consumes it. Returns `false` if the
     /// deadline expired. The notice is consumed before collecting, so no result is lost: the
-    /// pattern is to wait, collect everything with [`gather`](Self::recoger), and wait again.
+    /// pattern is to wait, collect everything with [`gather`](Self::gather), and wait again.
     ///
     /// # Errors
     /// System error.

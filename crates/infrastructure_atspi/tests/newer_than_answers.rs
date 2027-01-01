@@ -18,9 +18,9 @@ fn apply(mirror: &mut Mirror, bytes: &[u8]) {
     mirror.apply_message(&MessageText::decode_message(bytes).unwrap());
 }
 
-fn ask(mirror: &mut Mirror, file_path: &str) -> Question {
+fn ask(mirror: &mut Mirror, path: &str) -> Question {
     let question = mirror.new_question();
-    mirror.expect_answers(question, BUS, file_path);
+    mirror.expect_answers(question, BUS, path);
     question
 }
 
@@ -36,7 +36,7 @@ fn add(mirror: &mut Mirror, path: &str, parent: &str, role: Role, children: i32)
 fn children_changed(mirror: &mut Mirror, detail: &str, child: &str, index: i32) {
     let change = EventTest::accessible_object(LIST, "Object", "ChildrenChanged", detail)
         .with(index, ValueEvent::Reference(BUS, child));
-    apply(mirror, &armed::input_event(&change));
+    apply(mirror, &armed::event_bytes(&change));
 }
 
 fn mirror_with_list(children: i32) -> Mirror {

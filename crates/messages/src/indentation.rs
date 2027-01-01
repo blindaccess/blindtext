@@ -36,16 +36,16 @@ fn write_line_using<W: Write>(
     language: SessionLanguage,
     write_content: impl Fn(&mut W, &str, SessionLanguage) -> fmt::Result,
 ) -> fmt::Result {
-    let spoken_text = text_line.trim_start_matches([' ', '\t']);
-    let length = text_line.len() - spoken_text.len();
+    let content = text_line.trim_start_matches([' ', '\t']);
+    let length = text_line.len() - content.len();
     if length != 0 {
         write_indentation(destination, &text_line.as_bytes()[..length], language)?;
         destination.write_str(". ")?;
     }
-    if spoken_text.trim().is_empty() {
+    if content.trim().is_empty() {
         return destination.write_str(language.text("En blanco", "Blank"));
     }
-    write_content(destination, spoken_text, language)
+    write_content(destination, content, language)
 }
 
 fn write_indentation(

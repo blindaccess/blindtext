@@ -193,10 +193,10 @@ pub struct ObjectFocused {
 #[must_use]
 pub fn ancestor_nodes(mirror: &Mirror, id: ObjectId) -> Vec<ObjectId> {
     let mut string: Vec<ObjectId> = Vec::new();
-    let mut current_item = id;
+    let mut object = id;
     while string.len() < HEIGHT_MAXIMUM {
         let Some(parent_node) = mirror
-            .accessible_object(current_item)
+            .accessible_object(object)
             .and_then(|view| view.parent_node)
         else {
             break;
@@ -209,7 +209,7 @@ pub fn ancestor_nodes(mirror: &Mirror, id: ObjectId) -> Vec<ObjectId> {
             break;
         }
         string.push(parent_node);
-        current_item = parent_node;
+        object = parent_node;
     }
     string
 }
@@ -224,10 +224,10 @@ pub fn ancestor_nodes(mirror: &Mirror, id: ObjectId) -> Vec<ObjectId> {
 pub fn ancestors_in(mirror: &Mirror, id: ObjectId, destination: &mut [ObjectId]) -> usize {
     let mut visited_items: [Option<ObjectId>; HEIGHT_MAXIMUM] = [None; HEIGHT_MAXIMUM];
     let mut length = 0;
-    let mut current_item = id;
+    let mut object = id;
     while length < HEIGHT_MAXIMUM {
         let Some(parent_node) = mirror
-            .accessible_object(current_item)
+            .accessible_object(object)
             .and_then(|view| view.parent_node)
         else {
             break;
@@ -240,7 +240,7 @@ pub fn ancestors_in(mirror: &Mirror, id: ObjectId, destination: &mut [ObjectId])
         }
         visited_items[length] = Some(parent_node);
         length += 1;
-        current_item = parent_node;
+        object = parent_node;
     }
     let preserve_state = length.min(destination.len());
     let jump = length - preserve_state;

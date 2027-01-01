@@ -5,9 +5,9 @@
 <button autofocus>Empezar</button>
 <main></main>
 <script>
-  // Cuánto tarda cada botón en cambiar después del foco, en milisegundos. Con «antes» y «junto» cambia en
-  // la misma vuelta del navegador: el foco puede llegar al lector con el nombre viejo todavía.
-  const moments = ["antes", "junto", 1, "antes", "junto", 3, "antes", "junto", 8, "antes", "junto", 40];
+  // How long each button takes to change after the focus, in milliseconds. With "before" and "together" it
+  // changes in the same turn of the browser: the focus may reach the reader with the old name.
+  const moments = ["before", "together", 1, "before", "together", 3, "before", "together", 8, "before", "together", 40];
   const main = document.querySelector("main");
   let next = 0;
   moments.forEach((_, index) => {
@@ -16,16 +16,16 @@
     main.append(button);
   });
 
-  // Lleva el foco al botón que sigue y le cambia el nombre en su momento.
+  // Moves the focus to the next button and changes its name when it is time.
   document.addEventListener("keydown", event => {
     if (event.key !== "Tab" || next >= moments.length) return;
     event.preventDefault();
     const moment = moments[next];
     const button = main.children[next++];
     const rename = () => { button.textContent = `Entrega ${next}`; };
-    if (moment === "antes") rename();
+    if (moment === "before") rename();
     button.focus();
-    if (moment === "junto") rename();
+    if (moment === "together") rename();
     if (typeof moment === "number") setTimeout(rename, moment);
   });
 </script>

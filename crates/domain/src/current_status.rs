@@ -122,10 +122,10 @@ mod test_suite {
 
     #[test]
     fn recognizes_every_reference_state() {
-        for input_value in 0..=43 {
+        for number in 0..=43 {
             let current_status =
-                State::from_value(input_value).expect("valor enumerado en la referencia");
-            assert_eq!(current_status.item_index(), input_value);
+                State::from_value(number).expect("valor enumerado en la referencia");
+            assert_eq!(current_status.item_index(), number);
         }
         assert_eq!(State::from_value(44), None);
         assert_eq!(State::from_value(u32::MAX), None);

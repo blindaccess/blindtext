@@ -176,10 +176,10 @@ pub(crate) fn write_set_key_grabs_from<'a>(
     }
     validate_name_bus(destination.as_bytes())?;
 
-    let file_path = DirectoryPath::new(FILE_PATH)?;
+    let path = DirectoryPath::new(FILE_PATH)?;
     let signature = MethodSignature::new(SIGNATURE)?;
     let data_fields =
-        DataFields::call_method(Some(destination), file_path, INTERFACE, MEMBER, signature);
+        DataFields::call_method(Some(destination), path, INTERFACE, MEMBER, signature);
     let mut correspondence = WriterMessage::call_method(buffer_data, order, serial, &data_fields)?;
     write_modifiers(correspondence.message_body(), modifiers)?;
     write_keystrokes(correspondence.message_body(), keystrokes)?;
@@ -332,11 +332,11 @@ mod test_suite {
             panic!("se esperaba lista de modificadores");
         };
         let mut values_modifiers = Vec::new();
-        for input_value in modifiers {
-            let Ok(Amount::U32(input_value)) = input_value else {
+        for modifier in modifiers {
+            let Ok(Amount::U32(modifier)) = modifier else {
                 panic!("se esperaba modificador u32");
             };
-            values_modifiers.push(input_value);
+            values_modifiers.push(modifier);
         }
         let Amount::List(keystrokes) = message_body.fetch_value(value_type(b"a(uu)")).unwrap()
         else {
@@ -367,7 +367,7 @@ mod test_suite {
         assert_eq!(masthead.fixed.value_type, TypeMessage::CallMethod);
         assert_eq!(masthead.fixed.serial, 19);
         assert_eq!(masthead.data_fields.destination.unwrap().bytes(), b":1.42");
-        assert_eq!(masthead.data_fields.file_path.unwrap().bytes(), FILE_PATH);
+        assert_eq!(masthead.data_fields.path.unwrap().bytes(), FILE_PATH);
         assert_eq!(
             masthead.data_fields.interface.unwrap().bytes(),
             INTERFACE.as_bytes()

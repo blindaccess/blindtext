@@ -24,8 +24,8 @@ use infrastructure_dbus::MessageText;
 use self::losses::{NotificationsEmitter, NotificationsReceiver, create_notifications};
 use self::rescue_event::{EmitterRescue, ReceiverRescue, ResultRescue, create_rescue};
 use crate::applications::detect_notice;
+use crate::atspi_event::{PREFIX_INTERFACE_EVENT, REGISTRY_KEYBOARD, decode_event};
 use crate::event_discard::{KeyEvent, Priority, precedence};
-use crate::input_event::{PREFIX_INTERFACE_EVENT, REGISTRY_KEYBOARD, decode_event};
 
 /// Interface of the AT-SPI cache signals.
 const INTERFACE_CACHE: &[u8] = b"org.a11y.atspi.Cache";
@@ -65,7 +65,7 @@ fn matters(correspondence: &MessageText<'_>) -> bool {
 struct Publication {
     sequence_chain: u64,
     loss_general: u64,
-    input_event: EventRaw,
+    event: EventRaw,
 }
 
 #[allow(clippy::large_enum_variant)] // both variants travel without reserving memory
@@ -75,9 +75,9 @@ pub(crate) enum InputChannel {
 }
 
 impl InputChannel {
-    pub(crate) const fn input_event(&self) -> Option<&EventRaw> {
+    pub(crate) const fn event(&self) -> Option<&EventRaw> {
         match self {
-            Self::EventValue(input_event) => Some(input_event),
+            Self::EventValue(event) => Some(event),
             Self::Loss(_) => None,
         }
     }
@@ -127,7 +127,7 @@ impl EmitterEvents {
             self.discard_item(sequence_chain, correspondence);
             return;
         }
-        let Some(input_event) = EventRaw::copy_contents(correspondence.bytes())
+        let Some(event) = EventRaw::copy_contents(correspondence.bytes())
             .or_else(|| EventRaw::shorten_change(correspondence))
         else {
             self.trim_or_discard(sequence_chain, correspondence);
@@ -136,7 +136,7 @@ impl EmitterEvents {
         let publishing = Publication {
             sequence_chain,
             loss_general: self.alerts.last_general(),
-            input_event,
+            event,
         };
         match self.producer.transmit_message(publishing) {
             Ok(()) => self.wake_per_publication(),
@@ -148,7 +148,7 @@ impl EmitterEvents {
     }
 
     fn trim_or_discard(&mut self, sequence_chain: u64, correspondence: &MessageText<'_>) {
-        let Some(input_event) = EventRaw::summarize_focus(correspondence) else {
+        let Some(event) = EventRaw::summarize_focus(correspondence) else {
             self.discard_item(sequence_chain, correspondence);
             return;
         };
@@ -156,7 +156,7 @@ impl EmitterEvents {
             Publication {
                 sequence_chain,
                 loss_general: 0,
-                input_event,
+                event,
             },
             correspondence,
         );
@@ -178,7 +178,7 @@ impl EmitterEvents {
 
     fn rescue_data(&mut self, mut publishing: Publication, correspondence: &MessageText<'_>) {
         let notice = self.alerts.note(publishing.sequence_chain, correspondence);
-        publishing.input_event.mark_rescued();
+        publishing.event.mark_rescued();
         publishing.loss_general = self.alerts.last_general();
         let outcome = self.rescue_event.publish_value(publishing);
         if outcome != ResultRescue::Saved {
@@ -197,7 +197,7 @@ impl EmitterEvents {
             return true;
         }
         let has_reserve_protected = occupancy < self.threshold_protected;
-        let Ok(input_event) = decode_event(correspondence) else {
+        let Ok(event) = decode_event(correspondence) else {
             // The cache, registry and bus lifecycle signals also use the reserved slots.
             return has_reserve_protected
                 && !correspondence
@@ -211,11 +211,7 @@ impl EmitterEvents {
                     });
         };
         if matches!(
-            (
-                input_event.class_kind,
-                input_event.value_type,
-                input_event.detail
-            ),
+            (event.class_kind, event.value_type, event.detail),
             ("Focus", _, _)
                 | ("Object", "StateChanged", "focused")
                 | ("Object", "ActiveDescendantChanged", _)
@@ -223,10 +219,10 @@ impl EmitterEvents {
             return true;
         }
         // Nothing else brings back what has just appeared, which may be a notice.
-        if input_event.detail == "showing" && input_event.data1 != 0 {
+        if event.detail == "showing" && event.data1 != 0 {
             return has_reserve_protected;
         }
-        match precedence(&KeyEvent::from(&input_event)) {
+        match precedence(&KeyEvent::from(&event)) {
             Priority::Removal | Priority::MoreRemoval => {
                 has_reserve_protected && detect_notice(correspondence).is_some()
             }
@@ -239,7 +235,7 @@ impl EmitterEvents {
 }
 
 fn is_focus_recoverable(correspondence: &MessageText<'_>) -> bool {
-    decode_event(correspondence).is_ok_and(|input_event| input_event.is_gain_of_focus())
+    decode_event(correspondence).is_ok_and(|event| event.is_gain_of_focus())
 }
 
 /// Consumer end. It is created on that thread: it is the one `publish_value` wakes.
@@ -258,8 +254,8 @@ impl ReceiverEvents {
     /// The next message. Loss notices are consumed here without modifying a mirror.
     pub fn receive(&mut self) -> Option<EventRaw> {
         while let Some(input_entry) = self.following() {
-            if let InputChannel::EventValue(input_event) = input_entry {
-                return Some(input_event);
+            if let InputChannel::EventValue(event) = input_entry {
+                return Some(event);
             }
         }
         None
@@ -298,11 +294,11 @@ impl ReceiverEvents {
         if let Some(loss) = self.alerts.following(general, upper_bound) {
             return Some(InputChannel::Loss(loss));
         }
-        let input_event = upcoming_item
+        let event = upcoming_item
             .take()
-            .map(|p| InputChannel::EventValue(p.input_event));
-        self.disconnected |= closed_item && input_event.is_none();
-        input_event
+            .map(|p| InputChannel::EventValue(p.event));
+        self.disconnected |= closed_item && event.is_none();
+        event
     }
 
     fn observe_rescue(&mut self) {
@@ -400,19 +396,19 @@ pub(crate) fn create_channel_for(
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::tests_common::{input_event, socket_available};
+    use crate::tests_common::{event_bytes, socket_available};
 
     #[test]
     fn desktop_notifications_do_not_enter_window_event_channel() {
         let (mut emitter, mut receiver) = create_channel_events(4).unwrap();
         for member in ["DesktopCreate", "DesktopDestroy"] {
-            let bytes = input_event(["Window", member], [":1.9", "/objeto"], "", 0, None);
+            let bytes = event_bytes(["Window", member], [":1.9", "/objeto"], "", 0, None);
             let correspondence = MessageText::decode_message(&bytes).unwrap();
             for _ in 0..100 {
                 emitter.publish_value(&correspondence);
             }
         }
-        let bytes = input_event(["Window", "Minimize"], [":1.9", "/objeto"], "", 0, None);
+        let bytes = event_bytes(["Window", "Minimize"], [":1.9", "/objeto"], "", 0, None);
         emitter.publish_value(&MessageText::decode_message(&bytes).unwrap());
         assert_eq!((receiver.incoming(), receiver.discarded_items()), (1, 0));
         assert_eq!(receiver.receive().unwrap().bytes(), bytes.as_slice());

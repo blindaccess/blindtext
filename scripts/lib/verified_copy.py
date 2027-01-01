@@ -1,4 +1,4 @@
-"""Copia privada de un archivo regular con tamaño y SHA-256 fijados."""
+"""Private copy of a regular file with a pinned size and SHA-256."""
 
 import hashlib
 import os
@@ -9,7 +9,7 @@ BYTES_BLOCK = 1024 * 1024
 
 
 class ErrorFileVerified(Exception):
-    """El archivo no coincide con la identidad esperada."""
+    """The file does not have the expected identity."""
 
 
 def verified_copy(

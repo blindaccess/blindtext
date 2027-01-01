@@ -15,7 +15,7 @@ pub const NULL: &str = "/org/a11y/atspi/null";
 #[derive(Clone)]
 pub struct EntryRecord<'a> {
     pub bus: &'a str,
-    pub file_path: &'a str,
+    pub path: &'a str,
     pub bus_parent: &'a str,
     pub path_parent: &'a str,
     pub item_index: i32,
@@ -28,10 +28,10 @@ pub struct EntryRecord<'a> {
 }
 
 impl<'a> EntryRecord<'a> {
-    pub fn new(file_path: &'a str, path_parent: &'a str) -> Self {
+    pub fn new(path: &'a str, path_parent: &'a str) -> Self {
         Self {
             bus: BUS,
-            file_path,
+            path,
             bus_parent: BUS,
             path_parent,
             item_index: 0,
@@ -45,27 +45,27 @@ impl<'a> EntryRecord<'a> {
     }
 }
 
-fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-    TypeUnique::new(spoken_text.as_bytes()).unwrap()
+fn value_type(signature: &str) -> TypeUnique<'_> {
+    TypeUnique::new(signature.as_bytes()).unwrap()
 }
 
-fn reference(e: &mut Writer<'_>, bus: &str, file_path: &str) {
+fn reference(e: &mut Writer<'_>, bus: &str, path: &str) {
     e.open_structure().unwrap();
     e.write_string(bus).unwrap();
-    e.write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
+    e.write_path(DirectoryPath::new(path.as_bytes()).unwrap())
         .unwrap();
     e.close_structure();
 }
 
 fn index_card(e: &mut Writer<'_>, f: &EntryRecord<'_>, former: bool) {
     e.open_structure().unwrap();
-    reference(e, f.bus, f.file_path);
+    reference(e, f.bus, f.path);
     reference(e, f.bus, ROOT);
     reference(e, f.bus_parent, f.path_parent);
     if former {
         let mark = e.open_list(value_type("(so)")).unwrap();
         for n in 0..f.children {
-            reference(e, f.bus, &format!("{}/h{n}", f.file_path));
+            reference(e, f.bus, &format!("{}/h{n}", f.path));
         }
         e.close_list(mark).unwrap();
     } else {
@@ -129,12 +129,12 @@ pub fn add_to_end(f: &EntryRecord<'_>) -> Vec<u8> {
 }
 
 /// Signal `RemoveAccessible`.
-pub fn remove_from(bus: &str, file_path: &str) -> Vec<u8> {
-    remove_with(b"(so)", bus, file_path)
+pub fn remove_from(bus: &str, path: &str) -> Vec<u8> {
+    remove_with(b"(so)", bus, path)
 }
 
 /// The same signal with another signature: a number inside the reference, or after it.
-pub fn remove_with(signature: &'static [u8], bus: &str, file_path: &str) -> Vec<u8> {
+pub fn remove_with(signature: &'static [u8], bus: &str, path: &str) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 1024];
     let mut data_fields = DataFields::event_signal(
         DirectoryPath::new(b"/org/a11y/atspi/cache").unwrap(),
@@ -149,12 +149,12 @@ pub fn remove_with(signature: &'static [u8], bus: &str, file_path: &str) -> Vec<
     if signature == b"(soi)" {
         body.open_structure().unwrap();
         body.write_string(bus).unwrap();
-        body.write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
+        body.write_path(DirectoryPath::new(path.as_bytes()).unwrap())
             .unwrap();
         body.write_i32(7).unwrap();
         body.close_structure();
     } else {
-        reference(body, bus, file_path);
+        reference(body, bus, path);
     }
     if signature == b"(so)i" {
         body.write_i32(7).unwrap();
@@ -189,45 +189,45 @@ pub enum ValueEvent<'a> {
 /// an `siiva{sv}` event with empty properties.
 pub struct EventTest<'a> {
     pub bus: &'a str,
-    pub file_path: &'a str,
+    pub path: &'a str,
     pub class_kind: &'a str,
     pub value_type: &'a str,
     pub detail: &'a str,
     pub data1: i32,
-    pub input_value: ValueEvent<'a>,
+    pub value: ValueEvent<'a>,
 }
 
 impl<'a> EventTest<'a> {
     pub fn accessible_object(
-        file_path: &'a str,
+        path: &'a str,
         class_kind: &'a str,
         value_type: &'a str,
         detail: &'a str,
     ) -> Self {
         Self {
             bus: BUS,
-            file_path,
+            path,
             class_kind,
             value_type,
             detail,
             data1: 0,
-            input_value: ValueEvent::Integer(0),
+            value: ValueEvent::Integer(0),
         }
     }
 
-    pub fn with(mut self, data1: i32, input_value: ValueEvent<'a>) -> Self {
+    pub fn with(mut self, data1: i32, value: ValueEvent<'a>) -> Self {
         self.data1 = data1;
-        self.input_value = input_value;
+        self.value = value;
         self
     }
 }
 
 /// builds the event's signal.
-pub fn input_event(e: &EventTest<'_>) -> Vec<u8> {
+pub fn event_bytes(e: &EventTest<'_>) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 4096];
     let interface = format!("org.a11y.atspi.Event.{}", e.class_kind);
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new(e.file_path.as_bytes()).unwrap(),
+        DirectoryPath::new(e.path.as_bytes()).unwrap(),
         &interface,
         e.value_type,
         MethodSignature::new(b"siiva{sv}").unwrap(),
@@ -239,7 +239,7 @@ pub fn input_event(e: &EventTest<'_>) -> Vec<u8> {
     message_body.write_string(e.detail).unwrap();
     message_body.write_i32(e.data1).unwrap();
     message_body.write_i32(0).unwrap();
-    match e.input_value {
+    match e.value {
         ValueEvent::Integer(n) => {
             message_body.open_variant(value_type("i")).unwrap();
             message_body.write_i32(n).unwrap();
@@ -252,9 +252,9 @@ pub fn input_event(e: &EventTest<'_>) -> Vec<u8> {
             message_body.open_variant(value_type("s")).unwrap();
             message_body.write_string(t).unwrap();
         }
-        ValueEvent::Reference(bus, file_path) => {
+        ValueEvent::Reference(bus, path) => {
             message_body.open_variant(value_type("(so)")).unwrap();
-            reference(message_body, bus, file_path);
+            reference(message_body, bus, path);
         }
     }
     message_body.close_variant();

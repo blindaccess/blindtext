@@ -78,14 +78,14 @@ impl<'a> TableShortcuts<'a> {
     pub fn resolve_value(
         &self,
         operation_mode: OperatingMode,
-        input_event: EventWithModifiers,
+        event: EventWithModifiers,
     ) -> Option<ReaderCommand> {
-        if input_event.input_event.released_resource {
+        if event.key.released_resource {
             return None;
         }
-        let modifiers = input_event.modifiers_virtual;
-        let symbol = input_event.input_event.symbol;
-        let state = input_event.input_event.current_status;
+        let modifiers = event.modifiers_virtual;
+        let symbol = event.key.symbol;
+        let state = event.key.current_status;
         self.find((operation_mode, symbol, modifiers, state))
             .or_else(|| {
                 let (symbol, state) = if modifiers == 0 {
@@ -171,14 +171,14 @@ mod test_suite {
         }
     }
 
-    fn input_event(
+    fn modified_key(
         released_resource: bool,
         symbol: u32,
         virtual_devices: u32,
         xkb: u32,
     ) -> EventWithModifiers {
         EventWithModifiers {
-            input_event: domain::KeyEvent {
+            key: domain::KeyEvent {
                 released_resource,
                 current_status: xkb,
                 symbol,
@@ -208,7 +208,7 @@ mod test_suite {
             ),
         ];
         let table = TableShortcuts::new(&associations).unwrap();
-        let press = input_event(false, 97, 1, 0x20);
+        let press = modified_key(false, 97, 1, 0x20);
         assert_eq!(
             table.resolve_value(OperatingMode::Focus, press),
             Some(ReaderCommand::GoToTheCharacterNext)
@@ -219,7 +219,7 @@ mod test_suite {
         );
         assert_eq!(table.resolve_value(OperatingMode::Sleeping, press), None);
         assert_eq!(
-            table.resolve_value(OperatingMode::Focus, input_event(true, 97, 1, 0x20)),
+            table.resolve_value(OperatingMode::Focus, modified_key(true, 97, 1, 0x20)),
             None
         );
     }
@@ -235,19 +235,19 @@ mod test_suite {
         )];
         let table = TableShortcuts::new(&associations).unwrap();
         assert_eq!(
-            table.resolve_value(OperatingMode::Focus, input_event(false, 97, 2, 0xA4)),
+            table.resolve_value(OperatingMode::Focus, modified_key(false, 97, 2, 0xA4)),
             Some(ReaderCommand::GoToTheCharacterNext)
         );
         assert_eq!(
-            table.resolve_value(OperatingMode::Focus, input_event(false, 97, 0, 0xA4)),
+            table.resolve_value(OperatingMode::Focus, modified_key(false, 97, 0, 0xA4)),
             None
         );
         assert_eq!(
-            table.resolve_value(OperatingMode::Focus, input_event(false, 97, 2, 0xA0)),
+            table.resolve_value(OperatingMode::Focus, modified_key(false, 97, 2, 0xA0)),
             None
         );
         assert_eq!(
-            table.resolve_value(OperatingMode::Focus, input_event(false, 98, 2, 0xA4)),
+            table.resolve_value(OperatingMode::Focus, modified_key(false, 98, 2, 0xA4)),
             None
         );
     }
@@ -266,18 +266,18 @@ mod test_suite {
         let chord = table(1);
         let chord = TableShortcuts::new(&chord).unwrap();
         for (symbol, state) in [(0x74, 0x10), (0x54, 0x2), (0x54, 0x12)] {
-            let event = input_event(false, symbol, 1, state);
+            let event = modified_key(false, symbol, 1, state);
             assert_eq!(
                 chord.resolve_value(OperatingMode::Focus, event),
                 Some(ReaderCommand::GoTOTheWordNext)
             );
         }
         // With Shift the same key is another command.
-        let shifted = input_event(false, 0x74, 1, 0x3);
+        let shifted = modified_key(false, 0x74, 1, 0x3);
         assert_eq!(chord.resolve_value(OperatingMode::Focus, shifted), None);
         let plain = table(0);
         let plain = TableShortcuts::new(&plain).unwrap();
-        let event = input_event(false, 0x54, 0, 0x2);
+        let event = modified_key(false, 0x54, 0, 0x2);
         assert_eq!(plain.resolve_value(OperatingMode::Focus, event), None);
     }
 
@@ -348,8 +348,8 @@ mod limits {
 
     #[test]
     fn empty_input_does_not_resolve_and_missing_symbol_is_rejected() {
-        let input_event = EventWithModifiers {
-            input_event: domain::KeyEvent {
+        let event = EventWithModifiers {
+            key: domain::KeyEvent {
                 released_resource: false,
                 current_status: 0,
                 symbol: 0,
@@ -361,7 +361,7 @@ mod limits {
         assert_eq!(
             TableShortcuts::new(&[])
                 .unwrap()
-                .resolve_value(OperatingMode::Focus, input_event),
+                .resolve_value(OperatingMode::Focus, event),
             None
         );
         let associations = [AssociationShortcut {
@@ -388,8 +388,8 @@ mod limits {
                 reader_command: ReaderCommand::GoToTheCharacterNext,
             });
         let table = TableShortcuts::new(&associations).unwrap();
-        let input_event = EventWithModifiers {
-            input_event: domain::KeyEvent {
+        let event = EventWithModifiers {
+            key: domain::KeyEvent {
                 released_resource: false,
                 current_status: 0,
                 symbol: 256,
@@ -399,7 +399,7 @@ mod limits {
             modifiers_virtual: 0,
         };
         assert_eq!(
-            table.resolve_value(OperatingMode::Focus, input_event),
+            table.resolve_value(OperatingMode::Focus, event),
             Some(ReaderCommand::GoToTheCharacterNext)
         );
     }

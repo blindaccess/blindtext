@@ -26,8 +26,8 @@ impl Date {
 
     /// parses `dd/mm/aaaa` or `aaaa-mm-dd` without accepting prefixes or suffixes.
     #[must_use]
-    pub fn parse_input(spoken_text: &str) -> Option<Self> {
-        let bytes = spoken_text.as_bytes();
+    pub fn parse_input(date_text: &str) -> Option<Self> {
+        let bytes = date_text.as_bytes();
         if bytes.len() != 10 {
             return None;
         }
@@ -97,8 +97,8 @@ impl Hour {
 
     /// reads exactly `hh:mm` or `hh:mm:ss`.
     #[must_use]
-    pub fn parse_input(spoken_text: &str) -> Option<Self> {
-        let bytes = spoken_text.as_bytes();
+    pub fn parse_input(hour_text: &str) -> Option<Self> {
+        let bytes = hour_text.as_bytes();
         let second_item = match bytes.len() {
             5 => None,
             8 if bytes[5] == b':' => Some(two_digits(bytes, 6)?),

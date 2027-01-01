@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Evidencia operativa local: vincula una verificación Linux con fuentes exactas.
+"""Local operative evidence: ties a check on Linux to its exact sources.
 
-No autentica al emisor ni firma resultados: el JSON recibido debe proceder de
-scripts/verify_project.sh --json ejecutado con éxito. El manifiesto evita reutilizar
-por accidente un resultado para otro árbol, incluso si solo cambió un comentario.
+It does not authenticate who issues it, nor sign the results. The JSON has to come from
+scripts/verify_project.sh --json after it passed. The manifest keeps a result from being used
+by accident for another tree, even if only a comment changed.
 """
 
 import argparse
@@ -32,15 +32,15 @@ TRUST = "operativa local; sin firma ni autenticación del emisor"
 
 
 class Skipped(Exception):
-    """Falta un recurso o se intentó emitir fuera de Linux."""
+    """Something is missing, or the evidence was going to be issued outside Linux."""
 
 
 def path_validates(file_path: str) -> list[str]:
     if not isinstance(file_path, str) or not file_path or "\\" in file_path or "\0" in file_path:
-        raise ValueError("Ruta de fuente inválida")
+        raise ValueError("Invalid path of a source")
     parts = file_path.split("/")
     if any(part in ("", ".", "..") for part in parts) or PurePosixPath(file_path).is_absolute():
-        raise ValueError("El manifiesto exige rutas relativas sin recorridos externos")
+        raise ValueError("The manifest needs relative paths that stay inside the tree")
     return parts
 
 
@@ -57,7 +57,7 @@ def in_scope(file_path: str) -> bool:
 
 
 def fingerprint_source(root: Path, file_path: str) -> str | None:
-    """Abre cada componente sin seguir enlaces, incluidos directorios padre."""
+    """Opens every part of the path without following links, the parent folders too."""
     parts = path_validates(file_path)
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -73,7 +73,7 @@ def fingerprint_source(root: Path, file_path: str) -> str | None:
         with os.fdopen(descriptor, "rb") as file_item:
             mode = os.fstat(file_item.fileno()).st_mode
             if not stat.S_ISREG(mode):
-                raise ValueError("Fuente no regular: " + file_path)
+                raise ValueError("Not a regular source: " + file_path)
             # Git keeps this bit, and without it a script of the gate does not run.
             fingerprint = hashlib.sha256(b"x" if mode & stat.S_IXUSR else b"-")
             for block_segment in iter(lambda: file_item.read(1024 * 1024), b""):
@@ -82,7 +82,7 @@ def fingerprint_source(root: Path, file_path: str) -> str | None:
     except FileNotFoundError:
         return None
     except OSError as error:
-        raise ValueError("No se puede leer fuente sin enlaces: " + file_path) from error
+        raise ValueError("A source cannot be read without following links: " + file_path) from error
     finally:
         os.close(directory)
 
@@ -95,9 +95,9 @@ def manifest(root: Path) -> dict[Any, Any]:
             check=False,
         )
     except FileNotFoundError as error:
-        raise Skipped("Falta git para construir el manifiesto") from error
+        raise Skipped("Git is missing, and the manifest needs it") from error
     if procedure.returncode:
-        raise ValueError("No se pudo enumerar el árbol Git")
+        raise ValueError("The Git tree could not be listed")
     routes = sorted(set(procedure.stdout.decode("utf-8").split("\0")) - {""})
     outcome = {}
     for file_path in routes:
@@ -106,55 +106,53 @@ def manifest(root: Path) -> dict[Any, Any]:
             if fingerprint is not None:
                 outcome[file_path] = fingerprint
     if not outcome:
-        raise ValueError("El árbol de fuentes está vacío")
+        raise ValueError("The tree of sources is empty")
     return outcome
 
 
 def normalize_summary(data: object) -> dict[str, Any]:
     if not isinstance(data, dict):
-        raise ValueError("El resumen debe ser un objeto JSON")  # noqa: TRY004 # who calls it expects this one
+        raise ValueError("The summary has to be a JSON object")  # noqa: TRY004 # who calls it expects this one
     quantities = {"pasaron": 8, "total": 8, "fallidas": 0, "salteadas": 0}
     if data.get("resultado") != "ok" or any(
         type(data.get(k)) is not int or data[k] != v for k, v in quantities.items()
     ):
-        raise ValueError(
-            "Se requiere verificar Linux completo: 8 aprobadas, 0 fallidas y 0 salteadas"
-        )
+        raise ValueError("The whole check on Linux is needed: 8 passed, 0 failed and 0 skipped")
     steps = data.get("pasos")
     if not isinstance(steps, list) or len(steps) != len(GATES):
-        raise ValueError("Faltan compuertas Linux en el resumen")
+        raise ValueError("The summary does not have every Linux gate")
     if any(not isinstance(step, dict) or step.get("estado") != "ok" for step in steps):
-        raise ValueError("Todas las compuertas Linux deben estar aprobadas")
+        raise ValueError("Every Linux gate has to have passed")
     names = [step.get("nombre") for step in steps]
     if any(not isinstance(object_name, str) for object_name in names) or sorted(names) != sorted(
         GATES
     ):
-        raise ValueError("Las ocho compuertas Linux deben aparecer exactamente una vez")
+        raise ValueError("Each of the eight Linux gates has to be there exactly once")
     return dict(quantities, resultado="ok", pasos=[{"nombre": n, "estado": "ok"} for n in GATES])
 
 
 def check_destination(root: Path, destination: Path) -> Path:
     destination = Path(os.path.abspath(destination))  # noqa: PTH100 # the links stay as they are
     if os.path.lexists(destination):
-        raise ValueError("El archivo de salida ya existe; se conserva sin cambios")
+        raise ValueError("The output file already exists and stays as it is")
     try:
         relative_value = destination.relative_to(root.resolve()).as_posix()
     except ValueError:
         relative_value = None
     if relative_value is not None and in_scope(relative_value):
-        raise ValueError("La evidencia debe quedar fuera del alcance de su propio manifiesto")
+        raise ValueError("The evidence has to be outside the scope of its own manifest")
     resolved_entry = destination.parent.resolve() / destination.name
     try:
         relative_value = resolved_entry.relative_to(root.resolve()).as_posix()
     except ValueError:
         return destination
     if in_scope(relative_value):
-        raise ValueError("La evidencia no puede ingresar al manifiesto mediante un enlace")
+        raise ValueError("The evidence cannot enter the manifest through a link")
     return destination
 
 
 def save_new(destination: Path, data: dict[str, Any]) -> None:
-    """Publica el temporal completo mediante enlace exclusivo, sin pisar destinos."""
+    """Publishes the whole temporary file with an exclusive link, which replaces nothing."""
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -171,7 +169,7 @@ def save_new(destination: Path, data: dict[str, Any]) -> None:
             os.fsync(file_item.fileno())
         os.link(temporary, destination)
     except FileExistsError as error:
-        raise ValueError("El archivo de salida ya existe; se conserva sin cambios") from error
+        raise ValueError("The output file already exists and stays as it is") from error
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -180,7 +178,7 @@ def save_new(destination: Path, data: dict[str, Any]) -> None:
 # Keep the sources as they are before the first step runs.
 def note_sources(root: Path, destination: Path) -> int:
     if platform.system() != "Linux":
-        raise Skipped("La evidencia Linux solo puede emitirse desde Linux")
+        raise Skipped("The Linux evidence can only be issued on Linux")
     source_items = manifest(root)
     destination.write_text(json.dumps(source_items), encoding="utf-8")
     return len(source_items)
@@ -197,19 +195,17 @@ def check_same_sources(previous: dict[str, Any], current_item: dict[Any, Any], r
     }
     if registrations or removals or changes:
         raise ValueError(
-            f"{reason}: {len(registrations)} altas, {len(removals)} bajas, {len(changes)} cambios"
+            f"{reason}: {len(registrations)} added, {len(removals)} removed, {len(changes)} changed"
         )
 
 
 def emit(root: Path, destination: Path, summary: dict[str, Any], before: dict[str, Any]) -> int:
     if platform.system() != "Linux":
-        raise Skipped("La evidencia Linux solo puede emitirse desde Linux")
+        raise Skipped("The Linux evidence can only be issued on Linux")
     summary = normalize_summary(summary)
     destination = check_destination(root, destination)
     source_items = manifest(root)
-    check_same_sources(
-        before, source_items, "Las fuentes cambiaron mientras corría la verificación"
-    )
+    check_same_sources(before, source_items, "The sources changed while the check ran")
     data = {
         "version": 1,
         "procedencia": {
@@ -225,7 +221,7 @@ def emit(root: Path, destination: Path, summary: dict[str, Any], before: dict[st
     return len(data["manifiesto"])
 
 
-# De dónde dice que viene la evidencia, y cuándo se tomó.
+# Where the evidence says that it comes from, and when it was taken.
 def validate_origin(origin_state: object) -> None:
     if not isinstance(origin_state, dict) or set(origin_state) != {
         "sistema",
@@ -233,40 +229,40 @@ def validate_origin(origin_state: object) -> None:
         "capturada_utc",
         "confianza",
     }:
-        raise ValueError("Procedencia de evidencia inválida")
+        raise ValueError("Invalid origin of the evidence")
     declared = (origin_state["sistema"], origin_state["fuente"], origin_state["confianza"])
     if declared != ("Linux", SOURCE, TRUST):
-        raise ValueError("La evidencia no declara procedencia Linux válida")
+        raise ValueError("The evidence does not declare a valid Linux origin")
     try:
         calendar_date = datetime.fromisoformat(origin_state["capturada_utc"])
         if calendar_date.utcoffset() is None:
-            raise ValueError("Falta zona horaria de la captura")
+            raise ValueError("The time of the capture has no time zone")
     except (TypeError, ValueError) as error:
-        raise ValueError("Fecha de captura inválida") from error
+        raise ValueError("Invalid date of the capture") from error
 
 
-# Cada fuente con su huella.
+# Each source with its fingerprint.
 def validate_manifest(source_items: object) -> None:
     if not isinstance(source_items, dict) or not source_items:
-        raise ValueError("Manifiesto de evidencia vacío o inválido")
+        raise ValueError("The manifest of the evidence is empty or invalid")
     for file_path, fingerprint in source_items.items():
         if (
             not in_scope(file_path)
             or not isinstance(fingerprint, str)
             or not re.fullmatch("[0-9a-f]{64}", fingerprint)
         ):
-            raise ValueError("Ruta o SHA256 de manifiesto inválido")
+            raise ValueError("Invalid path or SHA256 in the manifest")
 
 
 def validate_document(data: object) -> None:
     parts = {"version", "procedencia", "resumen", "manifiesto"}
     if not isinstance(data, dict) or set(data) != parts:
-        raise ValueError("Esquema de evidencia inválido")
+        raise ValueError("Invalid scheme of the evidence")
     if type(data["version"]) is not int or data["version"] != 1:
-        raise ValueError("Versión de evidencia incompatible")
+        raise ValueError("The evidence is of another version")
     validate_origin(data["procedencia"])
     if data["resumen"] != normalize_summary(data["resumen"]):
-        raise ValueError("Esquema de resumen de evidencia inválido")
+        raise ValueError("Invalid scheme of the summary of the evidence")
     validate_manifest(data["manifiesto"])
 
 
@@ -274,7 +270,7 @@ def json_without_repeated(pairs: list[tuple[str, Any]]) -> dict[Any, Any]:
     outcome = {}
     for keycode, input_value in pairs:
         if keycode in outcome:
-            raise ValueError("El JSON contiene campos repetidos")
+            raise ValueError("The JSON has repeated fields")
         outcome[keycode] = input_value
     return outcome
 
@@ -282,16 +278,16 @@ def json_without_repeated(pairs: list[tuple[str, Any]]) -> dict[Any, Any]:
 def verify_project(root: Path, input_entry: Path) -> int:
     input_entry = Path(input_entry)
     if not input_entry.exists():
-        raise Skipped("Falta el archivo de evidencia Linux")
+        raise Skipped("The file of the Linux evidence is missing")
     if input_entry.is_symlink() or not input_entry.is_file():
-        raise ValueError("La evidencia debe ser un archivo regular sin enlace simbólico")
+        raise ValueError("The evidence has to be a regular file and not a symbolic link")
     data = json.loads(
         input_entry.read_text(encoding="utf-8"), object_pairs_hook=json_without_repeated
     )
     validate_document(data)
     current_item = manifest(root)
     check_same_sources(
-        data["manifiesto"], current_item, "La evidencia no corresponde a las fuentes actuales"
+        data["manifiesto"], current_item, "The evidence is not of the current sources"
     )
     return len(current_item)
 
@@ -305,35 +301,34 @@ def main() -> int | None:
     emitting = actions.add_parser("emitir")
     emitting.add_argument("--salida", required=True, type=Path, dest="output_result")
     emitting.add_argument(
-        "--antes", required=True, type=Path, dest="before", help="lo que dejó anotar"
+        "--antes", required=True, type=Path, dest="before", help="what anotar left"
     )
-    actions.add_parser("verificar").add_argument("file_item", type=Path, metavar="archivo")
+    actions.add_parser("verificar").add_argument("file_item", type=Path, metavar="file")
     call_arguments = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     try:
         if call_arguments.action_event == "anotar":
             quantity = note_sources(root, call_arguments.output_result)
-            print(f"evidencia Linux: {quantity} fuentes anotadas antes de verificar")
+            print(f"Linux evidence: {quantity} sources noted before the check")
         elif call_arguments.action_event == "emitir":
             data = json.load(sys.stdin, object_pairs_hook=json_without_repeated)
             before = json.loads(call_arguments.before.read_text(encoding="utf-8"))
             quantity = emit(root, call_arguments.output_result, data, before)
             print(
-                f"evidencia Linux: emitida para {quantity} fuentes; confianza local sin "
-                "autenticación"
+                f"Linux evidence: issued for {quantity} sources; local trust without authentication"
             )
         else:
             quantity = verify_project(root, call_arguments.file_item)
             print(
-                f"evidencia Linux: válida para {quantity} fuentes actuales; sin "
-                "autenticación del emisor"
+                f"Linux evidence: valid for {quantity} current sources; without "
+                "authentication of who issued it"
             )
         return 0
     except Skipped as error:
-        print(f"evidencia Linux: salteada; {error}")
+        print(f"Linux evidence: skipped; {error}")
         return 2
     except (ValueError, OSError, KeyError, TypeError) as error:
-        print(f"evidencia Linux: inválida; {error}")
+        print(f"Linux evidence: invalid; {error}")
         return 1
 
 

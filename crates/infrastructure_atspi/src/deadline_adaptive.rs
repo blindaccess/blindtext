@@ -102,8 +102,8 @@ mod test_suite {
     use super::{EstimatorTimeout, LimitsTimeout, SAMPLES_PER_APPLICATION};
     use std::time::Duration;
 
-    const fn ms(input_value: u64) -> Duration {
-        Duration::from_millis(input_value)
+    const fn ms(millis: u64) -> Duration {
+        Duration::from_millis(millis)
     }
 
     const LIMITS: LimitsTimeout = LimitsTimeout {
@@ -120,8 +120,8 @@ mod test_suite {
     #[test]
     fn timeout_uses_larger_value_plus_margin() {
         let mut estimator = EstimatorTimeout::new();
-        for input_value in [10, 40, 25] {
-            estimator.note(ms(input_value));
+        for millis in [10, 40, 25] {
+            estimator.note(ms(millis));
         }
         assert_eq!(estimator.deadline(&LIMITS), ms(80));
     }

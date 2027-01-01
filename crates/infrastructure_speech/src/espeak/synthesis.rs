@@ -28,15 +28,15 @@ pub(super) fn synthesize_order(
     cache: &mut Option<CacheEspeak>,
 ) {
     let shared_value = output_result.shared_value();
-    let Ok(spoken_text) = order.spoken_text.cstr() else {
+    let Ok(text) = order.text.cstr() else {
         shared_value
             .current_status
             .store(FAILURE_PROTOCOL, Ordering::Release);
         return;
     };
     let outcome = match cache {
-        Some(cache) => synthesize_with_cache(engine, order, spoken_text, output_result, cache),
-        None => synthesize_in_engine(engine, order, spoken_text, output_result, None),
+        Some(cache) => synthesize_with_cache(engine, order, text, output_result, cache),
+        None => synthesize_in_engine(engine, order, text, output_result, None),
     };
     if let Err(error) = outcome {
         if let Some(cache) = cache {
@@ -53,14 +53,14 @@ pub(super) fn synthesize_rhvoice(
     failures: &mut Producer<FailureOrder>,
 ) {
     let shared_value = output_result.shared_value();
-    let Ok(spoken_text) = order.spoken_text.cstr() else {
+    let Ok(text) = order.text.cstr() else {
         shared_value
             .current_status
             .store(FAILURE_PROTOCOL, Ordering::Release);
         return;
     };
     let spell = !matches!(order.operation_mode, ModeSynthesis::TextContent);
-    match engine.synthesize(spoken_text, spell, |pcm| output_result.receive(pcm)) {
+    match engine.synthesize(text, spell, |pcm| output_result.receive(pcm)) {
         Ok(true) => {
             let _ = output_result.finalize();
         }
@@ -84,7 +84,7 @@ pub(super) fn synthesize_rhvoice(
 fn synthesize_with_cache(
     engine: &mut EngineEspeak,
     order: &OrderText,
-    spoken_text: &CStr,
+    text: &CStr,
     mut output_result: OutputSynthesis<'_>,
     cache: &mut CacheEspeak,
 ) -> Result<ResultSynthesis, ErrorEspeak> {
@@ -104,7 +104,7 @@ fn synthesize_with_cache(
     let outcome = synthesize_in_engine(
         engine,
         order,
-        spoken_text,
+        text,
         output_result,
         cache.begin_operation(order),
     );
@@ -117,16 +117,16 @@ fn synthesize_with_cache(
 fn synthesize_in_engine(
     engine: &mut EngineEspeak,
     order: &OrderText,
-    spoken_text: &CStr,
+    text: &CStr,
     output_result: OutputSynthesis<'_>,
     mut capture: Option<&mut Capture>,
 ) -> Result<ResultSynthesis, ErrorEspeak> {
     let shared_value = output_result.shared_value();
     execute_synthesis(
-        spoken_text,
+        text,
         order,
         output_result,
-        |value_type, spoken_text, output_result| {
+        |value_type, text, output_result| {
             let receive = |samples: &[i16]| {
                 if let Some(capture) = capture.as_deref_mut() {
                     capture.add_to_end(samples);
@@ -135,18 +135,16 @@ fn synthesize_in_engine(
             };
             match value_type {
                 TypeFragment::TextContent => {
-                    engine.synthesize(spoken_text, receive, &shared_value.close_out)
+                    engine.synthesize(text, receive, &shared_value.close_out)
                 }
-                TypeFragment::Key => {
-                    engine.synthesize_key(spoken_text, receive, &shared_value.close_out)
-                }
+                TypeFragment::Key => engine.synthesize_key(text, receive, &shared_value.close_out),
             }
         },
     )
 }
 
 fn execute_synthesis<'a>(
-    spoken_text: &CStr,
+    text: &CStr,
     order: &OrderText,
     mut output_result: OutputSynthesis<'a>,
     mut emit: impl FnMut(
@@ -157,10 +155,10 @@ fn execute_synthesis<'a>(
 ) -> Result<ResultSynthesis, ErrorEspeak> {
     let shared_value = output_result.shared_value();
     let outcome = traverse_synthesis(
-        spoken_text,
+        text,
         order.operation_mode,
         || shared_value.current_state(order.epoch) && !shared_value.cancelled_request(order.id),
-        |value_type, spoken_text| emit(value_type, spoken_text, &mut output_result),
+        |value_type, text| emit(value_type, text, &mut output_result),
     )?;
     if matches!(outcome, ResultSynthesis::Finished) {
         return Ok(finalize(output_result));
@@ -177,30 +175,28 @@ fn finalize(output_result: OutputSynthesis<'_>) -> ResultSynthesis {
 }
 
 fn traverse_synthesis(
-    spoken_text: &CStr,
+    text: &CStr,
     operation_mode: ModeSynthesis,
     keep_going: impl FnMut() -> bool,
     mut emit: impl FnMut(TypeFragment, &CStr) -> Result<ResultSynthesis, ErrorEspeak>,
 ) -> Result<ResultSynthesis, ErrorEspeak> {
     match operation_mode {
-        ModeSynthesis::TextContent => emit(TypeFragment::TextContent, spoken_text),
-        ModeSynthesis::Key => emit(TypeFragment::Key, spoken_text),
+        ModeSynthesis::TextContent => emit(TypeFragment::TextContent, text),
+        ModeSynthesis::Key => emit(TypeFragment::Key, text),
         ModeSynthesis::Spelling(operation_mode) => {
-            let spoken_text = spoken_text
-                .to_str()
-                .map_err(|_| ErrorEspeak::NameKeyInvalid)?;
-            traverse_spelling(spoken_text, operation_mode, keep_going, emit)
+            let text = text.to_str().map_err(|_| ErrorEspeak::NameKeyInvalid)?;
+            traverse_spelling(text, operation_mode, keep_going, emit)
         }
     }
 }
 
 fn traverse_spelling(
-    spoken_text: &str,
+    text: &str,
     operation_mode: SpellingMode,
     mut keep_going: impl FnMut() -> bool,
     mut emit: impl FnMut(TypeFragment, &CStr) -> Result<ResultSynthesis, ErrorEspeak>,
 ) -> Result<ResultSynthesis, ErrorEspeak> {
-    for character in spoken_text.chars() {
+    for character in text.chars() {
         if !keep_going() {
             return Ok(ResultSynthesis::CancelledItem);
         }

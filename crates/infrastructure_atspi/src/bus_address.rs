@@ -33,8 +33,8 @@ pub enum SourceDirection {
 /// The address from the environment variable, if it has anything. An empty variable counts as
 /// absent.
 #[must_use]
-pub fn direction_from_environment(input_value: Option<&str>) -> Option<&str> {
-    input_value.filter(|direction_value| !direction_value.trim().is_empty())
+pub fn direction_from_environment(address: Option<&str>) -> Option<&str> {
+    address.filter(|direction_value| !direction_value.trim().is_empty())
 }
 
 /// Decodes the `GetAddress` reply: a single text with the address.
@@ -56,7 +56,7 @@ pub fn decode_response_direction<'a>(
         });
     }
     let mut message_body = correspondence.message_body();
-    let direction_value = message_body.read_string()?.spoken_text()?;
+    let direction_value = message_body.read_string()?.text()?;
     if message_body.remaining() != 0 {
         return Err(ErrorResponse::DataLeftovers {
             remaining_excess: message_body.remaining(),

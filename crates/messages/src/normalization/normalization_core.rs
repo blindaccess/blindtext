@@ -71,11 +71,11 @@ fn is_composite_or_invalid(token: &str) -> bool {
 }
 
 pub(super) fn write_symbols(
-    spoken_text: &str,
+    text: &str,
     tier: PunctuationLevel,
     output_result: &mut Output<'_, impl Write>,
 ) -> fmt::Result {
-    for character in spoken_text.chars() {
+    for character in text.chars() {
         if let Some(object_name) = name_symbol(character, tier) {
             output_result.separate = true;
             output_result.write_str(object_name)?;

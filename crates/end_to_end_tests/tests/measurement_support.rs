@@ -15,10 +15,15 @@ mod retry_until;
 use std::cell::Cell;
 use std::convert::Infallible;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cutoff_trials::{Clock, Waits, distance, report, series, trial, trial_with};
+use cutoff_trials::{
+    Clock, MOST_PRESSES, Waits, distance, presses_of, report, series, trial, trial_with,
+    while_active,
+};
 use retry_until::{ROOM, empty_by};
 use ring_capacity::ring_capacity;
 
@@ -43,27 +48,30 @@ fn press(passive: &Clock, desktop: &Clock, late: Option<Duration>) -> Option<i12
 }
 
 // A key that somebody holds down does not keep the measurement waiting for ever. One that is released
-// leaves the answer as good.
+// leaves the answer as good. The time is of the test, so the load of the computer changes nothing.
 #[test]
 fn a_noise_without_end_is_an_error() {
     for (noisy_rests, is_answered) in [(u32::MAX, false), (3, true)] {
         let (passive, desktop) = (Clock::default(), Clock::default());
+        let time = Cell::new(Instant::now());
         let mut rests = 0;
         let answered = trial_with(
             [&passive, &desktop],
             &WAITS,
             || {
-                passive.stamp();
-                desktop.stamp();
+                passive.stamp_at(time.get());
+                desktop.stamp_at(time.get());
                 Ok::<_, Infallible>(())
             },
-            |time| {
-                // each rest has one more mark of the held key, however late this thread runs
+            || time.get(),
+            |rest| {
+                // a limit that is lost fails instead of hanging
+                assert!(rests < 100, "the noise has no limit");
                 if rests < noisy_rests {
-                    desktop.stamp();
+                    desktop.stamp_at(time.get());
                 }
                 rests += 1;
-                thread::sleep(time);
+                time.set(time.get() + rest);
             },
         );
         assert_eq!(answered.unwrap().is_some(), is_answered);
@@ -127,6 +135,50 @@ fn a_press_without_its_cuts_ends_the_series() {
 fn a_series_without_samples_is_reported() {
     assert_eq!(report("cut", Vec::new()), "cut: n=0");
     assert_eq!(report("cut", vec![7]), "cut: n=1 p50=7 p95=7 p99=7 us");
+}
+
+// Each percentile is the value of its rank, as in the latency of the reader, and a gain can be less
+// than nothing.
+#[test]
+fn the_percentiles_are_of_the_nearest_rank() {
+    let hundred = (1..=100).rev().collect();
+    assert_eq!(report("cut", hundred), "cut: n=100 p50=50 p95=95 p99=99 us");
+    let twenty = (-19..=0).collect();
+    assert_eq!(report("cut", twenty), "cut: n=20 p50=-10 p95=-1 p99=0 us");
+}
+
+// A count that measures nothing, or that nobody can wait for, is told before touching a device.
+#[test]
+fn the_count_of_presses_has_limits() {
+    let most = MOST_PRESSES.to_string();
+    assert_eq!(presses_of("1"), Ok(1));
+    assert_eq!(presses_of(&most), Ok(MOST_PRESSES));
+    let (over, huge) = ((MOST_PRESSES + 1).to_string(), usize::MAX.to_string());
+    for refused in ["0", "-1", "x", "", over.as_str(), huge.as_str()] {
+        assert!(presses_of(refused).is_err(), "{refused}");
+    }
+}
+
+// The readers wait for the typing to end, and a typing that panics has ended too.
+#[test]
+fn the_readers_end_with_a_typing_that_panics() {
+    let (ended, all_ended) = mpsc::channel();
+    thread::spawn(move || {
+        let active = AtomicBool::new(true);
+        let typed = thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    while active.load(Ordering::Acquire) {
+                        thread::park_timeout(Duration::from_millis(1));
+                    }
+                });
+            }
+            let typing = scope.spawn(|| while_active(&active, || panic!("the first press")));
+            typing.join()
+        });
+        ended.send(typed.is_err())
+    });
+    assert_eq!(all_ended.recv_timeout(Duration::from_secs(10)), Ok(true));
 }
 
 // Without a finite capacity the measurement would never ask for sound.

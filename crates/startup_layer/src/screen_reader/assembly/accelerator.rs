@@ -19,18 +19,22 @@ pub(in crate::screen_reader) fn take_device_left() -> bool {
 
 /// The accelerator that the preference asks for, or `None` for the processor.
 pub(super) fn accelerator(device: InferenceDevice) -> Option<AcceleratorDaniela> {
-    let device = match device {
-        InferenceDevice::Processor => return None,
-        InferenceDevice::OpenVinoProcessor => OpenVinoDevice::Cpu,
-        InferenceDevice::OpenVinoGraphics => OpenVinoDevice::Gpu,
-        InferenceDevice::OpenVinoNeural => OpenVinoDevice::Npu,
-    };
     Some(AcceleratorDaniela {
+        device: requested_device(device)?,
         library: crate::voice_places::home_path(PLUGIN),
-        device,
         cache: cache_folder(),
         on_fallback: || DEVICE_LEFT.store(true, Ordering::Relaxed),
     })
+}
+
+// The device of `OpenVINO` for a preference, if it is not the usual processor.
+const fn requested_device(device: InferenceDevice) -> Option<OpenVinoDevice> {
+    match device {
+        InferenceDevice::Processor => None,
+        InferenceDevice::OpenVinoProcessor => Some(OpenVinoDevice::Cpu),
+        InferenceDevice::OpenVinoGraphics => Some(OpenVinoDevice::Gpu),
+        InferenceDevice::OpenVinoNeural => Some(OpenVinoDevice::Npu),
+    }
 }
 
 // Compiled models are disposable, so they live in the cache folder of the user.
@@ -49,11 +53,10 @@ mod test_suite {
     use domain::InferenceDevice;
     use infrastructure_speech::OpenVinoDevice;
 
-    use super::accelerator;
+    use super::requested_device as device;
 
     #[test]
     fn only_the_openvino_preferences_request_an_accelerator() {
-        let device = |device| accelerator(device).map(|request| request.device);
         assert_eq!(device(InferenceDevice::Processor), None);
         assert_eq!(
             device(InferenceDevice::OpenVinoProcessor),

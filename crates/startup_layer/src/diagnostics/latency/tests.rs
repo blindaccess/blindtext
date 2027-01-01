@@ -1,7 +1,7 @@
 use super::*;
 
-fn read_from(spoken_text: &str) -> reading::Reading {
-    reading::read_from(spoken_text.as_bytes()).unwrap()
+fn read_from(text: &str) -> reading::Reading {
+    reading::read_from(text.as_bytes()).unwrap()
 }
 
 #[test]
@@ -129,10 +129,10 @@ fn continuation_and_speech_preserve_echo_and_remain_attributed_to_its_cause() {
     );
     let output_result = calculate(&reading, Format::TextContent).unwrap();
     assert_eq!(output_result.complete_echo, 1);
-    let spoken_text = output_result.line_count.join("\n");
-    assert!(spoken_text.contains("latencia_continuacion: completas=1"));
-    assert!(spoken_text.contains("latencia_voz: completas=1"));
-    assert!(spoken_text.contains("voz_total: desde=voz_orden_tomada hasta=voz_fin"));
+    let text = output_result.line_count.join("\n");
+    assert!(text.contains("latencia_continuacion: completas=1"));
+    assert!(text.contains("latencia_voz: completas=1"));
+    assert!(text.contains("voz_total: desde=voz_orden_tomada hasta=voz_fin"));
 }
 
 #[test]
@@ -144,11 +144,9 @@ fn key_and_its_effect_share_the_same_output_cause() {
          marca: etapa=8 nombre=primer_cuadro_audible causa=4 nanos=19000\n",
     );
     let output_result = calculate(&reading, Format::TextContent).unwrap();
-    let spoken_text = output_result.line_count.join("\n");
-    assert!(spoken_text.contains("origen_tecla: hasta=evento_recibido causas=1 p50_ns=5000"));
-    assert!(
-        spoken_text.contains("origen_tecla: hasta=primer_cuadro_audible causas=1 p50_ns=18000")
-    );
+    let text = output_result.line_count.join("\n");
+    assert!(text.contains("origen_tecla: hasta=evento_recibido causas=1 p50_ns=5000"));
+    assert!(text.contains("origen_tecla: hasta=primer_cuadro_audible causas=1 p50_ns=18000"));
 }
 
 // Marks of the start alone, or without the first sound, never give an end-to-end total.
@@ -158,6 +156,7 @@ fn a_path_without_its_ends_has_no_total() {
         "marca: etapa=1 nombre=a causa=1 nanos=0\n",
         "marca: etapa=1 nombre=a causa=1 nanos=0\nmarca: etapa=2 nombre=b causa=1 nanos=5\n",
         "marca: etapa=111 nombre=a causa=1 nanos=0\n",
+        "marca: etapa=145 nombre=a causa=1 nanos=500\n",
     ] {
         let output = calculate(&read_from(marks), Format::TextContent).unwrap();
         assert!(missing_causes(&output), "{marks}");
@@ -205,4 +204,44 @@ fn a_cause_beyond_the_counter_is_a_read_error() {
                  hablar_foco_fin: descartes_sobrecarga=0\n\
                  marca: etapa=8 nombre=b causa=1 nanos=9\n";
     assert!(reading::read_from(marks.as_bytes()).is_err());
+}
+
+// A cursor that moved without a key has its beginning and its sound.
+#[test]
+fn a_movement_without_a_key_is_measured() {
+    let marks = "marca: etapa=142 nombre=a causa=1 nanos=100\nmarca: etapa=145 nombre=b causa=1 nanos=700\n";
+    let output = calculate(&read_from(marks), Format::TextContent).unwrap();
+    assert!(!missing_causes(&output));
+    assert!(
+        output
+            .line_count
+            .iter()
+            .any(|line| line.contains("p50_ns=600"))
+    );
+}
+
+// Two runs with different policies show both, in any order and format.
+#[test]
+fn no_run_hides_the_policy_of_another() {
+    let runs = [
+        "audio_politica: medida=no\n",
+        "audio_politica: medida=si politica=fifo prioridad=83 tiempo_real=si\n",
+    ];
+    for order in [[0, 1], [1, 0]] {
+        let text = order.map(|run| runs[run]).concat() + runs[order[0]];
+        let mut reading = read_from(&text);
+        reading.marks = read_from("marca: etapa=1 nombre=a causa=1 nanos=0\n").marks;
+        for (format, signs) in [
+            (Format::TextContent, ["medida=no", "politica=fifo"]),
+            (Format::Json, ["\"medida\":false", "\"politica\":\"fifo\""]),
+        ] {
+            let lines = calculate(&reading, format).unwrap().line_count;
+            let found = order.map(|run| lines.iter().position(|line| line.contains(signs[run])));
+            assert!(found[0].is_some() && found[0] < found[1], "{lines:?}");
+            assert_eq!(
+                lines.iter().filter(|line| line.contains("medida")).count(),
+                2
+            );
+        }
+    }
 }

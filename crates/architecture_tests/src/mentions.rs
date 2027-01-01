@@ -13,8 +13,13 @@ pub struct Mention {
     pub object_name: String,
 }
 
-/// keywords that, before `::`, do not indicate that the `::` is global.
-const WORDS_OF_PATH: [&str; 8] = ["use", "as", "impl", "dyn", "for", "in", "return", "where"];
+/// keywords that end before a global path. The others, `crate`, `self`, `super` and `Self`, are part of
+/// a path.
+const WORDS_BEFORE_PATH: [&str; 24] = [
+    "as", "async", "await", "break", "const", "dyn", "else", "fn", "for", "if", "impl", "in",
+    "let", "loop", "match", "move", "mut", "pub", "ref", "return", "unsafe", "use", "where",
+    "while",
+];
 
 fn element(tokens: &[Token], item_index: Option<usize>) -> Option<&Element> {
     item_index
@@ -48,7 +53,7 @@ fn is_segment_intermediate(tokens: &[Token], i: usize) -> bool {
     }
     match element(tokens, i.checked_sub(2)) {
         Some(Element::Word(lexical_item)) => {
-            tokens[i - 2].is_raw || !WORDS_OF_PATH.contains(&lexical_item.as_str())
+            tokens[i - 2].is_raw || !WORDS_BEFORE_PATH.contains(&lexical_item.as_str())
         }
         Some(Element::Symbol('>' | ')' | ']')) => true,
         _ => false,
@@ -98,21 +103,24 @@ fn names_crate_in_path(tokens: &[Token], i: usize) -> bool {
 pub fn mentions_of_crates(tokens: &[Token], is_candidate: impl Fn(&str) -> bool) -> Vec<Mention> {
     let mut mentions = Vec::new();
     let mut open_use: Option<UseItem> = None;
-    for (i, current_item) in tokens.iter().enumerate() {
+    for (i, lexeme) in tokens.iter().enumerate() {
         let names_crate = match &mut open_use {
             Some(item) => item.names_crate(tokens, i),
             None => names_crate_in_path(tokens, i),
         };
-        if open_use.is_none() && current_item.is_keyword("use") {
+        // the `use<...>` of a precise capture imports nothing
+        let is_import = lexeme.is_keyword("use")
+            && !token(tokens, Some(i + 1)).is_some_and(|next| next.is_symbol('<'));
+        if open_use.is_none() && is_import {
             open_use = Some(UseItem::default());
-        } else if current_item.is_symbol(';') {
+        } else if lexeme.is_symbol(';') {
             open_use = None;
-        } else if let Element::Word(object_name) = &current_item.element
+        } else if let Element::Word(object_name) = &lexeme.element
             && names_crate
             && is_candidate(object_name)
         {
             mentions.push(Mention {
-                text_line: current_item.text_line,
+                text_line: lexeme.text_line,
                 object_name: object_name.clone(),
             });
         }
@@ -210,6 +218,32 @@ mod test_suite {
         assert_eq!(names("let x: domain::Rol = y;"), one(1, "domain"));
         assert_eq!(names("let x = ::domain::g();"), one(1, "domain"));
         assert_eq!(names("let x = <domain::T as Otro>::f();"), one(1, "domain"));
+    }
+
+    // A condition or another keyword before the path is not a part of it.
+    #[test]
+    fn detects_global_paths_after_a_keyword() {
+        for keyword in ["if", "while", "match", "return", "break", "else if", "in"] {
+            let source = format!("\n{keyword} ::infrastructure_speech::ready() {{}}");
+            assert_eq!(names(&source), one(2, "infrastructure_speech"), "{keyword}");
+            let source = format!("{keyword} local::infrastructure_speech::ready() {{}}");
+            assert_eq!(names(&source), [], "{keyword}");
+        }
+        assert_eq!(names("r#if::infrastructure_speech::ready();"), []);
+    }
+
+    // The list of what an opaque type captures looks like an import, and hides nothing after it.
+    #[test]
+    fn a_precise_capture_is_not_an_import() {
+        let source = "fn f() -> impl Copy + use<> { infrastructure_speech::g() }\n\
+             fn h<'a, T>() -> impl Copy + use<'a, T> { 1 }\nfn i() { domain::j(); }";
+        assert_eq!(
+            names(source),
+            [
+                (1, "infrastructure_speech".to_owned()),
+                (3, "domain".to_owned())
+            ]
+        );
     }
 
     #[test]
@@ -326,6 +360,16 @@ mod test_suite {
     }
 
     #[test]
+    fn a_forbidden_crate_in_a_condition_is_reported() {
+        let found = messages(
+            "application_layer",
+            "if ::infrastructure_speech::ready() {}",
+        );
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("crates/application_layer/src/lib.rs:1"));
+    }
+
+    #[test]
     fn crate_can_name_itself() {
         assert_eq!(messages("domain", "use domain::Rol;"), Vec::<String>::new());
     }
@@ -343,8 +387,8 @@ mod test_suite {
 
     #[test]
     fn lists_all_mentions() {
-        let spoken_text = "use infrastructure_speech::A;\nlet x = infrastructure_speech::b();\nuse application_layer::C;";
-        assert_eq!(messages("domain", spoken_text).len(), 3);
+        let code = "use infrastructure_speech::A;\nlet x = infrastructure_speech::b();\nuse application_layer::C;";
+        assert_eq!(messages("domain", code).len(), 3);
     }
 
     #[test]

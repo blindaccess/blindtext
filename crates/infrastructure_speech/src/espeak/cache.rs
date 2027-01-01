@@ -13,7 +13,7 @@ const SAMPLES_MAXIMUM: usize = 32_768;
 
 struct Input {
     operation_mode: ModeSynthesis,
-    spoken_text: [u8; TEXT_MAXIMUM],
+    text: [u8; TEXT_MAXIMUM],
     sequence_length: usize,
     samples: Vec<i16>,
 }
@@ -46,7 +46,7 @@ impl CacheEspeak {
         for _ in 0..ENTRIES {
             entries.push(Input {
                 operation_mode: ModeSynthesis::TextContent,
-                spoken_text: [0; TEXT_MAXIMUM],
+                text: [0; TEXT_MAXIMUM],
                 sequence_length: 0,
                 samples: reserve_samples()?,
             });
@@ -62,13 +62,13 @@ impl CacheEspeak {
     }
 
     pub(super) fn look_up(&self, order: &OrderText) -> Option<&[i16]> {
-        let spoken_text = eligible(order)?;
+        let text = eligible(order)?;
         self.entries
             .iter()
             .find(|input_entry| {
                 input_entry.operation_mode == order.operation_mode
-                    && input_entry.sequence_length == spoken_text.len()
-                    && &input_entry.spoken_text[..input_entry.sequence_length] == spoken_text
+                    && input_entry.sequence_length == text.len()
+                    && &input_entry.text[..input_entry.sequence_length] == text
             })
             .map(|input_entry| input_entry.samples.as_slice())
     }
@@ -81,7 +81,7 @@ impl CacheEspeak {
     }
 
     pub(super) fn store_value(&mut self, order: &OrderText) {
-        let Some(spoken_text) = eligible(order) else {
+        let Some(text) = eligible(order) else {
             return;
         };
         if self.capture.over_threshold
@@ -95,8 +95,8 @@ impl CacheEspeak {
         }
         let input_entry = &mut self.entries[self.following];
         input_entry.operation_mode = order.operation_mode;
-        input_entry.spoken_text[..spoken_text.len()].copy_from_slice(spoken_text);
-        input_entry.sequence_length = spoken_text.len();
+        input_entry.text[..text.len()].copy_from_slice(text);
+        input_entry.sequence_length = text.len();
         std::mem::swap(&mut input_entry.samples, &mut self.capture.samples);
         self.following = (self.following + 1) % ENTRIES;
     }
@@ -121,14 +121,11 @@ fn eligible(order: &OrderText) -> Option<&[u8]> {
     if matches!(
         order.operation_mode,
         ModeSynthesis::Spelling(SpellingMode::Phonetic(_))
-    ) || !(1..=TEXT_MAXIMUM).contains(&order.spoken_text.sequence_length)
+    ) || !(1..=TEXT_MAXIMUM).contains(&order.text.sequence_length)
     {
         return None;
     }
-    order
-        .spoken_text
-        .bytes
-        .get(..order.spoken_text.sequence_length)
+    order.text.bytes.get(..order.text.sequence_length)
 }
 
 /// Orders for which the worker recovered PCM from the cache since its startup.
@@ -148,11 +145,11 @@ mod test_suite {
 
     use super::*;
 
-    fn order(spoken_text: &str) -> OrderText {
+    fn order(text: &str) -> OrderText {
         OrderText::new(
             1,
-            spoken_text,
-            CounterGeneration::new().current_item(),
+            text,
+            CounterGeneration::new().current(),
             ModeSynthesis::TextContent,
         )
         .unwrap()

@@ -82,32 +82,32 @@ impl DocumentDiscovery {
     }
 
     // Allow room for viewer controls around a nested document.
-    pub(super) fn new(file_path: &str, scope: DiscoveryScope) -> Option<Self> {
+    pub(super) fn new(path: &str, scope: DiscoveryScope) -> Option<Self> {
         let node_limit = match scope {
             DiscoveryScope::Document => MAXIMUM_DOCUMENT_NODES,
             DiscoveryScope::DocumentWithFrames => MAXIMUM_FRAME_NODES,
         };
-        Self::with_priority(file_path, scope, node_limit, DiscoveryPriority::Interactive)
+        Self::with_priority(path, scope, node_limit, DiscoveryPriority::Interactive)
     }
 
     // Allow the background traversal to use the mirror's available slots.
     pub(in super::super) fn background(
-        file_path: &str,
+        path: &str,
         scope: DiscoveryScope,
         node_limit: usize,
     ) -> Option<Self> {
-        Self::with_priority(file_path, scope, node_limit, DiscoveryPriority::Background)
+        Self::with_priority(path, scope, node_limit, DiscoveryPriority::Background)
     }
 
     // Start traversal with limits appropriate to the consumer.
     fn with_priority(
-        file_path: &str,
+        path: &str,
         scope: DiscoveryScope,
         node_limit: usize,
         priority: DiscoveryPriority,
     ) -> Option<Self> {
         let mut root = Path::new();
-        root.write_str(file_path).ok()?;
+        root.write_str(path).ok()?;
         if root.trimmed() {
             return None;
         }
@@ -117,7 +117,7 @@ impl DocumentDiscovery {
         };
         Some(Self {
             pending: VecDeque::from([root]),
-            seen: HashSet::from([file_path.into()]),
+            seen: HashSet::from([path.into()]),
             paths: Vec::new(),
             children: RequestIndividual::new(),
             children_revision: None,

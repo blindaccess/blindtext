@@ -7,10 +7,11 @@
 
 use std::time::{Duration, Instant};
 
-use accessible_mirror::Question;
+use accessible_mirror::{Mirror, Question};
 use domain::TextFixed;
+use infrastructure_dbus::{EndRequest, ErrorCable, MessageText};
 
-use crate::batch::Query;
+use crate::batch::{Query, apply_response};
 use crate::session::BatchInFlight;
 
 use super::super::{OBJECTS_PER_ROUND, connections::DirectConnectionId};
@@ -102,14 +103,14 @@ impl BatchFocus {
     pub(super) fn restart_service(
         &mut self,
         bus: &str,
-        file_path: &str,
+        path: &str,
         startup_state: Instant,
         deadline: Duration,
     ) {
         self.bus.clear();
         // The fixed buffers never return an error.
         let _ = std::fmt::Write::write_str(&mut self.bus, bus);
-        self.continue_from(bus, file_path);
+        self.continue_from(bus, path);
         self.startup_state = startup_state;
         self.deadline = deadline;
         self.upper_bound = startup_state.checked_add(deadline).unwrap_or(startup_state);
@@ -128,11 +129,61 @@ impl BatchFocus {
     }
 
     // Put the object from which the next round asks.
-    pub(super) fn continue_from(&mut self, bus: &str, file_path: &str) {
+    pub(super) fn continue_from(&mut self, bus: &str, path: &str) {
         self.current_bus.clear();
         self.current_path.clear();
         // The fixed buffers never return an error.
         let _ = std::fmt::Write::write_str(&mut self.current_bus, bus);
-        let _ = std::fmt::Write::write_str(&mut self.current_path, file_path);
+        let _ = std::fmt::Write::write_str(&mut self.current_path, path);
+    }
+}
+
+/// What is needed to apply a round's replies to the mirror.
+pub(super) struct DestinationRound<'a, 'e> {
+    pub(super) tasks: &'a [Task],
+    pub(super) destinations: &'a [(usize, Query)],
+    pub(super) question: Question,
+    pub(super) mirror: &'e mut Mirror,
+    pub(super) draft: &'e mut Vec<u8>,
+    /// How many replies brought no data.
+    pub(super) rejected: &'e mut usize,
+}
+
+impl DestinationRound<'_, '_> {
+    /// Applies to the mirror the reply of a request in the round.
+    pub(super) fn apply(
+        &mut self,
+        item_position: usize,
+        end_point: EndRequest,
+        correspondence: &Result<MessageText<'_>, ErrorCable>,
+    ) {
+        let is_useful = self.keep(item_position, end_point, correspondence);
+        *self.rejected += usize::from(!is_useful);
+    }
+
+    // Keep the data of a reply, and tell whether it brought any.
+    fn keep(
+        &mut self,
+        item_position: usize,
+        end_point: EndRequest,
+        correspondence: &Result<MessageText<'_>, ErrorCable>,
+    ) -> bool {
+        let (Some((item_index, search_query)), EndRequest::Response, Ok(correspondence)) = (
+            self.destinations.get(item_position),
+            end_point,
+            correspondence,
+        ) else {
+            return false;
+        };
+        let Some(task) = self.tasks.get(*item_index) else {
+            return false;
+        };
+        // A malformed reply leaves the data stale, and the batch continues.
+        self.mirror
+            .edit(task.bus(), task.path())
+            .is_ok_and(|editor| {
+                let mut editor = editor.of_question(self.question);
+                apply_response(*search_query, correspondence, &mut editor, self.draft).is_ok()
+            })
     }
 }

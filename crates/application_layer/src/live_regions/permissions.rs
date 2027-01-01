@@ -148,9 +148,9 @@ mod test_suite {
     // again, and never from one inside a password.
     #[test]
     fn a_doubt_around_an_object_is_asked_first() {
-        let object = |file_path| ReferenceObject {
+        let object = |path| ReferenceObject {
             sender: SENDER,
-            path: file_path,
+            path,
         };
         for property in ["accessible-role", "accessible-parent"] {
             let mut mirror = web_page(SENDER, "/page", &["/box", "/text"]);

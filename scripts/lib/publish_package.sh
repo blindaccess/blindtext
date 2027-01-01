@@ -9,7 +9,7 @@ is_taken() {
 publish_package() { # STAGING NAME OUTPUT
   # A move to a folder would leave the archive inside it.
   if [ -d "$3/$2.tar.gz" ]; then
-    echo "error: $3/$2.tar.gz es una carpeta; no se publicó el paquete" >&2
+    echo "error: $3/$2.tar.gz is a folder; the package was not published" >&2
     return 1
   fi
   # Two publications at once would mix the folder of one with the archive of the other.
@@ -20,7 +20,7 @@ publish_package() { # STAGING NAME OUTPUT
   if is_taken "$3/$2"; then
     is_unpacked_archive "$1" "$2" "$3" || package_is_intact=0
     mv -- "$3/$2" "$1/previous" || {
-      echo "error: no se pudo publicar el paquete; quedó el anterior" >&2
+      echo "error: the package could not be published; the previous one stays" >&2
       return 1
     }
   fi
@@ -38,11 +38,11 @@ publish_package() { # STAGING NAME OUTPUT
   fi
   # What could not be taken away again is not mixed with the package from before.
   if is_taken "$3/$2"; then
-    echo "error: no se pudo publicar el paquete; el nuevo quedó sin su archivo" >&2
+    echo "error: the package could not be published; the new one has no archive" >&2
   elif ! is_taken "$1/previous" || mv -- "$1/previous" "$3/$2"; then
-    echo "error: no se pudo publicar el paquete; quedó el anterior" >&2
+    echo "error: the package could not be published; the previous one stays" >&2
   else
-    echo "error: no se pudo publicar el paquete" >&2
+    echo "error: the package could not be published" >&2
   fi
   return 1
 }
@@ -67,13 +67,13 @@ is_unpacked_archive() { # STAGING NAME OUTPUT
 keep_changed_folder() { # FOLDER PLACE
   number=1
   while is_taken "$2.$number"; do number=$((number + 1)); done
-  mv -- "$1" "$2.$number" && echo "aviso: la carpeta anterior tenía cambios; quedó en $2.$number" >&2
+  mv -- "$1" "$2.$number" && echo "notice: the previous folder had changes; it is in $2.$number" >&2
 }
 
 # Remove what was prepared, unless it has the only copy of the package that was there.
 discard_staging() { # STAGING
   if is_taken "$1/previous"; then
-    echo "error: el paquete anterior quedó en $1/previous" >&2
+    echo "error: the previous package is in $1/previous" >&2
   else
     rm -rf -- "$1"
   fi

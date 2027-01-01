@@ -6,6 +6,8 @@ use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::cleaner::clean_up;
+use crate::lexicon::{Element, tokenize};
 use crate::model::NodeCrate;
 
 /// a source code file read from disk.
@@ -185,25 +187,48 @@ fn traverse_beside_manifest(
     directory: &Path,
     located_state: &mut Vec<PathBuf>,
 ) -> Result<(), ErrorSources> {
-    let entries = fs::read_dir(directory).map_err(|cause| error_of(directory, &cause))?;
-    for input_entry in entries {
-        let input_entry = input_entry.map_err(|cause| error_of(directory, &cause))?;
-        read_beside(&input_entry, located_state)?;
+    let entries = entries_of(directory)?;
+    let declared = read_files_beside(&entries, located_state)?;
+    for entry in &entries {
+        if holds_modules(entry, &declared) && kind_of(entry)?.is_dir() {
+            traverse(&entry.path(), located_state)?;
+        }
     }
     Ok(())
 }
 
-// Read a file next to the manifest, or a folder that holds modules.
-fn read_beside(entry: &fs::DirEntry, found: &mut Vec<PathBuf>) -> Result<(), ErrorSources> {
-    let file_path = entry.path();
-    let is_module_folder =
-        file_path.with_extension("rs").is_file() || file_path.join("mod.rs").is_file();
-    if is_rust(&file_path) && kind_of(entry)?.is_file() {
-        found.push(file_path);
-    } else if is_module_folder && kind_of(entry)?.is_dir() {
-        traverse(&file_path, found)?;
+/// adds the files next to the manifest, and gives the names of the modules that they declare.
+fn read_files_beside(
+    entries: &[fs::DirEntry],
+    found: &mut Vec<PathBuf>,
+) -> Result<BTreeSet<String>, ErrorSources> {
+    let mut declared = BTreeSet::new();
+    for entry in entries {
+        let file_path = entry.path();
+        if is_rust(&file_path) && kind_of(entry)?.is_file() {
+            declared.extend(declared_modules(&file_path)?);
+            found.push(file_path);
+        }
     }
-    Ok(())
+    Ok(declared)
+}
+
+/// whether the modules of a file next to the manifest may be in this entry, if it is a folder.
+fn holds_modules(entry: &fs::DirEntry, declared: &BTreeSet<String>) -> bool {
+    let path = entry.path();
+    let is_declared = declared.contains(entry.file_name().to_string_lossy().as_ref());
+    !is_rust(&path) && (is_declared || path.with_extension("rs").is_file())
+}
+
+/// the names of the modules that a file declares, with their body in it or in another file.
+fn declared_modules(file_path: &Path) -> Result<Vec<String>, ErrorSources> {
+    let text = fs::read_to_string(file_path).map_err(|cause| error_of(file_path, &cause))?;
+    let tokens = tokenize(&clean_up(&text));
+    let names = tokens.windows(2).filter_map(|pair| match &pair[1].element {
+        Element::Word(name) if pair[0].is_keyword("mod") => Some(name.clone()),
+        _ => None,
+    });
+    Ok(names.collect())
 }
 
 /// reads the `.rs` files of `src/`, `tests/`, `benches/`, `examples/` and the `build.rs` of a

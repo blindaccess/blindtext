@@ -21,10 +21,10 @@ pub struct Token {
 }
 
 impl Token {
-    /// `true` if it is exactly the word `spoken_text`.
+    /// `true` if it is exactly the word `word`.
     #[must_use]
-    pub fn is_word(&self, spoken_text: &str) -> bool {
-        matches!(&self.element, Element::Word(lexical_item) if lexical_item == spoken_text)
+    pub fn is_word(&self, word: &str) -> bool {
+        matches!(&self.element, Element::Word(lexical_item) if lexical_item == word)
     }
 
     /// `true` if it is exactly that keyword, and not a raw identifier spelled like it.
@@ -64,13 +64,13 @@ pub fn tokenize(code_clean: &str) -> Vec<Token> {
     let mut text_line = 1_usize;
     let mut i = 0;
     while i < c.len() {
-        let current_item = c[i];
-        if current_item == '\n' {
+        let character = c[i];
+        if character == '\n' {
             text_line += 1;
             i += 1;
-        } else if current_item.is_whitespace() {
+        } else if character.is_whitespace() {
             i += 1;
-        } else if is_of_word(current_item) {
+        } else if is_of_word(character) {
             let prefix = raw_prefix(&c[i..]);
             i += prefix;
             let startup_state = i;
@@ -82,7 +82,7 @@ pub fn tokenize(code_clean: &str) -> Vec<Token> {
                 text_line,
                 is_raw: prefix > 0,
             });
-        } else if current_item == ':' && c.get(i + 1) == Some(&':') {
+        } else if character == ':' && c.get(i + 1) == Some(&':') {
             tokens.push(Token {
                 element: Element::TwoPoints,
                 text_line,
@@ -91,7 +91,7 @@ pub fn tokenize(code_clean: &str) -> Vec<Token> {
             i += 2;
         } else {
             tokens.push(Token {
-                element: Element::Symbol(current_item),
+                element: Element::Symbol(character),
                 text_line,
                 is_raw: false,
             });
@@ -105,9 +105,9 @@ pub fn tokenize(code_clean: &str) -> Vec<Token> {
 mod test_suite {
     use super::*;
 
-    fn lexical_item(spoken_text: &str, text_line: usize) -> Token {
+    fn lexical_item(word: &str, text_line: usize) -> Token {
         Token {
-            element: Element::Word(spoken_text.to_owned()),
+            element: Element::Word(word.to_owned()),
             text_line,
             is_raw: false,
         }

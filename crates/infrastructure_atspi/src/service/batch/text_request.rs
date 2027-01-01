@@ -154,16 +154,11 @@ impl TextQueries for ServiceMirror {
         &mut self,
         request: &mut RequestText,
         bus: &str,
-        file_path: &str,
+        path: &str,
         offset: i32,
         granularity: TextGranularity,
     ) -> Result<(), QueryRefusal> {
-        self.start_request_text(
-            request,
-            bus,
-            file_path,
-            QueryText::Fragment(offset, granularity),
-        )
+        self.start_request_text(request, bus, path, QueryText::Fragment(offset, granularity))
     }
 
     fn start_text_at_caret(
@@ -180,10 +175,10 @@ impl TextQueries for ServiceMirror {
         &mut self,
         request: &mut RequestText,
         bus: &str,
-        file_path: &str,
+        path: &str,
         offset: i32,
     ) -> Result<(), QueryRefusal> {
-        self.start_request_text(request, bus, file_path, QueryText::CharacterLiteral(offset))
+        self.start_request_text(request, bus, path, QueryText::CharacterLiteral(offset))
     }
 
     fn start_text_range(
@@ -253,7 +248,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestText,
         bus: &str,
-        file_path: &str,
+        path: &str,
         search_query: QueryText,
     ) -> Result<(), QueryRefusal> {
         if self.mirror.application_layer(bus).is_none() {
@@ -266,9 +261,9 @@ impl ServiceMirror {
             crate::session::ErrorSession::WithoutResponse(EndRequest::ClosedState),
         )?;
         request.search_query = search_query;
-        send(session, request, bus, file_path)?;
+        send(session, request, bus, path)?;
         request.straight = straight;
-        request.source = self.mirror.id_of(bus, file_path);
+        request.source = self.mirror.id_of(bus, path);
         Ok(())
     }
 
@@ -346,7 +341,7 @@ fn send(
     let (interface, member, call_arguments) = request.search_query.call();
     let requests = [RequestBatch {
         destination: Some(bus),
-        file_path: path.as_bytes(),
+        path: path.as_bytes(),
         interface,
         member,
         call_arguments,

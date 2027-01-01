@@ -52,7 +52,7 @@ pub struct EventInputRaw {
     /// Code within the type, not translated to keys or symbols.
     pub source_code: u16,
     /// Signed 32-bit value received from the device.
-    pub input_value: i32,
+    pub value: i32,
 }
 
 /// Failure of a raw event read.
@@ -251,8 +251,8 @@ impl DeviceInput {
         if !remainder.is_empty() {
             return Err(ErrorReadingInput::ReadingIncomplete { bytes: read_values });
         }
-        for (output_result, input_event) in destination.iter_mut().zip(events) {
-            *output_result = decode_event(input_event);
+        for (output_result, raw_event) in destination.iter_mut().zip(events) {
+            *output_result = decode_event(raw_event);
         }
         Ok(events.len())
     }
@@ -297,7 +297,7 @@ fn decode_event(bytes: &[u8; BYTES_EVENT]) -> EventInputRaw {
         ]),
         value_type: u16::from_ne_bytes([bytes[16], bytes[17]]),
         source_code: u16::from_ne_bytes([bytes[18], bytes[19]]),
-        input_value: i32::from_ne_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
+        value: i32::from_ne_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
     }
 }
 
@@ -389,13 +389,13 @@ mod test_suite {
         ))
     }
 
-    fn bundle_files(input_event: EventInputRaw) -> [u8; BYTES_EVENT] {
+    fn bundle_files(event: EventInputRaw) -> [u8; BYTES_EVENT] {
         let mut bytes = [0_u8; BYTES_EVENT];
-        bytes[0..8].copy_from_slice(&input_event.seconds.to_ne_bytes());
-        bytes[8..16].copy_from_slice(&input_event.microseconds.to_ne_bytes());
-        bytes[16..18].copy_from_slice(&input_event.value_type.to_ne_bytes());
-        bytes[18..20].copy_from_slice(&input_event.source_code.to_ne_bytes());
-        bytes[20..24].copy_from_slice(&input_event.input_value.to_ne_bytes());
+        bytes[0..8].copy_from_slice(&event.seconds.to_ne_bytes());
+        bytes[8..16].copy_from_slice(&event.microseconds.to_ne_bytes());
+        bytes[16..18].copy_from_slice(&event.value_type.to_ne_bytes());
+        bytes[18..20].copy_from_slice(&event.source_code.to_ne_bytes());
+        bytes[20..24].copy_from_slice(&event.value.to_ne_bytes());
         bytes
     }
 
@@ -407,21 +407,21 @@ mod test_suite {
                 microseconds: 0x1112_1314_1516_1718,
                 value_type: 0x2122,
                 source_code: 0x3132,
-                input_value: 0x4142_4344,
+                value: 0x4142_4344,
             },
             EventInputRaw {
                 seconds: i64::MIN,
                 microseconds: i64::MAX,
                 value_type: u16::MAX,
                 source_code: u16::MAX,
-                input_value: i32::MIN,
+                value: i32::MIN,
             },
             EventInputRaw {
                 seconds: i64::MAX,
                 microseconds: -2_000_000,
                 value_type: 1,
                 source_code: 30,
-                input_value: i32::MAX,
+                value: i32::MAX,
             },
         ] {
             assert_eq!(decode_event(&bundle_files(anticipated)), anticipated);
@@ -437,26 +437,26 @@ mod test_suite {
                 microseconds: 999_999,
                 value_type: 0,
                 source_code: 3, // EV_SYN / SYN_DROPPED: it is kept, not absorbed.
-                input_value: -1,
+                value: -1,
             },
             EventInputRaw {
                 seconds: 12,
                 microseconds: 1_000_001,
                 value_type: u16::MAX,
                 source_code: u16::MAX,
-                input_value: i32::MIN,
+                value: i32::MIN,
             },
             EventInputRaw {
                 seconds: 12,
                 microseconds: 321,
                 value_type: 1,
                 source_code: 30,
-                input_value: 2,
+                value: 2,
             },
             EventInputRaw::default(), // SYN_REPORT is delivered too.
         ];
-        for input_event in events {
-            producer.write_all(&bundle_files(input_event))?;
+        for event in events {
+            producer.write_all(&bundle_files(event))?;
         }
         let mut destination = [EventInputRaw::default(); 3];
         assert_eq!(device.read_from(&mut destination), Ok(3));
@@ -471,20 +471,20 @@ mod test_suite {
     #[test]
     fn empty_destination_preserves_absent_vs_end() -> std::io::Result<()> {
         let (mut device, mut producer) = pair_reading()?;
-        let input_event = EventInputRaw {
-            input_value: -39,
+        let event = EventInputRaw {
+            value: -39,
             ..EventInputRaw::default()
         };
-        producer.write_all(&bundle_files(input_event))?;
+        producer.write_all(&bundle_files(event))?;
         assert_eq!(device.read_from(&mut []), Ok(0));
         let mut destination = [EventInputRaw::default(); 1];
         assert_eq!(device.read_from(&mut destination), Ok(1));
-        assert_eq!(destination[0], input_event);
+        assert_eq!(destination[0], event);
         assert_eq!(
             device.read_from(&mut destination),
             Err(ErrorReadingInput::Platform(Errno::AGAIN))
         );
-        assert_eq!(destination[0], input_event);
+        assert_eq!(destination[0], event);
         assert_eq!(device.read_from(&mut []), Ok(0));
         drop(producer);
         assert_eq!(device.read_from(&mut []), Ok(0));
@@ -492,7 +492,7 @@ mod test_suite {
             device.read_from(&mut destination),
             Err(ErrorReadingInput::End)
         );
-        assert_eq!(destination[0], input_event);
+        assert_eq!(destination[0], event);
         Ok(())
     }
 
@@ -500,7 +500,7 @@ mod test_suite {
     fn partial_read_does_not_deliver_prefix_or_modify_output() -> std::io::Result<()> {
         let sentinel = EventInputRaw {
             seconds: -123,
-            input_value: 789,
+            value: 789,
             ..EventInputRaw::default()
         };
         for quantity in (1..BYTES_EVENT).chain([25, 47]) {
@@ -519,26 +519,23 @@ mod test_suite {
     #[test]
     fn bounded_batch_does_not_consume_events_past_64() -> std::io::Result<()> {
         let (mut device, mut producer) = pair_reading()?;
-        let input_event = EventInputRaw {
+        let event = EventInputRaw {
             value_type: 1,
             source_code: 20,
-            input_value: 1,
+            value: 1,
             ..EventInputRaw::default()
         };
         let mut bytes = [0_u8; BYTES_EVENT * (MAX_EVENTS_INPUT + 1)];
         for item_position in bytes.as_chunks_mut::<BYTES_EVENT>().0 {
-            item_position.copy_from_slice(&bundle_files(input_event));
+            item_position.copy_from_slice(&bundle_files(event));
         }
         producer.write_all(&bytes)?;
         let mut destination = [EventInputRaw::default(); MAX_EVENTS_INPUT + 1];
         assert_eq!(device.read_from(&mut destination), Ok(MAX_EVENTS_INPUT));
-        assert_eq!(
-            destination[..MAX_EVENTS_INPUT],
-            [input_event; MAX_EVENTS_INPUT]
-        );
+        assert_eq!(destination[..MAX_EVENTS_INPUT], [event; MAX_EVENTS_INPUT]);
         assert_eq!(destination[MAX_EVENTS_INPUT], EventInputRaw::default());
         assert_eq!(device.read_from(&mut destination), Ok(1));
-        assert_eq!(destination[0], input_event);
+        assert_eq!(destination[0], event);
         Ok(())
     }
 

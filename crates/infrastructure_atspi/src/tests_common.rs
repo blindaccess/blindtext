@@ -8,16 +8,20 @@ pub(crate) mod private_bus;
 #[path = "../tests/common/fake_peer.rs"]
 pub(crate) mod fake_peer;
 
+#[cfg(target_os = "linux")]
+#[path = "../../infrastructure_dbus/tests/common/address.rs"]
+pub(crate) mod address;
+
 use infrastructure_dbus::{
     DataFields, DirectoryPath, MethodSignature, OrderBytes, StringValue, TypeUnique, WriterMessage,
 };
 
-fn file_path(spoken_text: &str) -> DirectoryPath<'_> {
-    DirectoryPath::new(spoken_text.as_bytes()).unwrap()
+fn object_path(path: &str) -> DirectoryPath<'_> {
+    DirectoryPath::new(path.as_bytes()).unwrap()
 }
 
 /// event `siiva{sv}`, with its class and its type, its application and its object; with `child` the value is a reference `(so)`, without it an integer.
-pub(crate) fn input_event(
+pub(crate) fn event_bytes(
     [class_kind, value_type]: [&str; 2],
     [sender, accessible_object]: [&str; 2],
     detail: &str,
@@ -29,7 +33,7 @@ pub(crate) fn input_event(
     let data_fields = DataFields {
         sender: Some(StringValue::of_text(sender)),
         ..DataFields::event_signal(
-            file_path(accessible_object),
+            object_path(accessible_object),
             &interface,
             value_type,
             MethodSignature::new(b"siiva{sv}").unwrap(),
@@ -47,7 +51,7 @@ pub(crate) fn input_event(
             .unwrap();
         message_body.open_structure().unwrap();
         message_body.write_string(bus).unwrap();
-        message_body.write_path(file_path(path_child)).unwrap();
+        message_body.write_path(object_path(path_child)).unwrap();
         message_body.close_structure();
     } else {
         message_body
@@ -69,7 +73,7 @@ pub(crate) fn socket_available(sender: &str, bus: &str) -> Vec<u8> {
     let data_fields = DataFields {
         sender: Some(StringValue::of_text(sender)),
         ..DataFields::event_signal(
-            file_path("/org/a11y/atspi/accessible/root"),
+            object_path("/org/a11y/atspi/accessible/root"),
             "org.a11y.atspi.Socket",
             "Available",
             MethodSignature::new(b"(so)").unwrap(),
@@ -81,7 +85,7 @@ pub(crate) fn socket_available(sender: &str, bus: &str) -> Vec<u8> {
     message_body.open_structure().unwrap();
     message_body.write_string(bus).unwrap();
     message_body
-        .write_path(file_path("/org/a11y/atspi/accessible/root"))
+        .write_path(object_path("/org/a11y/atspi/accessible/root"))
         .unwrap();
     message_body.close_structure();
     correspondence.complete().unwrap().to_vec()
@@ -93,7 +97,7 @@ pub(crate) fn owner_changed(object_name: &str, former: &str, new_item: &str) -> 
     let data_fields = DataFields {
         sender: Some(StringValue::of_text("org.freedesktop.DBus")),
         ..DataFields::event_signal(
-            file_path("/org/freedesktop/DBus"),
+            object_path("/org/freedesktop/DBus"),
             "org.freedesktop.DBus",
             "NameOwnerChanged",
             MethodSignature::new(b"sss").unwrap(),

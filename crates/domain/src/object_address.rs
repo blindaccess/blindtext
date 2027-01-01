@@ -69,9 +69,9 @@ mod test_suite {
     #[test]
     fn a_cut_reference_is_not_kept() {
         let path = "/long".repeat(60);
-        let reference = |file_path| ReferenceObject {
+        let reference = |path| ReferenceObject {
             sender: ":1.7",
-            path: file_path,
+            path,
         };
         assert!(ObjectAddress::from_reference(reference(&path)).is_none());
         let whole = ObjectAddress::from_reference(reference("/short")).unwrap();

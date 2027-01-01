@@ -7,7 +7,7 @@ use messages::{
     ContentKind, DictionaryEntry, NormalizationOptions, PronunciationDictionary, normalize,
 };
 
-fn spoken_text(input_entry: &str, options: NormalizationOptions<'_>) -> String {
+fn normalized(input_entry: &str, options: NormalizationOptions<'_>) -> String {
     let mut output_result = String::new();
     normalize(input_entry, options, &mut output_result).unwrap();
     output_result
@@ -24,7 +24,7 @@ fn celsius_degrees_reuse_unit_grammar() {
         ("1 °Cx", "uno °Cx"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -44,7 +44,7 @@ fn preserves_each_separator_between_six_symbols_and_three_spaces() {
         ("-2000000  g", "menos dos millones de  gramos"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated
         );
     }
@@ -53,7 +53,7 @@ fn preserves_each_separator_between_six_symbols_and_three_spaces() {
 #[test]
 fn preserves_edge_spaces_and_chained_pairs() {
     assert_eq!(
-        spoken_text("  21\u{a0}km  1 g\n", NormalizationOptions::default()),
+        normalized("  21\u{a0}km  1 g\n", NormalizationOptions::default()),
         "  veintiún\u{a0}kilómetros  un gramo\n"
     );
 }
@@ -71,7 +71,7 @@ fn adjacent_symbols_and_external_punctuation_preserve_navigation() {
         ("- 21 km", "- veintiún kilómetros"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated
         );
     }
@@ -80,7 +80,7 @@ fn adjacent_symbols_and_external_punctuation_preserve_navigation() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("(21 km).", options),
+        normalized("(21 km).", options),
         "paréntesis de apertura veintiún kilómetros paréntesis de cierre punto"
     );
 }
@@ -104,7 +104,7 @@ fn rejections_follow_normalization_for_both_tokens() {
         ("1\u{2009}kg", "uno\u{2009}kg"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated
         );
     }
@@ -113,15 +113,15 @@ fn rejections_follow_normalization_for_both_tokens() {
 #[test]
 fn accepts_signed_maximum_and_rejects_next_value() {
     for quantity in ["9223372036854775807", "-9223372036854775807"] {
-        let continuous = spoken_text(&format!("{quantity}kg"), NormalizationOptions::default());
+        let continuous = normalized(&format!("{quantity}kg"), NormalizationOptions::default());
         let spacing_interval =
-            spoken_text(&format!("{quantity} kg"), NormalizationOptions::default());
+            normalized(&format!("{quantity} kg"), NormalizationOptions::default());
         assert_eq!(spacing_interval, continuous);
         assert!(spacing_interval.ends_with(" kilogramos"));
         assert!(spacing_interval.contains("nueve trillones"));
     }
     assert_eq!(
-        spoken_text("9223372036854775808 kg", NormalizationOptions::default()),
+        normalized("9223372036854775808 kg", NormalizationOptions::default()),
         "9223372036854775808 kg"
     );
 }
@@ -129,11 +129,11 @@ fn accepts_signed_maximum_and_rejects_next_value() {
 #[test]
 fn nominal_unicode_context_and_dictionary_preserve_priorities() {
     assert_eq!(
-        spoken_text("21\u{a0}casa", NormalizationOptions::default()),
+        normalized("21\u{a0}casa", NormalizationOptions::default()),
         "veintiuna\u{a0}casa"
     );
     assert_eq!(
-        spoken_text("21\u{202f}informe", NormalizationOptions::default()),
+        normalized("21\u{202f}informe", NormalizationOptions::default()),
         "veintiún\u{202f}informe"
     );
     let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
@@ -145,7 +145,7 @@ fn nominal_unicode_context_and_dictionary_preserve_priorities() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("21\u{202f}kg", options),
+        normalized("21\u{202f}kg", options),
         "veintiuno\u{202f}símbolo propio"
     );
 }
@@ -182,12 +182,12 @@ fn dictionary_on_either_token_blocks_pairing() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("21 kg", options),
+        normalized("21 kg", options),
         "cantidad local símbolo global"
     );
-    assert_eq!(spoken_text("2 m", options), "cantidad global símbolo local");
-    assert_eq!(spoken_text("1 km,", options), "uno símbolo completo");
-    assert_eq!(spoken_text("1 cm", options), "un centímetro");
+    assert_eq!(normalized("2 m", options), "cantidad global símbolo local");
+    assert_eq!(normalized("1 km,", options), "uno símbolo completo");
+    assert_eq!(normalized("1 cm", options), "un centímetro");
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn digit_style_and_explicit_contexts_do_not_combine() {
         numbers: NumberStyle::Digits,
         ..Default::default()
     };
-    assert_eq!(spoken_text("21 kg", numerals), "dos uno kg");
+    assert_eq!(normalized("21 kg", numerals), "dos uno kg");
     for contents_value in [
         ContentKind::DirectoryPath,
         ContentKind::Mail,
@@ -206,10 +206,10 @@ fn digit_style_and_explicit_contexts_do_not_combine() {
             contents_value,
             ..Default::default()
         };
-        assert_eq!(spoken_text("21 kg", options), "21 kg");
+        assert_eq!(normalized("21 kg", options), "21 kg");
     }
     assert_eq!(
-        spoken_text("21kg 21 km", NormalizationOptions::default()),
+        normalized("21kg 21 km", NormalizationOptions::default()),
         "veintiún kilogramos veintiún kilómetros"
     );
 }
@@ -220,7 +220,7 @@ fn minimum_i64_keeps_ordinary_cardinal_without_expanding_units() {
     messages::write_cardinal(i64::MIN, &mut anticipated).unwrap();
     anticipated.push_str(" kg");
     assert_eq!(
-        spoken_text("-9223372036854775808 kg", NormalizationOptions::default()),
+        normalized("-9223372036854775808 kg", NormalizationOptions::default()),
         anticipated
     );
 }
@@ -233,7 +233,7 @@ fn spaced_decimals_preserve_separator() {
         ("-1,00\u{202f}m", "menos uno coma cero cero\u{202f}metro"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated
         );
     }

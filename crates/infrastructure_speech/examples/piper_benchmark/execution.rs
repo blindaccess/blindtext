@@ -149,7 +149,7 @@ fn parse_arguments(call_arguments: &[OsString]) -> Result<Arguments, &'static st
     let options = read_options(options)?;
     let repetitions = repetitions
         .to_str()
-        .and_then(|spoken_text| spoken_text.parse::<u8>().ok())
+        .and_then(|argument| argument.parse::<u8>().ok())
         .filter(|quantity| (1..=REPETITIONS_MAXIMUM).contains(quantity))
         .ok_or(USE)?;
     Ok(Arguments {
@@ -170,15 +170,15 @@ fn read_options(options: &[OsString]) -> Result<Options, &'static str> {
         [user_profile @ .., last_entry] if last_entry == "--no-busy-wait" => (user_profile, true),
         _ => (remainder, false),
     };
-    let spoken_text = match user_profile {
+    let argument = match user_profile {
         [] => PROFILE_READER,
-        [selection_option, input_value] if selection_option == "--profile" => {
-            input_value.to_str().ok_or(USE)?
+        [selection_option, profile] if selection_option == "--profile" => {
+            profile.to_str().ok_or(USE)?
         }
         _ => return Err(USE),
     };
     Ok(Options {
-        user_profile: read_profile(spoken_text).ok_or(USE)?,
+        user_profile: read_profile(argument).ok_or(USE)?,
         without_wait_active,
         idle,
         policy,
@@ -187,13 +187,13 @@ fn read_options(options: &[OsString]) -> Result<Options, &'static str> {
 
 /// The memory policy of the two graphs (map-ort). It goes at the end, after the others.
 fn read_policy(options: &[OsString]) -> Result<(PolicyMemoryOrt, &[OsString]), &'static str> {
-    let [remainder @ .., selection_option, input_value] = options else {
+    let [remainder @ .., selection_option, policy_name] = options else {
         return Ok((PolicyMemoryOrt::Normal, options));
     };
     if selection_option != "--policy" {
         return Ok((PolicyMemoryOrt::Normal, options));
     }
-    let policy = match input_value.to_str() {
+    let policy = match policy_name.to_str() {
         Some("normal") => PolicyMemoryOrt::Normal,
         Some("grandes") => PolicyMemoryOrt::PagesLarge,
         Some("bloqueada") => PolicyMemoryOrt::Blocked,
@@ -203,12 +203,12 @@ fn read_policy(options: &[OsString]) -> Result<(PolicyMemoryOrt, &[OsString]), &
     Ok((policy, remainder))
 }
 
-fn read_profile(spoken_text: &str) -> Option<ProfileMeasurement> {
+fn read_profile(argument: &str) -> Option<ProfileMeasurement> {
     // Four integers of up to three digits, between three commas.
-    if spoken_text.len() > 15 {
+    if argument.len() > 15 {
         return None;
     }
-    let parts: Vec<_> = spoken_text.split(',').collect();
+    let parts: Vec<_> = argument.split(',').collect();
     let [threads, ceiling, margin, duration] = parts.as_slice() else {
         return None;
     };
@@ -221,16 +221,16 @@ fn read_profile(spoken_text: &str) -> Option<ProfileMeasurement> {
     })
 }
 
-fn read_threads(spoken_text: &str) -> Option<NonZeroU8> {
-    let threads = u8::try_from(read_integer(spoken_text, THREADS_MAXIMUM)?).ok()?;
+fn read_threads(argument: &str) -> Option<NonZeroU8> {
+    let threads = u8::try_from(read_integer(argument, THREADS_MAXIMUM)?).ok()?;
     NonZeroU8::new(threads)
 }
 
-pub(super) fn read_integer(spoken_text: &str, greatest: usize) -> Option<usize> {
-    if spoken_text.len() > 3 || !spoken_text.bytes().all(|byte| byte.is_ascii_digit()) {
+pub(super) fn read_integer(argument: &str, greatest: usize) -> Option<usize> {
+    if argument.len() > 3 || !argument.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    spoken_text
+    argument
         .parse()
         .ok()
         .filter(|&quantity| quantity <= greatest)

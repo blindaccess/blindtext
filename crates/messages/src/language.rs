@@ -38,8 +38,8 @@ impl SessionLanguage {
 /// Accepts `es`, `es_AR.UTF-8`, `es_AR@euro`; `C`, `POSIX`, empty and unknown values do not request
 /// a language.
 #[must_use]
-pub fn of_value(input_value: &str) -> Option<SessionLanguage> {
-    let trimmed = input_value.trim();
+pub fn of_value(locale: &str) -> Option<SessionLanguage> {
+    let trimmed = locale.trim();
     if trimmed.is_empty() || trimmed == "C" || trimmed == "POSIX" {
         return None;
     }
@@ -89,8 +89,8 @@ mod test_suite {
 
     #[test]
     fn unspecified_language_is_not_changed() {
-        for input_value in ["", "C", "POSIX", "fr_FR.UTF-8", "de_DE.UTF-8", "esperanto"] {
-            assert_eq!(of_value(input_value), None, "{input_value}");
+        for locale in ["", "C", "POSIX", "fr_FR.UTF-8", "de_DE.UTF-8", "esperanto"] {
+            assert_eq!(of_value(locale), None, "{locale}");
         }
     }
 

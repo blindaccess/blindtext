@@ -84,16 +84,11 @@ impl<'a> Writer<'a> {
     }
 
     /// escribe length, text and nul.
-    pub(crate) fn write_text_with_long_u32(
-        &mut self,
-        spoken_text: &[u8],
-    ) -> Result<(), ErrorCable> {
-        let length =
-            u32::try_from(spoken_text.len()).map_err(|_| ErrorCable::MessageTooMuchLong {
-                length: spoken_text.len(),
-            })?;
+    pub(crate) fn write_text_with_long_u32(&mut self, text: &[u8]) -> Result<(), ErrorCable> {
+        let length = u32::try_from(text.len())
+            .map_err(|_| ErrorCable::MessageTooMuchLong { length: text.len() })?;
         self.write_number(length)?;
-        self.emit_bytes(spoken_text)?;
+        self.emit_bytes(text)?;
         self.write_byte(0)
     }
 
@@ -127,9 +122,9 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    fn write_number<T: Number>(&mut self, input_value: T) -> Result<(), ErrorCable> {
+    fn write_number<T: Number>(&mut self, number: T) -> Result<(), ErrorCable> {
         self.line_up(T::ALIGNMENT)?;
-        self.emit_bytes(input_value.a_bytes(self.order).as_ref())
+        self.emit_bytes(number.a_bytes(self.order).as_ref())
     }
 
     fn book(&mut self, length: usize) -> Result<&mut [u8], ErrorCable> {
@@ -212,8 +207,8 @@ mod test_suite {
         output_writer.write_byte(1).unwrap();
         assert!(output_writer.line_up(Alignment::Eight).is_err());
     }
-    fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-        TypeUnique::new(spoken_text.as_bytes()).unwrap()
+    fn value_type(signature: &str) -> TypeUnique<'_> {
+        TypeUnique::new(signature.as_bytes()).unwrap()
     }
 
     #[test]
@@ -273,9 +268,9 @@ mod test_suite {
         let mut buffer_data = [0_u8; 32];
         let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         let listing = output_writer.open_list(value_type("(y)")).unwrap();
-        for input_value in [1, 2] {
+        for byte in [1, 2] {
             output_writer.open_structure().unwrap();
-            output_writer.write_byte(input_value).unwrap();
+            output_writer.write_byte(byte).unwrap();
             output_writer.close_structure();
         }
         output_writer.close_list(listing).unwrap();

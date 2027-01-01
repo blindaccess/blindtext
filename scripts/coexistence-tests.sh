@@ -1,8 +1,8 @@
 #!/bin/sh
 # Real tests of coexistence with another reader on the keyboard monitor (f08.002).
 #
-# uso: scripts/coexistence-tests.sh [--ayuda] [--escenario suelta|orca-aparece]
-#          [--binario RUTA] [--salida PREFIJO]
+# usage: scripts/coexistence-tests.sh [--ayuda] [--escenario suelta|orca-aparece]
+#          [--binario PATH] [--salida PREFIX]
 #
 # Runs in an isolated session (its own session bus, PipeWire with a null sink, and headless
 # gnome-shell). `suelta`: a stand-in process holds org.gnome.Orca.KeyboardMonitor and then releases
@@ -11,8 +11,8 @@
 # blindtext holds the keyboard and then a process appears with Orca's service name; blindtext must
 # yield and release the name.
 #
-# Leaves the sink audio in PREFIJO.pcm to correlate the phrases with scripts/correlate-phrase.py,
-# and the detail in PREFIJO.log.
+# Leaves the sink audio in PREFIX.pcm to correlate the phrases with scripts/correlate-phrase.py,
+# and the detail in PREFIX.log.
 
 set -u
 
@@ -26,12 +26,12 @@ internal=0
 
 usage_text() {
   cat <<'EOF'
-uso: scripts/coexistence-tests.sh [--ayuda] [--escenario suelta|orca-aparece]
-         [--binario RUTA] [--salida PREFIJO]
+usage: scripts/coexistence-tests.sh [--ayuda] [--escenario suelta|orca-aparece]
+         [--binario PATH] [--salida PREFIX]
 
-`--escenario suelta` (por omisión): otro lector tiene el monitor de teclado y lo suelta; blindtext
-tiene que tomarlo y decir «Lector activo.». `--escenario orca-aparece`: blindtext tiene el teclado y
-aparece el servicio de Orca; blindtext tiene que ceder y liberar el nombre.
+`--escenario suelta` (default): another reader has the keyboard monitor and releases it; blindtext
+has to take it and say «Lector activo.». `--escenario orca-aparece`: blindtext has the keyboard and
+the service of Orca appears; blindtext has to yield and release the name.
 EOF
 }
 
@@ -42,13 +42,13 @@ while [ "$#" -gt 0 ]; do
     --escenario) scenario=$2; shift 2 ;;
     --binario) binary=$2; shift 2 ;;
     --salida) output_result=$2; shift 2 ;;
-    *) session_error "argumento desconocido: $1" ;;
+    *) session_error "unknown argument: $1" ;;
   esac
 done
 
 case "$scenario" in
   suelta | orca-aparece) ;;
-  *) session_error "escenario inválido: use suelta u orca-aparece" ;;
+  *) session_error "invalid scenario: use suelta or orca-aparece" ;;
 esac
 
 if [ "$internal" -eq 0 ]; then
@@ -81,7 +81,7 @@ wait_file() { # wait_file ARCHIVO PATRON DECIMAS
   done
 }
 
-[ -x "$binary" ] || session_error "no existe el binario: $binary"
+[ -x "$binary" ] || session_error "the program does not exist: $binary"
 registration=$output_result.log
 : >"$registration"
 
@@ -93,7 +93,7 @@ setsid wireplumber >"$XDG_RUNTIME_DIR/wireplumber.log" 2>&1 &
 groups="$groups $!"
 wait_period=0
 until pw-metadata -n default 2>/dev/null | grep -q 'default.audio.sink'; do
-  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber no fijó el sumidero por omisión" >&2; exit 1; }
+  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber did not set the default sink" >&2; exit 1; }
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
@@ -104,7 +104,7 @@ while [ ! -S "$XDG_RUNTIME_DIR/wayland-0" ] && [ "$wait_period" -lt 200 ]; do
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
-[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell no abrió wayland-0" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell did not open wayland-0" >&2; exit 1; }
 export WAYLAND_DISPLAY=wayland-0
 gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null
 sleep 6
@@ -126,13 +126,13 @@ setsid python3 "$directory_script/recording-sink.py" "$output_result.bloques" \
 recorder=$!
 groups="$groups $recorder"
 wait_file "$XDG_RUNTIME_DIR/grabador.out" '^listo' 150 || {
-  echo "error: el grabador no recibió audio del sumidero" >&2
+  echo "error: the recorder got no audio from the sink" >&2
   cat "$XDG_RUNTIME_DIR/grabador.err" >&2
   exit 1
 }
 
 owner_pid=
-claim() { # reclamar NOMBRE [ESPERA_MS]
+claim() { # claim NAME [WAIT_MS]
   setsid python3 "$directory_script/fork-name.py" "$1" ${2:+"$2"} \
     >"$XDG_RUNTIME_DIR/tenedor.log" 2>&1 &
   owner_pid=$!
@@ -145,33 +145,33 @@ case "$scenario" in
   suelta)
     claim org.gnome.Orca.KeyboardMonitor
     wait_file "$XDG_RUNTIME_DIR/tenedor.log" '^reclamado:.* 1$' 100 || {
-      echo "error: el tenedor no reclamó el monitor" >&2
+      echo "error: the holder did not claim the monitor" >&2
       exit 1
     }
-    echo "con tenedor: $(account_owner)" | tee -a "$registration"
+    echo "with the holder: $(account_owner)" | tee -a "$registration"
     started_ns=$(python3 -c 'import time; print(time.monotonic_ns())')
     setsid "$binary" >"$output_result.lector" 2>&1 &
     screen_reader=$!
     groups="$groups $screen_reader"
     # the notice has time to end, and then there is silence
     sleep 11
-    kill -0 "$screen_reader" 2>/dev/null || { echo "error: el lector murió antes de tiempo" >&2; exit 1; }
-    echo "blindtext corriendo: $(account_owner)" | tee -a "$registration"
+    kill -0 "$screen_reader" 2>/dev/null || { echo "error: the reader died too early" >&2; exit 1; }
+    echo "blindtext running: $(account_owner)" | tee -a "$registration"
     released_ns=$(python3 -c 'import time; print(time.monotonic_ns())')
     kill -TERM "$owner_pid" 2>/dev/null
     wait "$owner_pid" 2>/dev/null
     sleep 5
-    tras=$(account_owner)
-    echo "tras soltar: $tras" | tee -a "$registration"
+    after=$(account_owner)
+    echo "after releasing: $after" | tee -a "$registration"
     case_reader=$(kill -0 "$screen_reader" 2>/dev/null && echo vivo || echo muerto)
-    echo "lector: $case_reader" | tee -a "$registration"
+    echo "reader: $case_reader" | tee -a "$registration"
     # The new owner is this reader, and it says so: a silent one would leave the user without help.
     owner=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
       --method org.freedesktop.DBus.GetConnectionUnixProcessID org.gnome.Orca.KeyboardMonitor 2>/dev/null |
       grep -oE '[0-9]+,' | tr -d ,)
     greeted=$(python3 "$directory_script/correlate-phrase.py" "$output_result.pcm" "Lector activo." \
       --desde-ns "$released_ns" --hasta-ns "$(python3 -c 'import time; print(time.monotonic_ns())')" --umbral 0.4)
-    echo "dueño: $owner de $screen_reader; saludo: $greeted" | tee -a "$registration"
+    echo "owner: $owner of $screen_reader; greeting: $greeted" | tee -a "$registration"
     case "$greeted" in
       inicio_ns=*) [ "$owner" = "$screen_reader" ] && [ "$case_reader" = vivo ] && outcome=ok ;;
     esac
@@ -185,20 +185,20 @@ case "$scenario" in
     wait_period=0
     while [ -z "$before" ] && [ "$wait_period" -lt 60 ]; do
       sleep 0.5
-      kill -0 "$screen_reader" 2>/dev/null || { echo "error: el lector murió al arrancar" >&2; exit 1; }
+      kill -0 "$screen_reader" 2>/dev/null || { echo "error: the reader died when it started" >&2; exit 1; }
       before=$(account_owner)
       wait_period=$((wait_period + 1))
     done
-    echo "blindtext solo: $before" | tee -a "$registration"
+    echo "blindtext alone: $before" | tee -a "$registration"
     claim org.gnome.Orca1.Service
     wait_file "$XDG_RUNTIME_DIR/tenedor.log" '^reclamado:.* 1$' 100 || {
-      echo "error: el que hace de Orca no tomó su nombre" >&2
+      echo "error: the one that acts as Orca did not take its name" >&2
       exit 1
     }
     sleep 4
-    kill -0 "$screen_reader" 2>/dev/null || { echo "error: el lector murió al aparecer Orca" >&2; exit 1; }
+    kill -0 "$screen_reader" 2>/dev/null || { echo "error: the reader died when Orca appeared" >&2; exit 1; }
     after=$(monitor_has_owner)
-    echo "con orca, el monitor tiene dueño: $after" | tee -a "$registration"
+    echo "with orca, the owner of the monitor: $after" | tee -a "$registration"
     # Yielding means the name is free while the reader is still alive.
     had=no
     case "$before" in "(':"*) had=si ;; esac
@@ -224,12 +224,27 @@ wait "$recorder" 2>/dev/null
 if [ -n "$released_ns" ]; then
   early=$(sed -n 's/^bloque ns=\([0-9]*\) .*/\1/p' "$output_result.bloques" | awk \
     -v released="$released_ns" '$1 < released && $1 > released - 3e9 { early++ } END { print early + 0 }')
-  echo "bloques con sonido justo antes de soltar: $early" | tee -a "$registration"
+  echo "blocks with sound right before releasing: $early" | tee -a "$registration"
   greeted=$(python3 "$directory_script/correlate-phrase.py" "$output_result.pcm" "Lector activo." \
     --desde-ns "$started_ns" --hasta-ns "$released_ns" --umbral 0.4 --completa)
-  echo "saludo antes de soltar: $greeted" | tee -a "$registration"
+  echo "greeting before releasing: $greeted" | tee -a "$registration"
+  # The user has to know why the reader is quiet: its notice is heard once, and not again.
+  notice="Otro programa tiene el teclado. BlindText lo tomará cuando quede libre."
+  noticed=$(python3 "$directory_script/correlate-phrase.py" "$output_result.pcm" "$notice" \
+    --desde-ns "$started_ns" --hasta-ns "$released_ns" --umbral 0.4)
+  echo "notice of the busy keyboard: $noticed" | tee -a "$registration"
+  case "$noticed" in
+    inicio_ns=*)
+      notice_ns=${noticed#inicio_ns=}
+      repeated=$(python3 "$directory_script/correlate-phrase.py" "$output_result.pcm" "$notice" \
+        --desde-ns "$((${notice_ns%% *} + 1000000000))" --hasta-ns "$released_ns" --umbral 0.4)
+      echo "the same notice again: $repeated" | tee -a "$registration"
+      case "$repeated" in "sin_correlacion "*) ;; *) outcome=falla ;; esac
+      ;;
+    *) outcome=falla ;;
+  esac
   case "$early $greeted" in "0 sin_correlacion "*) ;; *) outcome=falla ;; esac
 fi
-echo "escenario: $scenario" | tee -a "$registration"
-echo "resultado: $outcome" | tee -a "$registration"
+echo "scenario: $scenario" | tee -a "$registration"
+echo "result: $outcome" | tee -a "$registration"
 [ "$outcome" = ok ]

@@ -144,8 +144,8 @@ fn analyze_units(bytes: &[u8]) -> Option<(u64, usize)> {
     let mut item_index = 0;
     let mut units = 0_u64;
     while item_index < bytes.len() && bytes[item_index].is_ascii_digit() {
-        let input_value = bytes[item_index] - b'0';
-        units = units.checked_mul(10)?.checked_add(u64::from(input_value))?;
+        let digit = bytes[item_index] - b'0';
+        units = units.checked_mul(10)?.checked_add(u64::from(digit))?;
         item_index += 1;
     }
     if item_index == 0 || units > MAGNITUDE_MAXIMUM {
@@ -196,10 +196,10 @@ fn accumulate_group(units: u64, object_group: [u8; 4], separator: u8) -> Option<
     if mark != separator {
         return None;
     }
-    let input_value = u64::from(numeral(hundred)?) * 100
+    let group_units = u64::from(numeral(hundred)?) * 100
         + u64::from(numeral(ten)?) * 10
         + u64::from(numeral(unit)?);
-    units.checked_mul(1_000)?.checked_add(input_value)
+    units.checked_mul(1_000)?.checked_add(group_units)
 }
 
 fn analyze_cents(bytes: &[u8]) -> Option<Cents> {
@@ -286,7 +286,7 @@ mod test_suite {
     use super::{analyze_amount, write_amount};
     use std::fmt::{self, Write};
 
-    fn spoken_text(token: &str) -> Option<String> {
+    fn expanded(token: &str) -> Option<String> {
         let mut output_result = String::new();
         write_amount(token, &mut output_result)?.ok()?;
         Some(output_result)
@@ -294,40 +294,37 @@ mod test_suite {
 
     #[test]
     fn formats_singular_plural_and_masculine_apocope() {
-        assert_eq!(spoken_text("ARS1").as_deref(), Some("un peso argentino"));
+        assert_eq!(expanded("ARS1").as_deref(), Some("un peso argentino"));
         assert_eq!(
-            spoken_text("ARS21").as_deref(),
+            expanded("ARS21").as_deref(),
             Some("veintiún pesos argentinos")
         );
         assert_eq!(
-            spoken_text("ARS101").as_deref(),
+            expanded("ARS101").as_deref(),
             Some("ciento un pesos argentinos")
         );
         assert_eq!(
-            spoken_text("USD2").as_deref(),
+            expanded("USD2").as_deref(),
             Some("dos dólares estadounidenses")
         );
-        assert_eq!(spoken_text("EUR1").as_deref(), Some("un euro"));
-        assert_eq!(spoken_text("EUR2").as_deref(), Some("dos euros"));
-        assert_eq!(spoken_text("BRL1").as_deref(), Some("un real brasileño"));
-        assert_eq!(
-            spoken_text("BRL2").as_deref(),
-            Some("dos reales brasileños")
-        );
+        assert_eq!(expanded("EUR1").as_deref(), Some("un euro"));
+        assert_eq!(expanded("EUR2").as_deref(), Some("dos euros"));
+        assert_eq!(expanded("BRL1").as_deref(), Some("un real brasileño"));
+        assert_eq!(expanded("BRL2").as_deref(), Some("dos reales brasileños"));
     }
 
     #[test]
     fn formats_millions_hundreds_of_millions_and_maximum_amounts() {
         assert_eq!(
-            spoken_text("ARS1000000").as_deref(),
+            expanded("ARS1000000").as_deref(),
             Some("un millón de pesos argentinos")
         );
         assert_eq!(
-            spoken_text("EUR2000000").as_deref(),
+            expanded("EUR2000000").as_deref(),
             Some("dos millones de euros")
         );
         assert_eq!(
-            spoken_text("USD9223372036854775807").as_deref(),
+            expanded("USD9223372036854775807").as_deref(),
             Some(
                 "nueve trillones doscientos veintitrés mil trescientos setenta y dos billones treinta y seis mil ochocientos cincuenta y cuatro millones setecientos setenta y cinco mil ochocientos siete dólares estadounidenses"
             )
@@ -337,23 +334,23 @@ mod test_suite {
     #[test]
     fn preserves_explicit_signs_and_cents_including_zero() {
         assert_eq!(
-            spoken_text("ARS+0").as_deref(),
+            expanded("ARS+0").as_deref(),
             Some("más cero pesos argentinos")
         );
         assert_eq!(
-            spoken_text("USD-0.00").as_deref(),
+            expanded("USD-0.00").as_deref(),
             Some("menos cero dólares estadounidenses con cero centavos")
         );
         assert_eq!(
-            spoken_text("EUR1,01").as_deref(),
+            expanded("EUR1,01").as_deref(),
             Some("un euro con un céntimo")
         );
         assert_eq!(
-            spoken_text("ARS21.50").as_deref(),
+            expanded("ARS21.50").as_deref(),
             Some("veintiún pesos argentinos con cincuenta centavos")
         );
         assert_eq!(
-            spoken_text("ARS1,00").as_deref(),
+            expanded("ARS1,00").as_deref(),
             Some("un peso argentino con cero centavos")
         );
     }

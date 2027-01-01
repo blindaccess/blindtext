@@ -94,11 +94,11 @@ mod test_suite {
 
     #[test]
     fn says_the_actions_or_their_absence() {
-        let mut spoken_text = String::new();
-        write_actions(&mut spoken_text, Some("pulsar, activar"), false, Spanish).expect("escritor");
-        assert_eq!(spoken_text, "Acciones: pulsar, activar");
-        spoken_text.clear();
-        write_actions(&mut spoken_text, Some(" "), false, English).expect("escritor");
-        assert_eq!(spoken_text, "No actions");
+        let mut phrase = String::new();
+        write_actions(&mut phrase, Some("pulsar, activar"), false, Spanish).expect("escritor");
+        assert_eq!(phrase, "Acciones: pulsar, activar");
+        phrase.clear();
+        write_actions(&mut phrase, Some(" "), false, English).expect("escritor");
+        assert_eq!(phrase, "No actions");
     }
 }

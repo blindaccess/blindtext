@@ -96,8 +96,8 @@ mod test_suite {
     use crate::deadline_adaptive::LimitsTimeout;
     use std::time::Duration;
 
-    const fn ms(input_value: u64) -> Duration {
-        Duration::from_millis(input_value)
+    const fn ms(millis: u64) -> Duration {
+        Duration::from_millis(millis)
     }
 
     const LIMITS: LimitsTimeout = LimitsTimeout {

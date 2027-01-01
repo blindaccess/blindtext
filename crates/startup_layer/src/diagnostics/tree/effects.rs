@@ -1,5 +1,6 @@
 //! Effects of the signals applied to the mirror during the tree diagnostic.
 
+use super::samples::BatchTally;
 use crate::diagnostics::output_result::{Output, number};
 use crate::diagnostics::texts;
 use accessible_mirror::{Effect, Mirror};
@@ -18,6 +19,8 @@ pub(super) struct Effects {
     pub(super) voided: usize,
     /// events that the filter left out for being from unknown applications.
     pub(super) filtered_items: usize,
+    /// The focus batches that the events asked for.
+    pub(super) batches: BatchTally,
 }
 
 impl Effects {

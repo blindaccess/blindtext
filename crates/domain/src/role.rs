@@ -307,18 +307,18 @@ mod test_suite {
 
     #[test]
     fn converts_all_defined_roles_and_preserves_values() {
-        for (input_value, role) in WIRE_VALUES {
-            assert_eq!(Role::from_value(input_value), role);
-            assert_eq!(role.number(), input_value);
+        for (number, role) in WIRE_VALUES {
+            assert_eq!(Role::from_value(number), role);
+            assert_eq!(role.number(), number);
         }
     }
 
     #[test]
     fn preserves_unrecognized_values_for_forward_compatibility() {
-        for input_value in [131, 255, u32::MAX] {
-            let role = Role::from_value(input_value);
-            assert_eq!(role, Role::NoRecognized(input_value));
-            assert_eq!(role.number(), input_value);
+        for number in [131, 255, u32::MAX] {
+            let role = Role::from_value(number);
+            assert_eq!(role, Role::NoRecognized(number));
+            assert_eq!(role.number(), number);
         }
     }
 }

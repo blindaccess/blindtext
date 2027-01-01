@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
-"""registro y aplicación de at-spi falsos para el banco sintético de latencia (f01.030).
+"""Fake at-spi registry and application for the synthetic benchmark of latency (f01.030).
 
-uso: benchmark-fake-application.py [--eventos N] [--pausa-ms MS] [--jitter-ms MS] [--objetos N]
+usage: benchmark-fake-application.py [--eventos N] [--pausa-ms MS] [--jitter-ms MS] [--objetos N]
                                [--escenario caliente|frio|relaciones|control-relacion] [--semilla N]
 
-se conecta al bus que dice `AT_SPI_BUS_ADDRESS` (un `dbus-daemon` privado, nunca el de la
-sesión) con
-dos conexiones: una toma `org.a11y.atspi.Registry` (acepta `RegisterEvent` y lista la aplicación)
-y la
-otra es la aplicación (un marco con botones, el caché `GetItems` y las interfaces `Accessible` y
-`Application` que consulta el espejo de blindtext). sin escritorio, sin gtk y sin compositor.
+It connects to the bus of `AT_SPI_BUS_ADDRESS` (a private `dbus-daemon`, never that of the session)
+with two connections. One takes `org.a11y.atspi.Registry` (it accepts `RegisterEvent` and lists the
+application) and the other is the application (a frame with buttons, the `GetItems` cache and the
+`Accessible` and `Application` interfaces that the mirror of blindtext asks). It needs no desktop,
+no gtk and no compositor.
 
-imprime `listo:` cuando todo está publicado. al recibir SIGUSR1 empieza a emitir, cada pausa más un
-jitter con semilla fija, `object:state-changed:focused` sobre el objeto siguiente, y cada emisión
-deja
-una línea `emitido: causa=N objeto=RUTA nanos=T` con la hora de `CLOCK_MONOTONIC` justo antes de
-mandar la señal. termina con `fin:` cuando se lo piden con SIGTERM o pasado un plazo del último.
+It prints `listo:` when everything is published. On SIGUSR1 it starts to emit, each pause plus a
+jitter with a fixed seed, `object:state-changed:focused` on the next object, and each one leaves a
+line `emitido: causa=N objeto=PATH nanos=T` with the time of `CLOCK_MONOTONIC` right before the
+signal is sent. It ends with `fin:` on SIGTERM or some time after the last one.
 
-escenarios: `caliente` enfoca los botones que el caché ya trajo (el espejo los conoce: cero viajes);
-`frio` enfoca un botón distinto por evento que el caché no trae, así que blindtext hace su lote de
-foco (un viaje por objeto).
+Scenarios: `caliente` focuses the buttons that the cache already brought (the mirror knows them: no
+round trips). `frio` focuses another button for each event, which the cache does not bring, so
+blindtext makes its batch of focus (a round trip for each object).
 """
 
 from __future__ import annotations
@@ -101,7 +99,7 @@ XML_TEXT = """<node><interface name="org.a11y.atspi.Text">
 </interface></node>"""
 
 
-# Los escenarios en que un objeto dice su nivel dentro de otro.
+# The scenarios where an object tells its level inside another.
 LOGICAL_LEVELS = (
     "nivel-logico",
     "raiz-logica",
@@ -114,13 +112,13 @@ LOGICAL_LEVELS = (
 
 
 def inform(text_line: str) -> None:
-    """una línea a la salida estándar, sin demora: otros procesos la esperan."""
+    """A line to the standard output, without delay: other processes wait for it."""
     print(text_line, flush=True)
 
 
 @dataclass
 class Object:
-    """un objeto accesible de la aplicación falsa."""
+    """An accessible object of the fake application."""
 
     file_path: str
     object_name: str
@@ -133,7 +131,7 @@ class Object:
 
 
 def assemble_objects(quantity: int, cold: int) -> list[Object]:
-    """el marco, `cantidad` botones que el caché trae y `frios` que no trae."""
+    """The frame, the buttons that the cache brings and the cold ones, which it does not."""
     window_frame = Object(ROOT + "/1", "Banco de latencia", ROLE_FRAME, ROOT, 0, quantity + cold)
     root = Object(ROOT, "banco-aplicacion-falsa", ROLE_APPLICATION, None, 0, 1)
     objects = [root, window_frame]
@@ -189,7 +187,7 @@ class ApplicationFalse:
         self.randomness = random.Random(call_arguments.seed)  # noqa: S311 # it only chooses what to change
         self.iteration_loop = GLib.MainLoop()
 
-    # Arma los objetos y las relaciones que pide cada escenario.
+    # Makes the objects and the relations that each scenario asks for.
     def prepare_scenario(self, scenario: str) -> None:
         if scenario in LOGICAL_LEVELS:
             self.prepare_level_logical()
@@ -239,7 +237,7 @@ class ApplicationFalse:
             self.malformed_state.add(third.file_path)
 
     def prepare_control_relation(self) -> None:
-        """Dos controles se relacionan de forma recíproca; el tercero queda independiente."""
+        """Two controls point to each other, and the third one is on its own."""
         controller, controlled, _independent = self.focusable
         controller.object_name = "Ajustar volumen"
         controlled.object_name = "Nivel"
@@ -357,7 +355,7 @@ class ApplicationFalse:
             container.children += 1
 
     def prepare_stream_reverse(self) -> None:
-        """A y B son hermanos: solo B publica FlujoDesde(A); C publica un señuelo FlujoHacia."""
+        """A and B are siblings: only B publishes FlowsFrom(A), and C publishes a decoy FlowsTo."""
         a, b, c = self.focusable
         for accessible_object, object_name, spoken_text in (
             (a, "Panel A", "Primera frase del enlace inverso."),
@@ -503,7 +501,7 @@ class ApplicationFalse:
             None,
         )
         if outcome.unpack()[0] not in (1, 4):
-            sys.exit("error: no se pudo tomar org.a11y.atspi.Registry")
+            sys.exit("error: org.a11y.atspi.Registry could not be taken")
         accessible = Gio.DBusNodeInfo.new_for_xml(XML_ACCESSIBLE).interfaces[0]
         spoken_text = Gio.DBusNodeInfo.new_for_xml(XML_TEXT).interfaces[0]
         application_layer = Gio.DBusNodeInfo.new_for_xml(XML_APPLICATION).interfaces[0]
@@ -582,7 +580,7 @@ class ApplicationFalse:
             children = [(self.name_app, ROOT)]
             return_code.return_value(GLib.Variant("(a(so))", (children,)))
         else:
-            return_code.return_error_literal(Gio.dbus_error_quark(), 0, "no implementado")
+            return_code.return_error_literal(Gio.dbus_error_quark(), 0, "not implemented")
 
     def property_root_record(
         self, _c: Gio.DBusConnection, _r: str, _path: str, _i: str, property: str
@@ -629,7 +627,7 @@ class ApplicationFalse:
             and os.environ.get("BLINDTEXT_ESTADOS_AUSENTES") == "1"
         ):
             return_code.return_dbus_error(
-                "org.a11y.atspi.Error.Failed", "GetState no está disponible"
+                "org.a11y.atspi.Error.Failed", "GetState is not available"
             )
             return
         children = [
@@ -669,7 +667,7 @@ class ApplicationFalse:
         return_code: Gio.DBusMethodInvocation,
     ) -> None:
         if method != "GetStringAtOffset":
-            return_code.return_error_literal(Gio.dbus_error_quark(), 0, "no implementado")
+            return_code.return_error_literal(Gio.dbus_error_quark(), 0, "not implemented")
             return
         offset, granularity = parameters.unpack()
         if os.environ.get("BLINDTEXT_PRUEBA_LINEA_UNICA") is not None:
@@ -756,7 +754,7 @@ class ApplicationFalse:
         _p: GLib.Variant,
         return_code: Gio.DBusMethodInvocation,
     ) -> None:
-        """el caché trae la raíz, el marco y los botones calientes, no los fríos."""
+        """The cache brings the root, the frame and the warm buttons, not the cold ones."""
         brings = (
             self.call_arguments.objects
             if self.call_arguments.scenario
@@ -816,7 +814,7 @@ class ApplicationFalse:
 
     def change_page(self) -> bool:
         if not self.change_page_registered:
-            inform("error: falta suscripción al cambio de página")
+            inform("error: there is no subscription to the change of page")
             return GLib.SOURCE_REMOVE
         file_path = self.focusable[0].file_path
         for page in (3, 4):
@@ -830,7 +828,7 @@ class ApplicationFalse:
 
     def emit_focus_legacy(self) -> None:
         if not self.focus_legacy_registered:
-            inform("error: falta suscripción al foco legado")
+            inform("error: there is no subscription to the legacy focus")
             return
         file_path = self.focusable[2].file_path
         message_body = GLib.Variant("(siiva{sv})", ("", 0, 0, GLib.Variant("i", 0), {}))
@@ -842,7 +840,7 @@ class ApplicationFalse:
 
     def change_table(self) -> bool:
         if self.registered_table != EVENTS_TABLE.keys():
-            inform("error: faltan suscripciones a cambios de tabla")
+            inform("error: there are no subscriptions to the changes of the table")
             return GLib.SOURCE_REMOVE
         file_path = self.focusable[0].file_path
         message_body = GLib.Variant("(siiva{sv})", ("", 3, 1, GLib.Variant("i", 0), {}))
@@ -857,7 +855,7 @@ class ApplicationFalse:
 
     def change_attributes(self) -> bool:
         if not self.change_attributes_registered:
-            inform("error: sin suscripción al cambio de atributos")
+            inform("error: there is no subscription to the change of attributes")
             return GLib.SOURCE_REMOVE
         file_path = self.focusable[0].file_path
         self.class_attributes = "después"
@@ -906,14 +904,14 @@ class ApplicationFalse:
         if self.dispatched < self.call_arguments.events:
             self.schedule_next(scenario)
         elif scenario == "flujo-inverso":
-            GLib.timeout_add(1000, self.complete)
+            GLib.timeout_add(1000, self.expire)
         elif scenario not in changes:
             # The reader still asks about the last object, whatever the pace was. The bench ends the
             # application when the reader has ended, and this deadline is for whoever does not.
-            GLib.timeout_add(max(self.call_arguments.pause_ms, LAST_ANSWER_MS), self.complete)
+            GLib.timeout_add(max(self.call_arguments.pause_ms, LAST_ANSWER_MS), self.expire)
         return GLib.SOURCE_REMOVE
 
-    # Programa el foco que sigue, al ritmo de cada escenario.
+    # Schedules the next focus, at the rhythm of each scenario.
     def schedule_next(self, scenario: str) -> None:
         if scenario == "flujo-inverso":
             GLib.timeout_add(13500 if self.dispatched == 1 else 1000, self.emit)
@@ -921,6 +919,12 @@ class ApplicationFalse:
             self.change_pending = GLib.timeout_add(1000, self.emit)
         else:
             self.schedule()
+
+    # Ends without being asked and says so: the benchmark does not accept that end.
+    def expire(self) -> bool:
+        inform(f"fin: eventos={self.dispatched} por plazo")
+        self.iteration_loop.quit()
+        return GLib.SOURCE_REMOVE
 
     def complete(self) -> bool:
         inform(f"fin: eventos={self.dispatched}")
@@ -970,25 +974,25 @@ def read_arguments() -> argparse.Namespace:
     parser.add_argument("--semilla", type=int, default=1, dest="seed")
     call_arguments = parser.parse_args()
     if call_arguments.events < 1 or call_arguments.objects < 1:
-        sys.exit("error: --eventos y --objetos piden enteros positivos")
+        sys.exit("error: --eventos and --objetos need positive integers")
     if (
         call_arguments.scenario in ("flujo-inverso", "etiqueta-inversa")
         and call_arguments.objects != 3
     ):
-        parser.error("el banco inverso usa tres objetos")
+        parser.error("the inverse benchmark uses three objects")
     if (
         call_arguments.scenario
         in ("relaciones", "error-relacion", "control-relacion", "descendientes-virtuales")
         and call_arguments.objects != 3
     ):
-        parser.error("el escenario usa exactamente tres objetos de prueba")
+        parser.error("the scenario uses exactly three test objects")
     return call_arguments
 
 
 def main() -> None:
     direction_value = os.environ.get("AT_SPI_BUS_ADDRESS")
     if not direction_value:
-        sys.exit("error: falta AT_SPI_BUS_ADDRESS (la dirección del bus privado)")
+        sys.exit("error: AT_SPI_BUS_ADDRESS (the address of the private bus) is missing")
     ApplicationFalse(direction_value, read_arguments()).run_command()
 
 

@@ -3,7 +3,7 @@
 # GTK4 app focused on its input and mutter's virtual keyboard typing letters at 12 per second, it
 # compares the `inmediato` and `confirmado` modes in alternating series.
 #
-# uso: scripts/echo-tests.sh [--series N] [--teclas N] [--binario RUTA] [--directorio DIR]
+# usage: scripts/echo-tests.sh [--series N] [--teclas N] [--binario PATH] [--directorio DIR]
 #        [--prefijo-atspi DIR] [--prefijo-pipewire DIR]
 #
 # For each series it runs scripts/speak-focus-tests.sh with SOLO_ENTRADA=1: the input keeps focus
@@ -32,14 +32,14 @@ while [ "$#" -gt 0 ]; do
     --prefijo-atspi) prefix_atspi=$2; shift 2 ;;
     --prefijo-pipewire) prefix_pipewire=$2; shift 2 ;;
     --ayuda | -h) sed -n '2,18p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
-case "$series" in '' | 0* | *[!0-9]*) echo "error: --series pide un entero desde 1" >&2; exit 2 ;; esac
-case "$keycaps" in '' | 0* | *[!0-9]*) echo "error: --teclas pide un entero desde 1" >&2; exit 2 ;; esac
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
+case "$series" in '' | 0* | *[!0-9]*) echo "error: --series needs an integer from 1 on" >&2; exit 2 ;; esac
+case "$keycaps" in '' | 0* | *[!0-9]*) echo "error: --teclas needs an integer from 1 on" >&2; exit 2 ;; esac
+[ -x "$binary" ] || { echo "error: the program $binary is missing; build it first" >&2; exit 2; }
 mkdir -p "$directory" || exit 2
 # What the keys take at 12 per second, after the wait for the window and before its end.
 seconds=$((keycaps / 12 + 7))
@@ -68,16 +68,16 @@ a_series() {
       break
     fi
     if [ "$attempt" -ge 3 ]; then
-      echo "error: falló la serie $operation_mode $processing_round; mirá $file_item.guion" >&2
+      echo "error: series $operation_mode $processing_round failed; see $file_item.guion" >&2
       return 1
     fi
     attempt=$((attempt + 1))
-    echo "aviso: se reintenta la serie $operation_mode $processing_round (intento $attempt)" >&2
+    echo "notice: series $operation_mode $processing_round is tried again (attempt $attempt)" >&2
     sleep 3
   done
   # A series without figures is not a fast one: the comparison ends there.
   "$binary" diagnostico latencia "$file_item" >"$file_item.latencia" 2>/dev/null || {
-    echo "error: la serie $operation_mode $processing_round no tiene latencia calculable" >&2
+    echo "error: series $operation_mode $processing_round has no latency that can be worked out" >&2
     return 1
   }
   summary=$(grep '^latencia_eco:' "$file_item.latencia")
@@ -85,54 +85,54 @@ a_series() {
   cases=${cases:-0}
   # Some echo may be lost, but a field that was closed before the last key loses many.
   if [ "$((cases * 10))" -lt "$((keycaps * 9))" ]; then
-    echo "error: la serie $operation_mode $processing_round tiene $cases ecos de $keycaps teclas" >&2
+    echo "error: series $operation_mode $processing_round has $cases echoes of $keycaps keys" >&2
     return 1
   fi
   total=$(grep '^eco_total:' "$file_item.latencia") || {
-    echo "error: la serie $operation_mode $processing_round no tiene ningún eco completo" >&2
+    echo "error: series $operation_mode $processing_round has no complete echo" >&2
     return 1
   }
   p50=$(printf '%s\n' "$total" | tr ' ' '\n' | sed -n 's/^p50_ns=//p')
   p95=$(printf '%s\n' "$total" | tr ' ' '\n' | sed -n 's/^p95_ns=//p')
   p99=$(printf '%s\n' "$total" | tr ' ' '\n' | sed -n 's/^p99_ns=//p')
-  afternoons=$(awk '
+  late_and_inspected=$(awk '
     /^marca:/ {
-      etapa = 0; causa = 0; nanos = 0
+      stage = 0; cause = 0; nanos = 0
       for (i = 2; i <= NF; i++) {
-        split($i, par, "=")
-        if (par[1] == "etapa") etapa = par[2] + 0
-        else if (par[1] == "causa") causa = par[2] + 0
-        else if (par[1] == "nanos") nanos = par[2] + 0
+        split($i, pair, "=")
+        if (pair[1] == "etapa") stage = pair[2] + 0
+        else if (pair[1] == "causa") cause = pair[2] + 0
+        else if (pair[1] == "nanos") nanos = pair[2] + 0
       }
-      if (etapa == 111) tecla[causa] = nanos
-      else if (etapa == 114) audible[causa] = nanos
+      if (stage == 111) key[cause] = nanos
+      else if (stage == 114) audible[cause] = nanos
     }
     END {
       for (c in audible) {
-        siguiente = 0
-        for (m in tecla) {
-          if ((m + 0) > (c + 0) && (siguiente == 0 || (tecla[m] + 0) < (siguiente + 0))) {
-            siguiente = tecla[m] + 0
+        following = 0
+        for (m in key) {
+          if ((m + 0) > (c + 0) && (following == 0 || (key[m] + 0) < (following + 0))) {
+            following = key[m] + 0
           }
         }
-        if (siguiente != 0 && (siguiente + 0) < (audible[c] + 0)) tarde++
-        mirados++
+        if (following != 0 && (following + 0) < (audible[c] + 0)) late++
+        inspected++
       }
-      printf "%d %d", tarde + 0, mirados + 0
+      printf "%d %d", late + 0, inspected + 0
     }' "$file_item")
-  late=${afternoons% *}
-  inspected=${afternoons#* }
+  late=${late_and_inspected% *}
+  inspected=${late_and_inspected#* }
   echo "$processing_round $operation_mode $cases $p50 $p95 $p99 $late $inspected"
 }
 
-# nanosegundos a milisegundos con un decimal
+# nanoseconds to milliseconds with one decimal
 ms() {
   LC_ALL=C awk -v ns="${1:-0}" 'BEGIN { printf "%.1f", ns / 1000000 }'
 }
 
-echo "eco de carácter: series alternadas de inmediato y confirmado, $keycaps teclas a 12 por segundo"
+echo "echo of a character: series of inmediato and confirmado in turns, $keycaps keys at 12 a second"
 echo "serie modo completas p50_ms p95_ms p99_ms ecos_tarde ecos_mirados"
-results="$directory/resultados.txt"
+results="$directory/results.txt"
 : >"$results" || exit 1
 processing_round=1
 while [ "$processing_round" -le "$series" ]; do
@@ -151,12 +151,12 @@ done
 for operation_mode in inmediato confirmado; do
   rows=$(grep " $operation_mode " "$results")
   [ "$(printf '%s\n' "$rows" | grep -c .)" -eq "$series" ] || {
-    echo "error: faltan series de $operation_mode" >&2
+    echo "error: there are missing series of $operation_mode" >&2
     exit 1
   }
   echo "resumen $operation_mode:"
   for table_column in 4 5 6; do
-    input_values=$(printf '%s\n' "$rows" | awk -v columna="$table_column" '{ print $columna }' | sort -n)
+    input_values=$(printf '%s\n' "$rows" | awk -v column="$table_column" '{ print $column }' | sort -n)
     middle_value=$(printf '%s\n' "$input_values" | awk '{ v[NR] = $1 } END { printf "%d", v[int((NR + 1) / 2)] }')
     worse=$(printf '%s\n' "$input_values" | tail -1)
     case "$table_column" in
@@ -166,7 +166,7 @@ for operation_mode in inmediato confirmado; do
     esac
     echo "  $object_name: mediana_ms=$(ms "$middle_value") peor_ms=$(ms "$worse")"
   done
-  late=$(printf '%s\n' "$rows" | awk '{ suma += $7 } END { print suma + 0 }')
-  inspected=$(printf '%s\n' "$rows" | awk '{ suma += $8 } END { print suma + 0 }')
-  echo "  ecos después de la tecla siguiente: $late de $inspected"
+  late=$(printf '%s\n' "$rows" | awk '{ total += $7 } END { print total + 0 }')
+  inspected=$(printf '%s\n' "$rows" | awk '{ total += $8 } END { print total + 0 }')
+  echo "  echoes after the next key: $late of $inspected"
 done

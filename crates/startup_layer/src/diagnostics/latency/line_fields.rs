@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::str::Chars;
 
 /// The value of a field, without its quotes.
-pub(super) fn data_field<'a>(line: &'a str, key: &str) -> Option<Cow<'a, str>> {
+pub(super) fn field<'a>(line: &'a str, key: &str) -> Option<Cow<'a, str>> {
     match line.strip_prefix('{') {
         Some(object) => json_field(object, key),
         None => text_field(line, key),
@@ -108,7 +108,7 @@ fn escaped(letters: &mut Chars<'_>) -> Option<char> {
 
 #[cfg(test)]
 mod test_suite {
-    use super::data_field;
+    use super::field;
     use crate::diagnostics::text_line::{Data, Format, assemble};
 
     // Whatever the name of an application has, it is read as it was written.
@@ -119,6 +119,8 @@ mod test_suite {
             "Foo One",
             "Foo,Two",
             "Foo}3",
+            "[Foo",
+            "{Foo",
             "a \"b\" \\ c",
             "nombre=x",
             "ñ\n\u{1}",
@@ -127,13 +129,9 @@ mod test_suite {
             for format in [Format::TextContent, Format::Json] {
                 let fields = [("toolkit", Data::from(name)), ("focos", Data::Number(7))];
                 let line = assemble(format, "aciertos", &fields);
-                assert_eq!(
-                    data_field(&line, "toolkit").as_deref(),
-                    Some(name),
-                    "{line}"
-                );
-                assert_eq!(data_field(&line, "focos").as_deref(), Some("7"), "{line}");
-                assert_eq!(data_field(&line, "x"), None, "{line}");
+                assert_eq!(field(&line, "toolkit").as_deref(), Some(name), "{line}");
+                assert_eq!(field(&line, "focos").as_deref(), Some("7"), "{line}");
+                assert_eq!(field(&line, "x"), None, "{line}");
             }
         }
     }

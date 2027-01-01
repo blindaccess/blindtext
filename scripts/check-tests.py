@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resume resultados de libtest sin convertir omisiones en aprobación."""
+"""Sums up the results of libtest. A test that did not run does not count as passed."""
 
 import argparse
 import json
@@ -13,7 +13,7 @@ PATTERN = re.compile(r"test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\
 def summary(spoken_text: str) -> dict[str, Any]:
     groups = PATTERN.findall(spoken_text)
     if not groups:
-        raise ValueError("No se encontró ningún resultado de pruebas")
+        raise ValueError("No test result was found")
     return {
         "aprobadas": sum(int(g[1]) for g in groups),
         "fallidas": sum(int(g[2]) for g in groups),
@@ -23,21 +23,21 @@ def summary(spoken_text: str) -> dict[str, Any]:
 
 def execute() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("registration", type=Path, metavar="registro")
+    parser.add_argument("registration", type=Path, metavar="log")
     call_arguments = parser.parse_args()
     try:
         data = summary(call_arguments.registration.read_text())
     except (OSError, ValueError) as error:
-        print(f"pruebas: fallida; {error}")
+        print(f"tests: failed; {error}")
         return 1
-    print("pruebas: " + json.dumps(data, ensure_ascii=False))
+    print("tests: " + json.dumps(data, ensure_ascii=False))
     if data["fallidas"]:
         return 1
     if data["salteadas"]:
-        print("pruebas: salteada; hay casos no ejecutados en este sistema")
+        print("tests: skipped; some cases do not run on this system")
         return 2
     if not data["aprobadas"]:
-        print("pruebas: fallida; no corrió ninguna prueba")
+        print("tests: failed; no test ran")
         return 1
     return 0
 

@@ -25,7 +25,7 @@ pub(crate) struct Slot {
     pub(crate) children_changed: u32,
     /// When its index among its siblings was learned.
     pub(crate) index_known: u32,
-    pub(crate) file_path: TextContent,
+    pub(crate) path: TextContent,
     pub(crate) object_name: TextContent,
     pub(crate) details: TextContent,
     pub(crate) attributes: TextContent,
@@ -50,7 +50,7 @@ impl Slot {
             usage_text: Cell::new(false),
             children_changed: 0,
             index_known: 0,
-            file_path: TextContent::ABSENT,
+            path: TextContent::ABSENT,
             object_name: TextContent::ABSENT,
             details: TextContent::ABSENT,
             attributes: TextContent::ABSENT,
@@ -143,7 +143,7 @@ impl Slot {
 
     pub(super) fn texts(&mut self) -> [&mut TextContent; 5] {
         [
-            &mut self.file_path,
+            &mut self.path,
             &mut self.object_name,
             &mut self.details,
             &mut self.attributes,

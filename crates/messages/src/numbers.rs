@@ -30,10 +30,10 @@ pub fn write_control_value(
 ///
 /// # Errors
 /// The destination cannot complete the write.
-pub fn write_value_control(destination: &mut impl Write, input_value: f64) -> fmt::Result {
+pub fn write_value_control(destination: &mut impl Write, value: f64) -> fmt::Result {
     // The longest f64 decimal is a negative subnormal.
     let mut number = TextFixed::<328>::new();
-    write!(number, "{input_value}")?;
+    write!(number, "{value}")?;
     match number.as_str().split_once('.') {
         Some((integer, fraction)) => write!(destination, "{integer},{fraction}"),
         None => destination.write_str(number.as_str()),
@@ -513,21 +513,21 @@ mod test_suite {
     use std::fmt;
 
     fn cardinal(number: i64) -> String {
-        let mut spoken_text = String::new();
-        write_cardinal(number, &mut spoken_text).unwrap();
-        spoken_text
+        let mut words = String::new();
+        write_cardinal(number, &mut words).unwrap();
+        words
     }
 
     fn ordinal(number: u16) -> String {
-        let mut spoken_text = String::new();
-        write_ordinal(number, &mut spoken_text).unwrap();
-        spoken_text
+        let mut words = String::new();
+        write_ordinal(number, &mut words).unwrap();
+        words
     }
 
     fn ordinal_feminine(number: u16) -> String {
-        let mut spoken_text = String::new();
-        write_ordinal_feminine(number, &mut spoken_text).unwrap();
-        spoken_text
+        let mut words = String::new();
+        write_ordinal_feminine(number, &mut words).unwrap();
+        words
     }
 
     #[test]
@@ -639,27 +639,27 @@ mod test_suite {
     #[test]
     fn out_of_range_feminine_ordinal_is_not_written() {
         for number in [0, 10_000] {
-            let mut spoken_text = String::new();
+            let mut words = String::new();
             assert_eq!(
-                write_ordinal_feminine(number, &mut spoken_text),
+                write_ordinal_feminine(number, &mut words),
                 Err(ErrorOrdinal::OutsideOfRange(number)),
             );
-            assert_eq!(spoken_text, "");
+            assert_eq!(words, "");
         }
     }
 
     #[test]
     fn out_of_range_ordinal_does_not_emit_false_translation() {
-        let mut spoken_text = String::new();
+        let mut words = String::new();
         assert_eq!(
-            write_ordinal(0, &mut spoken_text),
+            write_ordinal(0, &mut words),
             Err(ErrorOrdinal::OutsideOfRange(0)),
         );
         assert_eq!(
-            write_ordinal(10_000, &mut spoken_text),
+            write_ordinal(10_000, &mut words),
             Err(ErrorOrdinal::OutsideOfRange(10_000)),
         );
-        assert_eq!(spoken_text, "");
+        assert_eq!(words, "");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""doble toque y repetición con kwin y procesos privados; no es una medición de latencia."""
+"""Double tap and repetition with private kwin and processes. It does not measure latency."""
 
 from __future__ import annotations
 
@@ -28,12 +28,12 @@ def require(condition: object, correspondence: str) -> None:
 
 def deadline(greatest: float = 3.0) -> float:
     remaining = min(greatest, LIMIT - time.monotonic())
-    require(remaining > 0, "se agotó el plazo global")
+    require(remaining > 0, "the global time limit ran out")
     return remaining
 
 
 def pause(seconds: float) -> None:
-    require(seconds < deadline(35), "pausa fuera del plazo global")
+    require(seconds < deadline(35), "a pause outside the global time limit")
     time.sleep(seconds)
 
 
@@ -57,28 +57,28 @@ class Lines:
                     print(f"{self.accessible_label}: {spoken_text}", flush=True)
                     return spoken_text
                 remaining = upper_bound - time.monotonic()
-                require(remaining > 0, f"venció lectura de {self.accessible_label}")
-                require(selector.select(remaining), f"sin respuesta de {self.accessible_label}")
+                require(remaining > 0, f"the reading ran out of time: {self.accessible_label}")
+                require(selector.select(remaining), f"no answer of {self.accessible_label}")
                 block_segment = os.read(self.procedure.stdout.fileno(), 4096)
                 require(
                     block_segment,
-                    f"{self.accessible_label} cerró stdout, código {self.procedure.poll()}",
+                    f"{self.accessible_label} closed stdout, code {self.procedure.poll()}",
                 )
                 self.total += len(block_segment)
-                require(self.total <= 65536, f"salida excesiva de {self.accessible_label}")
+                require(self.total <= 65536, f"too much output of {self.accessible_label}")
                 self.pending.extend(block_segment)
 
     def indicator(self, anticipated: str) -> None:
         upper_bound = time.monotonic() + deadline(7.0)
         while self.read_from(max(0.001, upper_bound - time.monotonic())) != anticipated:
-            require(time.monotonic() < upper_bound, f"falta marcador {anticipated}")
+            require(time.monotonic() < upper_bound, f"missing marker {anticipated}")
 
 
 def runnable(variable: str) -> Path:
     file_path = Path(os.environ.get(variable, ""))
     require(
         file_path.is_absolute() and file_path.is_file() and os.access(file_path, os.X_OK),
-        f"{variable} debe ser ruta absoluta ejecutable",
+        f"{variable} has to be the absolute path of a program",
     )
     return file_path
 
@@ -90,28 +90,28 @@ def validate_environment() -> tuple[Any, Any, Any, Any]:
         and runtime.name == "runtime"
         and runtime.parent.name.startswith("blindtext-sesion-monitor-teclado.")
         and runtime.is_dir(),
-        "runtime privado de monitor-teclado requerido",
+        "the private runtime of monitor-teclado is needed",
     )
-    require(bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")), "falta bus privado")
-    require(not os.environ.get("WAYLAND_SOCKET"), "WAYLAND_SOCKET heredado no permitido")
+    require(bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")), "the private bus is missing")
+    require(not os.environ.get("WAYLAND_SOCKET"), "an inherited WAYLAND_SOCKET is not allowed")
     socket = runtime / "blindtext-kwin"
-    require(stat.S_ISSOCK(socket.stat().st_mode), "falta socket kwin privado")
+    require(stat.S_ISSOCK(socket.stat().st_mode), "the private kwin socket is missing")
     require(
         os.environ.get("WAYLAND_DISPLAY") in ("blindtext-kwin", str(socket)),
-        "WAYLAND_DISPLAY debe apuntar al socket kwin privado",
+        "WAYLAND_DISPLAY has to point to the private kwin socket",
     )
     operation_mode = os.environ.get("BLINDTEXT_PRUEBA_CAPTURA", "")
     require(
         operation_mode in ("doble-simple", "doble-rapido", "doble-lento", "repeticion"),
-        "escenario inválido",
+        "invalid scenario",
     )
     gtk = Path(
         os.environ.get(
             "BLINDTEXT_GTK_HELPER", str(Path(__file__).resolve().with_name("probe-gtk-keyboard.py"))
         )
     )
-    require(gtk.is_absolute() and gtk.is_file(), "falta helper gtk existente")
-    require(not (runtime / "permitir-cierre").exists(), "ya existe compuerta de cierre")
+    require(gtk.is_absolute() and gtk.is_file(), "the gtk helper is missing")
+    require(not (runtime / "permitir-cierre").exists(), "the gate to close is already there")
     return runtime, socket, operation_mode, gtk
 
 
@@ -125,11 +125,11 @@ def halt(procedure: subprocess.Popen[bytes] | None, object_name: str) -> None:
         except subprocess.TimeoutExpired:
             procedure.kill()
             procedure.wait(timeout=2)
-    print(f"{object_name}: recogido código {procedure.returncode}", flush=True)
+    print(f"{object_name}: collected with code {procedure.returncode}", flush=True)
 
 
 class Trial:
-    """Un compositor privado, su inyector de teclas, una ventana GTK y el lector de prueba."""
+    """A private compositor, its injector of keys, a GTK window and the test reader."""
 
     def __init__(self) -> None:
         self.runtime, self.socket, self.operation_mode, self.gtk = validate_environment()
@@ -154,10 +154,10 @@ class Trial:
             None,
         ).unpack()
 
-    # Pregunta algo de un nombre al propio bus.
+    # Asks the bus itself something about a name.
     def ask_bus(self, method: str, object_name: str) -> bool | str | int:
         outcome = self.rpc(BUS, method, GLib.Variant("(s)", (object_name,)))
-        require(len(outcome) == 1, f"respuesta {method} inválida")
+        require(len(outcome) == 1, f"invalid answer of {method}")
         return outcome[0]
 
     def has_name(self, object_name: str) -> bool:
@@ -167,29 +167,29 @@ class Trial:
         return self.rpc((NAME_GTK, PATH_GTK, NAME_GTK), method)
 
     def prepare_gtk(self) -> None:
-        require(self.rpc_gtk("Prepare") == (), "respuesta Preparar inválida")
+        require(self.rpc_gtk("Prepare") == (), "invalid answer of Prepare")
 
-    # Espera que la ventana tenga justo ese texto, y que no cambie enseguida.
+    # Waits until the window has exactly that text, and it does not change right away.
     def wait_text(self, anticipated: str) -> None:
         upper_bound = time.monotonic() + deadline()
         steady_state = None
         while time.monotonic() < upper_bound:
-            require(self.gui.poll() is None, "gtk terminó durante la prueba")
+            require(self.gui.poll() is None, "gtk ended during the test")
             active_state, spoken_text = self.rpc_gtk("State")
-            require(active_state, "gtk perdió el foco")
+            require(active_state, "gtk lost the focus")
             require(
                 anticipated.startswith(spoken_text),
-                f"texto gtk inesperado: {spoken_text!r}, esperado {anticipated!r}",
+                f"unexpected gtk text: {spoken_text!r}, expected {anticipated!r}",
             )
             if spoken_text == anticipated:
                 steady_state = steady_state or time.monotonic()
                 if time.monotonic() - steady_state >= 0.05:
-                    print(f"gtk comprobado: {spoken_text!r}", flush=True)
+                    print(f"gtk checked: {spoken_text!r}", flush=True)
                     return
             else:
                 steady_state = None
             pause(0.01)
-        raise RuntimeError(f"gtk no recibió {anticipated!r}")
+        raise RuntimeError(f"gtk did not get {anticipated!r}")
 
     def wait_repetition_gtk(self) -> None:
         upper_bound = time.monotonic() + deadline(3.0)
@@ -197,43 +197,43 @@ class Trial:
             active_state, spoken_text = self.rpc_gtk("State")
             require(
                 active_state and all(letter == "b" for letter in spoken_text),
-                f"gtk recibió texto ajeno a la repetición libre: {spoken_text!r}",
+                f"gtk got text that is not of the free repetition: {spoken_text!r}",
             )
             if len(spoken_text) >= 2:
                 return
             pause(0.01)
-        raise RuntimeError("gtk no repitió b mientras estaba retenida")
+        raise RuntimeError("gtk did not repeat b while it was held")
 
     def check_repetition_free(self) -> None:
         # Let the already-sent events drain before the keyup and observe for longer than
         # RepeatDelay: a repeat that is still active cannot hide.
         pause(0.05)
         active_state, anticipated = self.rpc_gtk("State")
-        require(active_state, "gtk perdió el foco al soltar b")
+        require(active_state, "gtk lost the focus when b was released")
         require(
             len(anticipated) >= 2 and set(anticipated) == {"b"},
-            f"gtk debe recibir solo b repetida al menos dos veces: {anticipated!r}",
+            f"gtk has to get only b, at least twice: {anticipated!r}",
         )
         upper_bound = time.monotonic() + deadline(0.65)
         while time.monotonic() < upper_bound:
-            require(self.gui.poll() is None, "gtk terminó durante la prueba")
+            require(self.gui.poll() is None, "gtk ended during the test")
             active_state, spoken_text = self.rpc_gtk("State")
             require(
                 active_state and spoken_text == anticipated,
-                f"gtk cambió tras soltar b: {spoken_text!r}, esperado {anticipated!r}",
+                f"gtk changed after b was released: {spoken_text!r}, expected {anticipated!r}",
             )
             pause(0.01)
-        print(f"gtk repetición libre y estable: {anticipated!r}", flush=True)
+        print(f"gtk free and steady repetition: {anticipated!r}", flush=True)
 
     def inject(self, source_code: int, current_status: int) -> None:
-        require(self.helper.poll() is None, "inyector terminó")
+        require(self.helper.poll() is None, "the injector ended")
         if current_status:
             self.pressed_keys.add(source_code)
         self.helper.stdin.write(f"{source_code} {current_status}\n".encode())
         self.helper.stdin.flush()
         require(
             self.lines_helper.read_from() == f"inyectado {source_code} {current_status}",
-            "ack de inyección inesperado",
+            "unexpected ack of the injection",
         )
         if not current_status:
             self.pressed_keys.discard(source_code)
@@ -242,24 +242,26 @@ class Trial:
         self.inject(source_code, 1)
         self.inject(source_code, 0)
 
-    # El gestor de accesibilidad es el del compositor privado, y nadie tomó el teclado.
+    # The accessibility manager is that of the private compositor, and nobody took the keyboard.
     def check_manager(self) -> None:
         limit_manager = time.monotonic() + deadline(5)
         while not self.has_name("org.freedesktop.a11y.Manager"):
-            require(time.monotonic() < limit_manager, "kwin no publicó manager accesible")
+            require(
+                time.monotonic() < limit_manager, "kwin did not publish an accessibility manager"
+            )
             pause(0.02)
         manager = self.ask_bus("GetNameOwner", "org.freedesktop.a11y.Manager")
         require(
             manager == self.ask_bus("GetNameOwner", "org.kde.KWin"),
-            "manager no pertenece al compositor privado",
+            "the manager is not of the private compositor",
         )
         pid = self.ask_bus("GetConnectionUnixProcessID", manager)
         require(
             pid == int(os.environ["BLINDTEXT_KWIN_PID"]),
-            "pid del manager no coincide con kwin propio",
+            "the pid of the manager is not that of its own kwin",
         )
-        print(f"manager privado verificado: {manager}, pid {pid}", flush=True)
-        require(not self.has_name(NAME_MONITOR), "el nombre del monitor ya está ocupado")
+        print(f"private manager checked: {manager}, pid {pid}", flush=True)
+        require(not self.has_name(NAME_MONITOR), "the name of the monitor is already taken")
 
     def start_injector(self) -> None:
         self.helper = subprocess.Popen(
@@ -272,7 +274,7 @@ class Trial:
         self.lines_helper = Lines(self.helper, "inyector")
         require(
             self.lines_helper.read_from() == "preparado retardo 500 tasa 25",
-            "repeat_info no coincide con configuración privada 500/25",
+            "repeat_info is not the private setting 500/25",
         )
 
     def start_gtk(self) -> None:
@@ -288,7 +290,7 @@ class Trial:
         while not self.has_name(NAME_GTK):
             require(
                 self.gui.poll() is None and time.monotonic() < limit_gui,
-                "gtk no publicó su nombre",
+                "gtk did not publish its name",
             )
             pause(0.02)
         self.wait_object_gtk(limit_gui)
@@ -305,22 +307,24 @@ class Trial:
                     "org.freedesktop.DBus.Error.UnknownObject",
                     "org.freedesktop.DBus.Error.UnknownMethod",
                 )
-                require(is_missing and time.monotonic() < limit_gui, "gtk no preparó su objeto")
+                require(
+                    is_missing and time.monotonic() < limit_gui, "gtk did not prepare its object"
+                )
                 pause(0.02)
 
     # the control object may be ready before the window's first map.
     def wait_focus_gtk(self) -> None:
         limit_focus = time.monotonic() + deadline(5)
         while True:
-            require(self.gui.poll() is None, "gtk terminó antes de obtener foco")
+            require(self.gui.poll() is None, "gtk ended before it got the focus")
             active_state, spoken_text = self.rpc_gtk("State")
-            require(spoken_text == "", "gtk arrancó con texto inesperado")
+            require(spoken_text == "", "gtk started with unexpected text")
             if active_state:
                 return
-            require(time.monotonic() < limit_focus, "gtk no obtuvo foco inicial")
+            require(time.monotonic() < limit_focus, "gtk did not get the first focus")
             pause(0.02)
 
-    # Una letra llega a la ventana antes de que haya lector.
+    # A letter reaches the window before there is a reader.
     def check_typing(self) -> None:
         self.wait_text("")
         self.keystroke(30)
@@ -338,7 +342,7 @@ class Trial:
         )
         self.lines_child = Lines(self.child, "rust")
         self.lines_child.indicator("preparado")
-        require(self.has_name(NAME_MONITOR), "rust no reclamó el nombre del monitor")
+        require(self.has_name(NAME_MONITOR), "rust did not claim the name of the monitor")
 
     # A single keydown per key: repeats come from the compositor.
     def check_repetition(self) -> None:
@@ -364,7 +368,7 @@ class Trial:
         indicator("b libre")
         self.check_repetition_free()
 
-    # Toca Bloq Mayús una o dos veces y después una letra. Da la letra que llegó a la ventana.
+    # Taps Caps Lock once or twice and then a letter. Gives the letter that reached the window.
     def check_taps(self) -> str:
         self.keystroke(1)
         pause(0.65)
@@ -377,8 +381,8 @@ class Trial:
                 pause(remaining)
             self.keystroke(58)
             interval = time.monotonic() - first_element
-            require(interval < 0.35, f"intervalo rápido fuera de margen: {interval:.3f}")
-            print(f"intervalo rápido observado {interval:.3f} s; no mide latencia", flush=True)
+            require(interval < 0.35, f"the fast interval is out of its margin: {interval:.3f}")
+            print(f"fast interval seen {interval:.3f} s; it does not measure latency", flush=True)
         elif self.operation_mode == "doble-lento":
             pause(0.65)
             self.keystroke(58)
@@ -389,13 +393,15 @@ class Trial:
         self.wait_text(anticipated)
         return anticipated
 
-    # Deja cerrar al lector y espera que suelte el teclado.
+    # Lets the reader close and waits until it releases the keyboard.
     def close_reader(self, marker_shutdown: str) -> None:
-        require(self.child.poll() is None, "rust terminó antes de permitir cierre")
+        require(self.child.poll() is None, "rust ended before it was allowed to close")
         (self.runtime / "permitir-cierre").touch(exist_ok=False)
         self.lines_child.indicator(marker_shutdown)
-        require(self.child.wait(timeout=deadline()) == 0, "rust terminó con error")
-        require(not self.has_name(NAME_MONITOR), "el monitor no liberó su nombre al cerrar")
+        require(self.child.wait(timeout=deadline()) == 0, "rust ended with an error")
+        require(
+            not self.has_name(NAME_MONITOR), "the monitor did not release its name when it closed"
+        )
 
     def execute(self) -> None:
         self.check_manager()
@@ -413,15 +419,15 @@ class Trial:
             self.keystroke(58)
             self.keystroke(30)
             self.wait_text(anticipated + ("a" if anticipated == "A" else "A"))
-        require(self.rpc_gtk("Exit") == (), "respuesta Salir inválida")
-        require(self.gui.wait(timeout=deadline()) == 0, "gtk terminó con error")
+        require(self.rpc_gtk("Exit") == (), "invalid answer of Exit")
+        require(self.gui.wait(timeout=deadline()) == 0, "gtk ended with an error")
         print(
-            f"{self.operation_mode}: eventos crudos/virtuales, GTK y cierre comprobados; sin "
-            "medición de latencia",
+            f"{self.operation_mode}: raw and virtual events, GTK and the close were checked; no "
+            "measurement of latency",
             flush=True,
         )
 
-    # Suelta las teclas y termina los procesos propios. Da lo que no se pudo.
+    # Releases the keys and ends its own processes. Gives what could not be done.
     def clean_up(self) -> list[str]:
         faults = []
         if self.helper is not None and self.helper.poll() is None:
@@ -430,7 +436,7 @@ class Trial:
                     self.helper.stdin.write(f"{source_code} 0\n".encode())
                     self.helper.stdin.flush()
                 except (OSError, BrokenPipeError) as error:
-                    faults.append(f"liberar tecla {source_code}: {error}")
+                    faults.append(f"release key {source_code}: {error}")
         for procedure, object_name in (
             (self.child, "rust"),
             (self.gui, "gtk"),
@@ -439,7 +445,7 @@ class Trial:
             try:
                 halt(procedure, object_name)
             except (OSError, subprocess.TimeoutExpired) as error:
-                faults.append(f"limpieza {object_name}: {error}")
+                faults.append(f"cleanup {object_name}: {error}")
             for audio_channel in (procedure.stdin, procedure.stdout) if procedure else ():
                 if audio_channel is not None:
                     audio_channel.close()
@@ -462,7 +468,7 @@ def main() -> None:
         if faults:
             print("\n".join(faults), file=sys.stderr, flush=True)
     if faults:
-        raise RuntimeError("falló limpieza de procesos propios")
+        raise RuntimeError("the cleanup of its own processes failed")
 
 
 if __name__ == "__main__":

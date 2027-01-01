@@ -117,7 +117,7 @@ mod test_suite {
             .iter()
             .map(|session| AccessibleObject {
                 sender: session.name_unique().to_owned(),
-                file_path: "/org/a11y/atspi/accessible/root".to_owned(),
+                path: "/org/a11y/atspi/accessible/root".to_owned(),
             })
             .collect();
         let start = Instant::now();

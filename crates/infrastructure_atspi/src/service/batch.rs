@@ -66,8 +66,8 @@ pub use table_navigation::RequestTableNavigation;
 pub use table_row::RequestTableRow;
 pub use window_review::{RequestPageSummary, RequestWindowReview};
 
-mod spoken_text;
-pub use spoken_text::RequestText;
+mod text_request;
+pub use text_request::RequestText;
 mod selection_document;
 mod visited_link;
 pub use visited_link::RequestVisitedLink;

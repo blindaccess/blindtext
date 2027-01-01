@@ -135,25 +135,26 @@ def verify_qualified_files(staged_files: list[StagedFile]) -> None:
 
 # Tell which files of before were not left by an installation, before the new ones are noted. The
 # installations of Daniela from before left no record, and then only what some version published is
-# theirs.
-def foreign_files(package: Path, staged_files: list[StagedFile]) -> list[StagedFile]:
+# theirs. These go to the record too, for the uninstaller to know them if they come back.
+def foreign_files(
+    package: Path, staged_files: list[StagedFile]
+) -> tuple[list[StagedFile], list[StagedFile]]:
     noted: set[str] = set()
     older: set[str] = set()
     if not (Path.home() / RECORD).exists():
         older.update((package / "older-files").read_text(encoding="utf-8").splitlines())
     for record in (Path.home() / RECORD, Path.home() / READER_RECORD):
         noted.update(read_record(record))
-    foreign = []
+    foreign, adopted = [], []
     for staged in staged_files:
         if staged.backup is None or staged.destination.name in MEASURED:
             continue
         digest = file_digest(staged.backup)
-        if (
-            f"{digest}  {staged.destination}" not in noted
-            and f"{digest}  {staged.destination.name}" not in older
-        ):
-            foreign.append(staged)
-    return foreign
+        if f"{digest}  {staged.destination}" in noted:
+            continue
+        is_older = f"{digest}  {staged.destination.name}" in older
+        (adopted if is_older else foreign).append(staged)
+    return foreign, adopted
 
 
 # Leave the file of the user beside the one that took its place.
@@ -177,7 +178,11 @@ def activate_voice(args: argparse.Namespace) -> None:
         with turn, ExitStack() as cleanup, ExitStack() as rollback:
             staged_files = [stage_file(cleanup, kept, *files) for files in installation_files(args)]
             verify_qualified_files(staged_files)
-            foreign = foreign_files(args.package, staged_files)
+            foreign, adopted = foreign_files(args.package, staged_files)
+            if adopted:
+                record_files(
+                    Path.home() / RECORD, {staged.destination: staged.backup for staged in adopted}
+                )
             record_files(
                 Path.home() / RECORD,
                 {

@@ -84,8 +84,8 @@ fn fields_count(item_count: Count) -> [(&'static str, Data); 3] {
     ]
 }
 
-fn integer(input_value: u64) -> Data {
-    Data::Number(i64::try_from(input_value).unwrap_or(i64::MAX))
+fn integer(number: u64) -> Data {
+    Data::Number(i64::try_from(number).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]

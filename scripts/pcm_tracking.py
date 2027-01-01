@@ -1,4 +1,4 @@
-"""valida una captura estéreo f32le de seguimiento entre sumideros."""
+"""Checks an f32le stereo capture of how the voice follows the sinks."""
 
 import math
 import struct
@@ -14,11 +14,11 @@ FRAMES_GOAL = 512
 
 
 class ErrorCapture(ValueError):
-    """la captura no cumple el contrato pcm esperado."""
+    """The capture does not meet the expected PCM contract."""
 
 
 class Tracking:
-    """Sigue las fases de una captura, un par de muestras por vez."""
+    """Follows the phases of a capture, one pair of samples at a time."""
 
     def __init__(self, phase_goal: int, final: bool) -> None:
         self.phase_goal = phase_goal
@@ -30,39 +30,39 @@ class Tracking:
         self.suffix_silence = False
         self.start_audio = False
 
-    # Un par de muestras, que es silencio o es de una fase.
+    # A pair of samples, which is silence or is of a phase.
     def take(self, couple: tuple[float, float]) -> None:
         if not all(map(math.isfinite, couple)):
-            raise ErrorCapture("muestra no finita")
+            raise ErrorCapture("a sample is not finite")
         if couple == (0.0, 0.0):
             self.take_silence()
             return
         if self.suffix_silence:
-            raise ErrorCapture("audio después del silencio final")
+            raise ErrorCapture("audio after the final silence")
         try:
             phase = VALUES_PHASE.index(couple) + 1
         except ValueError as error:
-            raise ErrorCapture("par pcm desconocido o mezcla de fases") from error
+            raise ErrorCapture("unknown pcm pair or a mix of phases") from error
         self.start_audio = True
         self.take_phase(phase)
 
-    # El silencio solo va antes del audio, o al final de una captura que ya cumplió.
+    # Silence only goes before the audio, or at the end of a capture that is already complete.
     def take_silence(self) -> None:
         if not self.start_audio:
             return
         if not self.final or not self.goal_complete:
-            raise ErrorCapture("silencio inesperado después del inicio de audio")
+            raise ErrorCapture("unexpected silence after the start of the audio")
         self.suffix_silence = True
         self.segment_goal = 0
 
-    # Las fases van en orden, y después de la buscada no hay otra.
+    # The phases go in order, and there is none after the target.
     def take_phase(self, phase: int) -> None:
         if phase > self.phase_goal:
-            raise ErrorCapture("fase posterior al objetivo")
+            raise ErrorCapture("phase after the target")
         if phase < self.phase_goal and self.goal_complete:
-            raise ErrorCapture("vuelta a fase anterior después del objetivo")
+            raise ErrorCapture("back to an earlier phase after the target")
         if phase < self.phase_current:
-            raise ErrorCapture("fases fuera de orden")
+            raise ErrorCapture("phases out of order")
         if phase > self.phase_current:
             self.phase_current = phase
             self.segment_goal = 0
@@ -72,26 +72,25 @@ class Tracking:
 
 
 def analyze_pcm(data: bytes, phase_goal: int, final: bool = True) -> int:
-    """valida fases ordenadas y devuelve el mayor tramo objetivo consecutivo.
+    """Checks the order of the phases and gives back the longest run of the target one.
 
-    se acepta un prefijo de silencio. antes de la fase objetivo se aceptan
-    únicamente fases conocidas anteriores y en orden. cualquier fase
-    posterior al objetivo se rechaza, y después del objetivo no se permite retroceder.
-    en captura final se permiten ceros solo como sufijo de apagado, después de
-    completar el tramo objetivo. en sondeo incremental no se permiten ceros
-    posteriores a audio ni se acepta una longitud desalineada.
+    Silence is accepted at the start. Before the target phase, only earlier known phases in their
+    order are accepted. Any phase after the target is refused, and after the target there is no way
+    back. In a final capture, zeros are only accepted at the end, once the target run is complete.
+    While it is still recording, zeros after the audio and a length that is not aligned are refused.
+
     """
     if phase_goal not in (1, 2, 3, 4):
-        raise ErrorCapture("fase objetivo fuera de 1..4")
+        raise ErrorCapture("the target phase is not in 1..4")
     if len(data) > MAX_BYTES:
-        raise ErrorCapture("captura excede 4 mib")
+        raise ErrorCapture("the capture is over 4 mib")
     if len(data) % 8:
-        raise ErrorCapture("captura estéreo f32le desalineada")
+        raise ErrorCapture("the f32le stereo capture is not aligned")
     if not data:
-        raise ErrorCapture("captura vacía")
+        raise ErrorCapture("empty capture")
     tracking = Tracking(phase_goal, final)
     for couple in struct.iter_unpack("<ff", data):
         tracking.take(couple)
     if final and not tracking.goal_complete:
-        raise ErrorCapture("menos de 512 cuadros consecutivos de la fase objetivo")
+        raise ErrorCapture("fewer than 512 frames in a row of the target phase")
     return tracking.maximum_goal

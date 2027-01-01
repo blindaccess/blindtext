@@ -1,45 +1,47 @@
 #!/usr/bin/env python3
-"""Verifica sin modificar la lista: códigos 0 aprobada, 1 fallida, 2 salteada."""
+"""Check without changing the list. Exit codes: 0 passed, 1 failed, 2 skipped."""
 
 import argparse
 import sys
 
 from comun import (
-    Salteada,
-    analizar,
-    cargar,
-    comparar,
-    fuentes_actuales,
-    imprimir,
-    raiz_repositorio,
+    Skipped,
+    analyze,
+    compare,
+    current_sources,
+    load,
+    repository_root,
+    show,
 )
 
 
-def ejecutar(argumentos: argparse.Namespace) -> int:
-    raiz = raiz_repositorio()
-    actuales = analizar(raiz, fuentes_actuales(raiz))
-    problemas = comparar(actuales, cargar(raiz), argumentos.modo)
-    resultado = {
-        "estado": "fallida" if problemas else "aprobada",
-        "detalle": f"{len(problemas)} incumplimientos nuevos, crecidos u obsoletos",
-        "problemas": [{"tipo": tipo, "hallazgo": item} for tipo, item in problemas],
+def check(arguments: argparse.Namespace) -> int:
+    root = repository_root()
+    current = analyze(root, current_sources(root))
+    problems = compare(current, load(root), arguments.mode)
+    result = {
+        "estado": "failed" if problems else "passed",
+        "detalle": f"{len(problems)} violations that are new, that grew or that are gone",
+        "problemas": [{"tipo": kind, "hallazgo": item} for kind, item in problems],
     }
-    imprimir(resultado, argumentos.json)
-    return 1 if problemas else 0
+    show(result, arguments.json)
+    return 1 if problems else 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--modo", choices=["topes", "duplicacion", "todos"], default="todos")
+    parser.add_argument(
+        "--modo", dest="mode", choices=["topes", "duplicacion", "todos"], default="todos"
+    )
     parser.add_argument("--json", action="store_true")
-    argumentos = parser.parse_args()
+    arguments = parser.parse_args()
     try:
-        return ejecutar(argumentos)
-    except Salteada as error:
-        imprimir({"estado": "salteada", "detalle": str(error)}, argumentos.json)
+        return check(arguments)
+    except Skipped as error:
+        show({"estado": "skipped", "detalle": str(error)}, arguments.json)
         return 2
     except (ValueError, OSError, KeyError, TypeError) as error:
-        imprimir({"estado": "fallida", "detalle": str(error)}, argumentos.json)
+        show({"estado": "failed", "detalle": str(error)}, arguments.json)
         return 1
 
 

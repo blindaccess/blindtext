@@ -114,8 +114,8 @@ fn pause_if_empty(samples: usize) {
     }
 }
 
-fn indicator(spoken_text: &str) -> Outcome<()> {
-    println!("{spoken_text}");
+fn indicator(text: &str) -> Outcome<()> {
+    println!("{text}");
     io::stdout().flush()?;
     Ok(())
 }

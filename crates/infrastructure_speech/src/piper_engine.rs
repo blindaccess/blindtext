@@ -117,7 +117,7 @@ pub enum ErrorPiperEngine {
 pub(super) struct Order {
     pub(super) id: u64,
     /// A text keeps its NUL here; the phonemes do not need one.
-    pub(super) spoken_text: [u8; IPA_MAX],
+    pub(super) text: [u8; IPA_MAX],
     pub(super) length: usize,
     pub(super) clip: Option<KeyClipCharacter>,
     pub(super) mark: MarkGeneration,
@@ -130,7 +130,7 @@ impl Order {
     pub(super) const fn blank(id: u64, mark: MarkGeneration) -> Self {
         Self {
             id,
-            spoken_text: [0; IPA_MAX],
+            text: [0; IPA_MAX],
             length: 0,
             clip: None,
             mark,
@@ -242,7 +242,7 @@ impl Piper {
     /// A cut from the same engine: invalidates what is pending and discards the PCM left in the
     /// ring, so the cut is heard immediately.
     fn cut_audio(&mut self) {
-        let mark = self.generations.current_item();
+        let mark = self.generations.current();
         if let concurrency::ProgressGeneration::AdvancedStage(new_instance) =
             self.generations.advance_from(mark)
         {
@@ -266,11 +266,11 @@ impl Piper {
     }
     pub(crate) fn start_echo(
         &mut self,
-        spoken_text: &str,
+        text: &str,
         clip: KeyClipCharacter,
     ) -> Result<(), ErrorPiperEngine> {
         self.admit(
-            spoken_text,
+            text,
             Priority::Interrupt,
             Some(clip),
             ModeInput::TextContent,
@@ -290,8 +290,8 @@ impl Piper {
     }
 
     /// Asks for the audio of a phrase that may come next. Any real order drops it.
-    pub(crate) fn anticipate(&mut self, spoken_text: &str) {
-        let bytes = spoken_text.as_bytes();
+    pub(crate) fn anticipate(&mut self, text: &str) {
+        let bytes = text.as_bytes();
         // The audio of a longer phrase has no place to wait.
         if bytes.len() > work::CACHED_TEXT_MAX
             || self.validate_input(ModeInput::TextContent, bytes).is_err()
@@ -301,10 +301,10 @@ impl Piper {
         let mut order = Order {
             length: bytes.len(),
             silent: true,
-            ..Order::blank(0, self.hints.current_item())
+            ..Order::blank(0, self.hints.current())
         };
-        order.spoken_text[..bytes.len()].copy_from_slice(bytes);
-        crate::text_controls::blank_controls(&mut order.spoken_text[..bytes.len()]);
+        order.text[..bytes.len()].copy_from_slice(bytes);
+        crate::text_controls::blank_controls(&mut order.text[..bytes.len()]);
         // Without room the hint is lost, and the phrase is only slower.
         if self.hint_orders.transmit_message(order).is_ok()
             && let Some(threadlet) = self.threadlet.as_ref()
@@ -317,22 +317,22 @@ impl Piper {
 impl SpeechEngine for Piper {
     type Error = ErrorPiperEngine;
 
-    fn launch(&mut self, spoken_text: &str, precedence: Priority) -> Result<(), Self::Error> {
-        self.admit(spoken_text, precedence, None, ModeInput::TextContent)
+    fn launch(&mut self, text: &str, precedence: Priority) -> Result<(), Self::Error> {
+        self.admit(text, precedence, None, ModeInput::TextContent)
     }
 
     fn synthesize(&mut self, destination: &mut [f32]) -> Result<ChunkSpeech, Self::Error> {
         // A cut left the ring with old audio: it is discarded entirely before delivering anything.
-        let current_item = self.generations.current_item();
-        if current_item != self.mark_audio {
-            self.mark_audio = current_item;
+        let current = self.generations.current();
+        if current != self.mark_audio {
+            self.mark_audio = current;
             self.discard_obsolete();
             return Ok(ChunkSpeech {
                 samples: 0,
                 completed_record: true,
             });
         }
-        let outcome = self.pcm.read_from(destination, current_item);
+        let outcome = self.pcm.read_from(destination, current);
         self.notify_space();
         let samples = outcome?;
         let completed_record = samples == 0 && self.without_activity();

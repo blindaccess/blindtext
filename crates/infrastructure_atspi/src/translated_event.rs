@@ -6,7 +6,7 @@ use domain::{
 };
 use infrastructure_dbus::Amount;
 
-use crate::input_event::{AtspiEvent, updates_terminal};
+use crate::atspi_event::{AtspiEvent, updates_terminal};
 use crate::mirror_feed::object_of;
 use crate::property_table::field_table;
 use crate::states::{state_of_value, value_of_detail};
@@ -147,7 +147,7 @@ fn state_named(detail: &str) -> Option<State> {
 
 // The value of an event as a text that nobody has looked at yet.
 fn text_of<'a>(event: &AtspiEvent<'a>) -> EventText<'a> {
-    let value = event.input_value.input_value();
+    let value = event.value.value();
     EventText::new(match value {
         Ok(Amount::StringValue(text)) => Some(text.bytes()),
         _ => None,
@@ -155,7 +155,7 @@ fn text_of<'a>(event: &AtspiEvent<'a>) -> EventText<'a> {
 }
 
 fn value_of<'a>(event: &AtspiEvent<'a>) -> EventValue<'a> {
-    match event.input_value.input_value() {
+    match event.value.value() {
         Ok(Amount::StringValue(text)) => EventValue::Text(EventText::new(Some(text.bytes()))),
         Ok(Amount::Structure(_)) => {
             object_of(event).map_or(EventValue::Nothing, EventValue::Object)
@@ -170,8 +170,8 @@ mod tests {
     use infrastructure_dbus::MessageText;
 
     use super::*;
-    use crate::input_event::decode_event;
-    use crate::tests_common::input_event;
+    use crate::atspi_event::decode_event;
+    use crate::tests_common::event_bytes;
 
     // Build an event of the bus and look at what it tells.
     fn told(
@@ -179,7 +179,7 @@ mod tests {
         data: i32,
         check: impl FnOnce(&AccessibleEvent<'_>),
     ) {
-        let bytes = input_event([class, kind], [":1.7", "/3"], detail, data, None);
+        let bytes = event_bytes([class, kind], [":1.7", "/3"], detail, data, None);
         let message = MessageText::decode_message(&bytes).unwrap();
         check(&translate(&decode_event(&message).unwrap()));
     }

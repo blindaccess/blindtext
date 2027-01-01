@@ -17,9 +17,17 @@ grep -q '^ExecStart=%h/\.local/bin/blindtext ' "$package/blindtext.service" || e
 # Keep the image folders closed to group writes, or the reader distrusts the desktop.
 umask 022
 
+# The shell takes the last newlines out of a name, and it would be the one of another folder.
+newline='
+'
+case "$destination" in
+  *"$newline"*) echo "The name of the build directory has a newline." >&2; exit 2 ;;
+esac
+
 # Everything is prepared apart, so a failure leaves the name free for the next attempt.
 [ ! -e "$destination" ] && [ ! -L "$destination" ] || { echo "Already there: $destination" >&2; exit 1; }
 parent=$(CDPATH='' cd -- "$(dirname -- "$destination")" && pwd)
+[ "$parent" -ef "$(dirname -- "$destination")" ] || { echo "The folder of the build has a newline at its end." >&2; exit 2; }
 finished="$parent/$(basename -- "$destination")"
 staging=$(mktemp -d "$parent/.live-image.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT

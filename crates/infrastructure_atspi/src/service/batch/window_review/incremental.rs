@@ -101,7 +101,7 @@ impl ServiceMirror {
         let (_, origin) = previous.live_origin(self.mirror());
         let origin = ReferenceObject {
             sender: &origin.sender,
-            path: &origin.file_path,
+            path: &origin.path,
         };
         let mut request = self.request_review_scope(origin, ReviewScope::Document, extent)?;
         reuse_document_sources(previous, &mut request);
@@ -233,7 +233,7 @@ pub(super) mod test_suite {
         RequestWindowReview {
             origin: AccessibleObject {
                 sender: ":1.1".to_owned(),
-                file_path: "/org/a11y/atspi/accessible/root".to_owned(),
+                path: "/org/a11y/atspi/accessible/root".to_owned(),
             },
             anchor: root,
             anchor_check: AnchorCheck::Done,

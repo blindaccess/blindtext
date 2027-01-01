@@ -77,7 +77,7 @@ sistema, y dio las mismas 17 frases. Por eso el paquete depende de `at-spi2-core
 ## Las voces
 
 El instalador deja las bibliotecas en `~/.local/lib/blindtext`, el español de RHVoice en
-`~/.local/share/blindtext/voces`, anota cada archivo en `~/.config/blindtext/voice-files` y crea la carpeta `~/BlindText` para las voces que baje cada uno. Cómo se
+`~/.local/share/blindtext/voces`, anota cada archivo en `~/.config/blindtext/voice-files` y cada carpeta que crea en `voice-folders`, al lado, y deja la carpeta `~/BlindText` para las voces que baje cada uno. Cómo se
 agregan está en [las voces de BlindText](voces.md), y por qué se hizo así, en la
 [decisión 0135](../decisiones/0135-voices-from-a-folder.md).
 

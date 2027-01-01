@@ -2,13 +2,13 @@
 # real test of `blindtext diagnostico hablar-foco`: headless gnome, a gtk4 app that moves focus,
 # private pipewire with a null sink and the speaking command. Linux only.
 #
-# Usage: scripts/speak-focus-tests.sh [--eventos N] [--salida ARCHIVO] [--binario RUTA]
-# [--prefijo-atspi DIR] [--prefijo-pipewire DIR] [--cpu-ocioso SEGUNDOS] [--opciones "TEXTO"]
+# Usage: scripts/speak-focus-tests.sh [--eventos N] [--salida FILE] [--binario PATH]
+# [--prefijo-atspi DIR] [--prefijo-pipewire DIR] [--cpu-ocioso SEGUNDOS] [--opciones "TEXT"]
 # [--segundos N] [--teclear-ms MS] [--intervalo-ms MS] [--activar-cada-ms MS] [--aplicacion
-# "COMANDO"] [--min-quantum CUADROS] --opciones passes those options as they are to `hablar-foco`
+# "COMMAND"] [--min-quantum CUADROS] --opciones passes those options as they are to `hablar-foco`
 # (for example "--adelanto 0 --latencia 256 --latencia-base 48000"). The command's output goes to
-# ARCHIVO (by default ./hablar-foco-salida.txt); pass it through `blindtext diagnostico latencia
-# ARCHIVO` to see the percentiles. --aplicacion launches that command (with `sh -c`, within the
+# FILE (by default ./hablar-foco-salida.txt); pass it through `blindtext diagnostico latencia
+# FILE` to see the percentiles. --aplicacion launches that command (with `sh -c`, within the
 # deadline) instead of the test gtk4 app: it serves other toolkits, for example "python3
 # scripts/test-application-gtk.py 3 20" (gtk3) or "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
 # QT_QPA_PLATFORM=wayland exec designer6" (qt). --min-quantum (or BLINDTEXT_MIN_QUANTUM) changes
@@ -25,7 +25,7 @@
 #
 # process CPU (ticks from /proc/PID/stat, utime plus stime): `cpu_serie:` is what is spent while the
 # app moves focus, and with --cpu-ocioso `cpu_idle:` is what is spent in those seconds without focus
-# changes. The two lines go to ARCHIVO.notas.
+# changes. The two lines go to FILE.notas.
 
 set -u
 
@@ -64,23 +64,28 @@ while [ "$#" -gt 0 ]; do
     --min-quantum) min_quantum=$2; shift 2 ;;
     --interno) internal=1; shift ;;
     --ayuda | -h) sed -n '2,15p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
-case "$events" in '' | *[!0-9]*) echo "error: --eventos pide un entero" >&2; exit 2 ;; esac
-case "$cpu_idle" in '' | *[!0-9]*) echo "error: --cpu-ocioso pide un entero" >&2; exit 2 ;; esac
-case "$interval_ms" in '' | *[!0-9]*) echo "error: --intervalo-ms pide un entero" >&2; exit 2 ;; esac
-case "$activate_each_ms" in '' | *[!0-9]*) echo "error: --activar-cada-ms pide un entero" >&2; exit 2 ;; esac
-case "$type_ms" in '' | *[!0-9]*) echo "error: --teclear-ms pide un entero" >&2; exit 2 ;; esac
-case "$min_quantum" in '' | *[!0-9]*) [ -z "$min_quantum" ] || { echo "error: --min-quantum pide un entero" >&2; exit 2; } ;; esac
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
+case "$events" in '' | *[!0-9]*) echo "error: --eventos needs an integer" >&2; exit 2 ;; esac
+case "$cpu_idle" in '' | *[!0-9]*) echo "error: --cpu-ocioso needs an integer" >&2; exit 2 ;; esac
+case "$interval_ms" in '' | *[!0-9]*) echo "error: --intervalo-ms needs an integer" >&2; exit 2 ;; esac
+case "$activate_each_ms" in '' | *[!0-9]*) echo "error: --activar-cada-ms needs an integer" >&2; exit 2 ;; esac
+case "$type_ms" in '' | *[!0-9]*) echo "error: --teclear-ms needs an integer" >&2; exit 2 ;; esac
+case "$min_quantum" in '' | *[!0-9]*) [ -z "$min_quantum" ] || { echo "error: --min-quantum needs an integer" >&2; exit 2; } ;; esac
 # `timeout 0` would never end, and an interval of zero has no events.
-[ "$interval_ms" -gt 0 ] || { echo "error: --intervalo-ms pide al menos 1" >&2; exit 2; }
-case "$seconds_app" in *[1-9]* | '') ;; *) echo "error: --segundos pide al menos 1" >&2; exit 2 ;; esac
-case "$seconds_app" in '' | *[!0-9]*) [ -z "$seconds_app" ] || { echo "error: --segundos pide un entero" >&2; exit 2; } ;; esac
+[ "$interval_ms" -gt 0 ] || { echo "error: --intervalo-ms needs at least 1" >&2; exit 2; }
+case "$seconds_app" in *[1-9]* | '') ;; *) echo "error: --segundos needs at least 1" >&2; exit 2 ;; esac
+case "$seconds_app" in '' | *[!0-9]*) [ -z "$seconds_app" ] || { echo "error: --segundos needs an integer" >&2; exit 2; } ;; esac
+# A product that goes round gives a time of zero too. Nobody waits for more than this.
+[ "$events" -le 100000 ] 2>/dev/null && [ "$interval_ms" -le 3600000 ] 2>/dev/null || {
+  echo "error: --eventos goes up to 100000 and --intervalo-ms up to 3600000" >&2
+  exit 2
+}
 [ -n "$binary" ] || binary="$directory_script/../target/debug/blindtext"
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
+[ -x "$binary" ] || { echo "error: the program $binary is missing; build it first" >&2; exit 2; }
 [ -n "$output_result" ] || output_result=$PWD/hablar-foco-salida.txt
 # A folder that is not there must not leave the name alone, which would be a file of the root.
 output_folder=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd) || exit 2
@@ -89,11 +94,11 @@ binary_folder=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd) || exit 2
 binary_absolute=$binary_folder/$(basename -- "$binary")
 # Opening an output empties it, so none can be the program under any name.
 for file_item in "$output_absolute" "$output_absolute.notas" "$output_absolute.errores"; do
-  [ ! "$file_item" -ef "$binary_absolute" ] || { echo "error: $file_item es el binario" >&2; exit 2; }
+  [ ! "$file_item" -ef "$binary_absolute" ] || { echo "error: $file_item is the program" >&2; exit 2; }
 done
 
 if [ "$internal" -eq 0 ]; then
-  [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: falta el prefijo de pipewire $prefix_pipewire" >&2; exit 2; }
+  [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: the pipewire prefix $prefix_pipewire is missing" >&2; exit 2; }
   PATH="$prefix_pipewire/bin:$PATH"
   LD_LIBRARY_PATH="$prefix_pipewire/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   SPA_PLUGIN_DIR="$prefix_pipewire/lib/spa-0.2"
@@ -107,7 +112,7 @@ if [ "$internal" -eq 0 ]; then
     config_temporary=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-config-pw.XXXXXX") || exit 2
     cp -R "$prefix_pipewire/share/pipewire/." "$config_temporary/" || exit 2
     sed -i "s/default.clock.min-quantum = 1024/default.clock.min-quantum = $min_quantum/" "$config_temporary/pipewire.conf" || exit 2
-    grep -q "default.clock.min-quantum = $min_quantum\$" "$config_temporary/pipewire.conf" || { echo "error: no se encontró min-quantum en pipewire.conf" >&2; exit 2; }
+    grep -q "default.clock.min-quantum = $min_quantum\$" "$config_temporary/pipewire.conf" || { echo "error: pipewire.conf has no min-quantum" >&2; exit 2; }
     PIPEWIRE_CONFIG_DIR=$config_temporary
   fi
   export PATH LD_LIBRARY_PATH SPA_PLUGIN_DIR PIPEWIRE_MODULE_DIR PIPEWIRE_CONFIG_DIR
@@ -164,7 +169,7 @@ while [ ! -S "$XDG_RUNTIME_DIR/wayland-0" ] && [ "$anticipated" -lt 200 ]; do
   sleep 0.1
   anticipated=$((anticipated + 1))
 done
-[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell no abrió wayland-0" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell did not open wayland-0" >&2; exit 1; }
 export WAYLAND_DISPLAY=wayland-0
 sleep 3
 
@@ -175,7 +180,7 @@ groups="$groups $keyboard"
 anticipated=0
 until grep -q '^listo' "$XDG_RUNTIME_DIR/teclado-virtual.log" 2>/dev/null; do
   if ! kill -0 "$keyboard" 2>/dev/null || [ "$anticipated" -ge 400 ]; then
-    echo "error: no se pudo abrir el teclado virtual" >&2
+    echo "error: the virtual keyboard could not be opened" >&2
     cat "$XDG_RUNTIME_DIR/teclado-virtual.log" "$XDG_RUNTIME_DIR/gnome-shell.log" >&2
     exit 1
   fi
@@ -191,13 +196,13 @@ groups="$groups $screen_reader"
 anticipated=0
 until grep -q '^listo:' "$output_result" 2>/dev/null; do
   # it may have been ready and ended since the last look
-  kill -0 "$screen_reader" 2>/dev/null || grep -q '^listo:' "$output_result" || { echo "error: hablar-foco terminó antes de estar listo" >&2; cat "$output_result.errores" >&2; exit 1; }
-  [ "$anticipated" -lt 300 ] || { echo "error: hablar-foco no estuvo listo en 30 segundos" >&2; exit 1; }
+  kill -0 "$screen_reader" 2>/dev/null || grep -q '^listo:' "$output_result" || { echo "error: hablar-foco ended before it was ready" >&2; cat "$output_result.errores" >&2; exit 1; }
+  [ "$anticipated" -lt 300 ] || { echo "error: hablar-foco was not ready in 30 seconds" >&2; exit 1; }
   sleep 0.1
   anticipated=$((anticipated + 1))
 done
 python3 "$directory_script/link-null-stream.py" "$screen_reader" >>"$output_result.notas" 2>&1 || {
-  echo "error: no se pudo enlazar el flujo al sumidero nulo" >&2
+  echo "error: the stream could not be linked to the null sink" >&2
   cat "$output_result.notas" >&2
   exit 1
 }
@@ -207,12 +212,21 @@ ticks_process() {
   awk '{ sub(/^.*\) /, ""); print $12 + $13 }' "/proc/$1/stat"
 }
 
+is_number() {
+  case "$1" in "" | *[!0-9]*) return 1 ;; esac
+}
+
 if [ "$cpu_idle" -gt 0 ]; then
   sleep 2
-  before=$(ticks_process "$screen_reader")
+  before=$(ticks_process "$screen_reader" 2>/dev/null)
   sleep "$cpu_idle"
-  after=$(ticks_process "$screen_reader")
-  echo "cpu_ocioso: ticks=$((after - before)) segundos=$cpu_idle clk_tck=$(getconf CLK_TCK)" >>"$output_result.notas"
+  after=$(ticks_process "$screen_reader" 2>/dev/null)
+  # the reader may end during the rest, and a missing reading is not a cost
+  if is_number "$before" && is_number "$after" && [ "$after" -ge "$before" ]; then
+    echo "cpu_ocioso: ticks=$((after - before)) segundos=$cpu_idle clk_tck=$(getconf CLK_TCK)" >>"$output_result.notas"
+  else
+    echo "cpu_ocioso: no measurement" >>"$output_result.notas"
+  fi
 fi
 
 # the app moves focus once in each interval; it lasts just long enough for the requested events,
@@ -286,7 +300,7 @@ while kill -0 "$screen_reader" 2>/dev/null && [ "$anticipated" -lt 150 ]; do
   anticipated=$((anticipated + 1))
 done
 if kill -0 "$screen_reader" 2>/dev/null; then
-  echo "error: hablar-foco no terminó cuando se le pidió" >&2
+  echo "error: hablar-foco did not end when it was asked to" >&2
   /bin/kill -KILL -- "-$screen_reader" 2>/dev/null
   wait "$screen_reader"
   current_status=1
@@ -300,20 +314,20 @@ wait "$sampler"
 [ "$status_app" -ne 124 ] || ! grep -q '^timeout: .*TERM' "$XDG_RUNTIME_DIR/timeout.log" || status_app=0
 case "$status_app" in
   0) ;;
-  *) echo "error: la aplicación terminó con estado $status_app" >&2; [ "$current_status" -ne 0 ] || current_status=1 ;;
+  *) echo "error: the application ended with status $status_app" >&2; [ "$current_status" -ne 0 ] || current_status=1 ;;
 esac
 # Only the test application with its own duration has time for every event.
 needed=1
 [ -n "$seconds_app$application_command" ] || needed=$events
 focuses=$(sed -n 's/^hablar_foco_fin:.* focos=\([0-9][0-9]*\).*/\1/p' "$output_result" | tail -1)
 [ "${focuses:-0}" -ge "$needed" ] || {
-  echo "error: llegaron ${focuses:-0} focos y hacían falta $needed" >&2
+  echo "error: ${focuses:-0} focuses came and $needed were needed" >&2
   [ "$current_status" -ne 0 ] || current_status=1
 }
 if [ -z "$ticks_start" ] || [ ! -s "$sampling" ]; then
-  echo "cpu_serie: sin medición" >>"$output_result.notas"
+  echo "cpu_serie: no measurement" >>"$output_result.notas"
 else
-  echo "cpu_serie: ticks=$(LC_ALL=C awk -v inicio="$ticks_start" '{ print $1 - inicio }' "$sampling") segundos=$(LC_ALL=C awk -v inicio="$start_series" '{ printf "%.1f", $2 - inicio }' "$sampling") clk_tck=$(getconf CLK_TCK)" >>"$output_result.notas"
+  echo "cpu_serie: ticks=$(LC_ALL=C awk -v start="$ticks_start" '{ print $1 - start }' "$sampling") segundos=$(LC_ALL=C awk -v start="$start_series" '{ printf "%.1f", $2 - start }' "$sampling") clk_tck=$(getconf CLK_TCK)" >>"$output_result.notas"
 fi
 for registration in gnome-shell gtk4; do
   if [ -s "$XDG_RUNTIME_DIR/$registration.log" ]; then

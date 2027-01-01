@@ -12,6 +12,8 @@ use crate::violations::{AttributeRequired, Violation};
 pub struct AttributeInternal {
     pub tier: String,
     pub lints: Vec<String>,
+    /// it comes from a `cfg_attr`, so some builds may not have it.
+    pub is_conditional: bool,
 }
 
 impl AttributeInternal {
@@ -40,23 +42,58 @@ pub fn lines_with_unsafe(tokens: &[Token]) -> Vec<usize> {
     line_count
 }
 
-/// reads the lints of `#![nivel( ... )]` from `tokens[startup_state]`, right after the parenthesis.
-fn read_lints(tokens: &[Token], startup_state: usize) -> Vec<String> {
-    let mut lints = Vec::new();
-    let mut current_item = String::new();
-    for token in &tokens[startup_state..] {
-        match &token.element {
-            Element::Word(lexical_item) => current_item.push_str(lexical_item),
-            Element::TwoPoints => current_item.push_str("::"),
-            Element::Symbol(',') => lints.push(std::mem::take(&mut current_item)),
-            Element::Symbol(')' | ']') => break,
-            Element::Symbol(_) => {}
-        }
+/// splits what is between parentheses at its own commas, and not at the ones of what it has inside.
+fn parts_of(tokens: &[Token]) -> Vec<&[Token]> {
+    let mut depth = 0_usize;
+    let commas = tokens.split(|token| {
+        let opens = ['(', '[', '{'].iter().any(|sign| token.is_symbol(*sign));
+        let closes = [')', ']', '}'].iter().any(|sign| token.is_symbol(*sign));
+        depth = (depth + usize::from(opens)).saturating_sub(usize::from(closes));
+        depth == 0 && token.is_symbol(',')
+    });
+    commas.filter(|part| !part.is_empty()).collect()
+}
+
+/// the name of a lint, such as `clippy::all`.
+fn read_lint(tokens: &[Token]) -> String {
+    let words = tokens.iter().map(|token| match &token.element {
+        Element::Word(lexical_item) => lexical_item.as_str(),
+        Element::TwoPoints => "::",
+        Element::Symbol(_) => "",
+    });
+    words.collect()
+}
+
+/// reads `nivel(lint, ...)`, also the ones inside `cfg_attr(condition, ...)`. What no build has is left.
+fn read_attribute(tokens: &[Token], is_conditional: bool, attributes: &mut Vec<AttributeInternal>) {
+    let [name, open, contents @ .., close] = tokens else {
+        return;
+    };
+    let Element::Word(tier) = &name.element else {
+        return;
+    };
+    if !open.is_symbol('(') || !close.is_symbol(')') {
+        return;
     }
-    if !current_item.is_empty() {
-        lints.push(current_item);
+    let parts = parts_of(contents);
+    if tier != "cfg_attr" {
+        attributes.push(AttributeInternal {
+            tier: tier.clone(),
+            lints: parts.into_iter().map(read_lint).collect(),
+            is_conditional,
+        });
+        return;
     }
-    lints
+    let Some((condition, inner)) = parts.split_first() else {
+        return;
+    };
+    let is_empty = |word| matches!(condition, [name, _, _] if name.is_word(word));
+    if is_empty("any") {
+        return;
+    }
+    for part in inner {
+        read_attribute(part, is_conditional || !is_empty("all"), attributes);
+    }
 }
 
 /// inner attributes `#![...]` of the file itself. they come before everything else, so what looks
@@ -70,16 +107,9 @@ pub fn attributes_internal(tokens: &[Token]) -> Vec<AttributeInternal> {
         && bang.is_symbol('!')
         && bracket.is_symbol('[')
     {
-        if let Some([tier, parenthesis]) = tokens.get(start + 3..start + 5)
-            && parenthesis.is_symbol('(')
-            && let Element::Word(tier) = &tier.element
-        {
-            attributes.push(AttributeInternal {
-                tier: tier.clone(),
-                lints: read_lints(tokens, start + 5),
-            });
-        }
-        start = end_of_attribute(tokens, start + 3);
+        let end = end_of_attribute(tokens, start + 3);
+        read_attribute(&tokens[start + 3..end - 1], false, &mut attributes);
+        start = end;
     }
     attributes
 }
@@ -98,11 +128,18 @@ fn end_of_attribute(tokens: &[Token], contents: usize) -> usize {
     place
 }
 
-/// `true` if the last attribute that names the lint, which is the one in force, sets that level.
+/// `true` if the last attribute that names the lint, which is the one in force, sets that level in every
+/// build. One that only some builds have may take the protection away, and never gives it.
 fn is_in_force(attributes: &[AttributeInternal], tier: &str, lint: &str) -> bool {
     let names_it = |a: &&AttributeInternal| a.lints.iter().any(|own| own == lint);
-    let last = attributes.iter().rev().find(names_it);
-    last.is_some_and(|a| a.is_value(tier, lint))
+    let same_level = |a: &&AttributeInternal| a.is_conditional && a.is_value(tier, lint);
+    let mut last = attributes
+        .iter()
+        .rev()
+        .filter(names_it)
+        .skip_while(same_level);
+    last.next()
+        .is_some_and(|a| !a.is_conditional && a.is_value(tier, lint))
 }
 
 /// attributes each root must have, depending on whether it may or may not have `unsafe`.
@@ -459,11 +496,13 @@ mod test_suite {
             [
                 AttributeInternal {
                     tier: "allow".to_owned(),
-                    lints: vec!["unsafe_code".to_owned()]
+                    lints: vec!["unsafe_code".to_owned()],
+                    is_conditional: false,
                 },
                 AttributeInternal {
                     tier: "warn".to_owned(),
-                    lints: vec!["clippy::pedantic".to_owned(), "missing_docs".to_owned()]
+                    lints: vec!["clippy::pedantic".to_owned(), "missing_docs".to_owned()],
+                    is_conditional: false,
                 },
             ]
         );
@@ -483,5 +522,32 @@ mod test_suite {
                 ..
             }]
         ));
+    }
+
+    // A change that only some builds have may also leave them without the protection.
+    #[test]
+    fn a_conditional_attribute_may_lower_the_protection() {
+        let lint = "unsafe_op_in_unsafe_fn";
+        for (attribute, is_protected) in [
+            (format!("cfg_attr(all(), allow({lint}))"), false),
+            (format!("cfg_attr(any(), allow({lint}))"), true),
+            (
+                format!("cfg_attr(test, allow(dead_code), warn({lint}))"),
+                false,
+            ),
+            (
+                format!("cfg_attr(all(), cfg_attr(not(any(a, b)), allow({lint})))"),
+                false,
+            ),
+            (format!("cfg_attr(test, deny({lint}))"), true),
+            ("cfg_attr(test, allow(dead_code))".to_owned(), true),
+        ] {
+            let source = WITH_UNSAFE.replace("pub fn", &format!("#![{attribute}]\npub fn"));
+            let found = check_unsafe("concurrency", &[root(&source)]);
+            assert_eq!(found.is_empty(), is_protected, "{attribute}");
+        }
+        // what only some builds have protects nobody else
+        let source = format!("#![allow(unsafe_code)]\n#![cfg_attr(test, deny({lint}))]\n");
+        assert_eq!(check_unsafe("concurrency", &[root(&source)]).len(), 1);
     }
 }

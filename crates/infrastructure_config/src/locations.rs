@@ -30,11 +30,11 @@ pub fn data_directory(xdg_data_home: Option<OsString>, home: Option<OsString>) -
 // Accept an absolute XDG path or its absolute home-directory fallback.
 fn xdg_directory(xdg: Option<OsString>, home: Option<OsString>, fallback: &str) -> Option<PathBuf> {
     xdg.map(PathBuf::from)
-        .filter(|file_path| file_path.is_absolute())
+        .filter(|folder| folder.is_absolute())
         .or_else(|| {
             home.map(PathBuf::from)
-                .filter(|file_path| file_path.is_absolute())
-                .map(|file_path| file_path.join(fallback))
+                .filter(|folder| folder.is_absolute())
+                .map(|folder| folder.join(fallback))
         })
 }
 
@@ -51,14 +51,14 @@ pub fn path_of_environment() -> Option<PathBuf> {
 mod test_suite {
     use super::*;
 
-    fn file_path(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+    fn config_path(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
         path_file(xdg.map(OsString::from), home.map(OsString::from))
     }
 
     #[test]
     fn xdg_config_home_takes_precedence_over_home() {
         assert_eq!(
-            file_path(Some("/x/conf"), Some("/home/u")),
+            config_path(Some("/x/conf"), Some("/home/u")),
             Some(PathBuf::from("/x/conf/blindtext/config.toml"))
         );
     }
@@ -66,7 +66,7 @@ mod test_suite {
     #[test]
     fn without_xdg_uses_home_config() {
         assert_eq!(
-            file_path(None, Some("/home/u")),
+            config_path(None, Some("/home/u")),
             Some(PathBuf::from("/home/u/.config/blindtext/config.toml"))
         );
     }
@@ -74,14 +74,14 @@ mod test_suite {
     #[test]
     fn relative_or_empty_xdg_path_is_ignored() {
         let expected_item = Some(PathBuf::from("/home/u/.config/blindtext/config.toml"));
-        assert_eq!(file_path(Some("conf"), Some("/home/u")), expected_item);
-        assert_eq!(file_path(Some(""), Some("/home/u")), expected_item);
+        assert_eq!(config_path(Some("conf"), Some("/home/u")), expected_item);
+        assert_eq!(config_path(Some(""), Some("/home/u")), expected_item);
     }
 
     #[test]
     fn no_routes_exist_when_none_are_usable() {
-        assert_eq!(file_path(None, None), None);
-        assert_eq!(file_path(Some("rel"), Some("")), None);
+        assert_eq!(config_path(None, None), None);
+        assert_eq!(config_path(Some("rel"), Some("")), None);
     }
 
     // Match the voice installer when the XDG data directory is replaced or invalid.

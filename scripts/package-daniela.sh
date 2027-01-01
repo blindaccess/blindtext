@@ -2,7 +2,7 @@
 # builds the package separate from the Daniela voice for Debian 13 x86_64: ONNX Runtime 1.31.1 and
 # the voice already split into encoder and decoder, with its installer and its licenses. Linux only.
 #
-# uso: scripts/package-daniela.sh [--ort DIR] [--voz DIR] [--salida DIR] [--benchmark-binary PATH]
+# usage: scripts/package-daniela.sh [--ort DIR] [--voz DIR] [--salida DIR] [--benchmark-binary PATH]
 #   [--flat-decoder PATH]
 #
 # --ort is the extracted folder of ONNX Runtime 1.31.1 (scripts/extract-onnx-runtime.py), with
@@ -27,15 +27,15 @@ while [ "$#" -gt 0 ]; do
     --salida) output_result=$2; shift 2 ;;
     --benchmark-binary) benchmark_binary=${2:?Missing benchmark executable}; shift 2 ;;
     --flat-decoder) flat_decoder=${2:?Missing decoder}; shift 2 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
 [ "$(uname -m)" = x86_64 ] || { echo "The Daniela archive requires x86_64." >&2; exit 2; }
 for file_item in "$ort/libonnxruntime.so.1.31.1" "$ort/LICENSE" "$ort/ThirdPartyNotices.txt" \
   "$voice/es_AR-daniela-high.onnx.json" "$voice/transmision/es_AR-daniela-high.encoder.onnx" \
   "${flat_decoder:-$voice/transmision/es_AR-daniela-high.decoder.onnx}"; do
-  [ -f "$file_item" ] || { echo "error: falta $file_item" >&2; exit 1; }
+  [ -f "$file_item" ] || { echo "error: $file_item is missing" >&2; exit 1; }
 done
 # Build the portable benchmark in its own target, under the package build lock.
 if [ -z "$benchmark_binary" ]; then
@@ -105,5 +105,5 @@ done
 install -m 644 "$root/project_data/systemd/blindtext-voice-check.service" "$destination/benchmark/" || exit 1
 tar -czf "$destination.tar.gz" -C "$staging" "$object_name" || exit 1
 publish_package "$staging" "$object_name" "$output_result" || exit 1
-echo "listo: $finished.tar.gz"
-echo "tamaño: $(du -h "$finished.tar.gz" | cut -f1)"
+echo "done: $finished.tar.gz"
+echo "size: $(du -h "$finished.tar.gz" | cut -f1)"

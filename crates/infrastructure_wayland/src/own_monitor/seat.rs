@@ -155,6 +155,10 @@ impl Seat {
                 self.bind_first_seat()
             }
             Event::Removed { name } => self.leave_seat(name),
+            Event::Deleted { id } => {
+                self.objects.forget(id);
+                Ok(())
+            }
             Event::Capabilities(capabilities) => {
                 self.follow_keyboard(capabilities & KEYBOARD_CAPABILITY != 0)
             }
@@ -189,16 +193,19 @@ impl Seat {
 
     /// Goes on with another seat if the one in use went away. Its layout comes with its keyboard.
     fn leave_seat(&mut self, name: u32) -> io::Result<()> {
-        let is_in_use = self.offers.first().is_some_and(|offer| offer.0 == name);
-        self.offers.retain(|offer| offer.0 != name);
-        if !is_in_use {
-            return Ok(());
+        let in_use = self.offers.first().copied().filter(|offer| offer.0 == name);
+        // the keyboard goes before its seat, while the version of both is known
+        if in_use.is_some() {
+            self.leave_keyboard()?;
         }
-        self.objects.keyboard = None;
-        self.objects.old_seats.extend(self.objects.seat.take());
-        // what was read of its keyboard says nothing of the next one
-        self.layout = None;
-        self.is_current = false;
+        self.offers.retain(|offer| offer.0 != name);
+        let Some((_, version)) = in_use else {
+            return Ok(());
+        };
+        if let Some(id) = self.objects.seat.filter(|_| version >= SEAT_VERSION) {
+            self.send(&Request::ReleaseSeat { id })?;
+        }
+        self.objects.retire_seat();
         self.delay = DEFAULT_DELAY;
         self.bind_first_seat()
     }
@@ -221,17 +228,18 @@ impl Seat {
                 self.objects.keyboard = Some(id);
                 self.send(&Request::GetKeyboard { seat, id })
             }
-            (false, Some(id)) => {
-                self.objects.keyboard = None;
-                // a layout that nobody has taken yet says nothing of the next keyboard
-                self.layout = None;
-                self.is_current = false;
-                let version = self.offers.first().map_or(0, |offer| offer.1);
-                if version >= RELEASE_VERSION {
-                    self.send(&Request::ReleaseKeyboard { id })?;
-                }
-                Ok(())
-            }
+            (false, Some(_)) => self.leave_keyboard(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Gives the keyboard in use back. A layout of it that nobody has taken yet says nothing of the next one.
+    fn leave_keyboard(&mut self) -> io::Result<()> {
+        self.layout = None;
+        self.is_current = false;
+        let version = self.offers.first().map_or(0, |offer| offer.1);
+        match self.objects.keyboard.take() {
+            Some(id) if version >= RELEASE_VERSION => self.send(&Request::ReleaseKeyboard { id }),
             _ => Ok(()),
         }
     }
@@ -352,5 +360,40 @@ mod test_suite {
         bring_layout(&mut seat, folder);
         seat.accept_layout();
         assert!(seat.has_keyboard());
+    }
+
+    // A seat that goes away is given back with its keyboard, as far as its version lets.
+    #[test]
+    fn a_seat_that_goes_gives_everything_back() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("socket");
+        let compositor = UnixListener::bind(&path).unwrap();
+        let limit = Instant::now() + Duration::from_secs(5);
+        let mut seat = Seat::new(SocketUnix::establish_connection(&path, limit).unwrap());
+        seat.complete_connection(limit).unwrap();
+        let (mut peer, _) = compositor.accept().unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let mut requests = move || {
+            let mut bytes = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut peer, &mut bytes);
+            bytes
+        };
+        for (name, version) in [(1, 2), (2, 4), (3, 9)] {
+            seat.apply(Event::SeatOffered { name, version }).unwrap();
+            seat.apply(Event::Capabilities(KEYBOARD_CAPABILITY))
+                .unwrap();
+            requests();
+            let (own, keyboard) = (seat.objects.seat.unwrap(), seat.objects.keyboard.unwrap());
+            seat.apply(Event::Removed { name }).unwrap();
+            let mut expected = Vec::new();
+            if version >= RELEASE_VERSION {
+                expected.extend(Request::ReleaseKeyboard { id: keyboard }.encode());
+            }
+            if version >= SEAT_VERSION {
+                expected.extend(Request::ReleaseSeat { id: own }.encode());
+            }
+            assert_eq!(requests(), expected, "{version}");
+            assert!(seat.objects.seat.is_none() && seat.objects.keyboard.is_none());
+        }
     }
 }

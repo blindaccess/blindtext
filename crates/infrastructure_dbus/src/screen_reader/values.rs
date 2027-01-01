@@ -54,11 +54,11 @@ impl<'a> Reader<'a> {
         match self.read_u32()? {
             0 => Ok(false),
             1 => Ok(true),
-            input_value => Err(ErrorCable::BooleanInvalid { input_value }),
+            value => Err(ErrorCable::BooleanInvalid { input_value: value }),
         }
     }
 
-    /// Reads a `STRING` without copying it. The UTF-8 is validated only in [`StringValue::spoken_text`].
+    /// Reads a `STRING` without copying it. The UTF-8 is validated only in [`StringValue::text`].
     ///
     /// # Errors
     /// [`ErrorCable::StringWithoutNul`], in addition to the number errors.

@@ -35,14 +35,14 @@ pub fn look_for_voices(folders: &[PathBuf], system: Option<&Path>) -> VoiceShelf
         found.walk(&system.join("voices"), 1);
         found.mark_as_installed();
     }
-    let mut damaged = Vec::new();
+    let mut refused = Vec::new();
     for folder in folders {
         // a folder full of other files does not hide the voices of the next one
         found.entries = 0;
-        damaged.extend(archive::unpack_new(folder));
+        refused.extend(archive::unpack_new(folder));
         found.walk(folder, DEPTH);
     }
-    let candidates = found.candidates(damaged);
+    let candidates = found.candidates(refused);
     VoiceShelf::new(candidates, found.resources())
 }
 
@@ -139,10 +139,10 @@ impl Found {
     }
 
     // Every voice, whole or not.
-    fn candidates(&self, damaged: Vec<String>) -> Vec<Candidate> {
-        let mut candidates: Vec<_> = damaged
+    fn candidates(&self, refused: Vec<(String, Lack)>) -> Vec<Candidate> {
+        let mut candidates: Vec<_> = refused
             .into_iter()
-            .map(|name| Candidate::incomplete(name, Lack::Damaged))
+            .map(|(name, lack)| Candidate::incomplete(name, lack))
             .collect();
         for (info, _) in &self.voices {
             let language = info.language.as_deref().unwrap_or_default();

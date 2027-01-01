@@ -30,7 +30,7 @@ impl VoiceState for SpeechOutput {
     }
 
     fn mark_of_now(&self) -> Option<VoiceMark> {
-        let mark = self.control_audio.current_item()?;
+        let mark = self.control_audio.current()?;
         Some(VoiceMark::new(mark.generation()))
     }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prueba el diagnóstico IPC del helper con un lector simulado, sin teclados."""
+"""Tests the IPC diagnostic of the helper with a fake reader, without keyboards."""
 
 import argparse
 import json
@@ -28,7 +28,7 @@ def receive_exact(connection: socket.socket, quantity: int) -> bytes:
     while len(data) < quantity:
         block_segment = connection.recv(quantity - len(data))
         if not block_segment:
-            raise RuntimeError("El helper cerró antes de terminar el saludo")
+            raise RuntimeError("The helper closed before the end of the greeting")
         data.extend(block_segment)
     return bytes(data)
 
@@ -52,7 +52,7 @@ def use_case(
     break_into_segments: bool = False,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="blindtext-canal-") as directory:
-        file_path = str(Path(directory) / "lector.sock")
+        file_path = str(Path(directory) / "reader.sock")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
             server.bind(file_path)
             server.listen(1)
@@ -69,7 +69,7 @@ def use_case(
                     delivered_value = receive_exact(connection, 32)
                     if delivered_value != plot(value_type=1):
                         raise RuntimeError(
-                            f"{object_name}: saludo diferente de los 32 bytes previstos"
+                            f"{object_name}: the greeting is not the 32 expected bytes"
                         )
                     verify_channel_limits(procedure)
                     if response is None:
@@ -86,11 +86,11 @@ def use_case(
                         output_result, faults = procedure.communicate(timeout=5)
                 if procedure.returncode != anticipated:
                     raise RuntimeError(
-                        f"{object_name}: salida {procedure.returncode}, se esperaba "
+                        f"{object_name}: output {procedure.returncode}, expected "
                         f"{anticipated}; {faults!r}"
                     )
                 if output_result or faults:
-                    raise RuntimeError(f"{object_name}: el helper interno produjo texto inesperado")
+                    raise RuntimeError(f"{object_name}: the inner helper gave unexpected text")
                 return {"caso": object_name, "codigo": procedure.returncode}
             finally:
                 if procedure.poll() is None:
@@ -102,21 +102,24 @@ def arguments_invalid(binary: Path) -> list[Any]:
     results = []
     for object_name, call_arguments in [
         ("sin_argumentos", []),
-        ("sesion_invalida", ["--comprobar-canal", "/no-existe", "z" * 32]),
-        ("argumento_sobrante", ["--comprobar-canal", "/no-existe", SESSION_CONTEXT.hex(), "extra"]),
+        ("sesion_invalida", ["--comprobar-canal", "/does-not-exist", "z" * 32]),
+        (
+            "argumento_sobrante",
+            ["--comprobar-canal", "/does-not-exist", SESSION_CONTEXT.hex(), "extra"],
+        ),
     ]:
         procedure = subprocess.run(
             [str(binary), *call_arguments], capture_output=True, timeout=5, check=False
         )
         if procedure.returncode != 2 or procedure.stdout or procedure.stderr:
-            raise RuntimeError(f"{object_name}: contrato de argumentos incumplido")
+            raise RuntimeError(f"{object_name}: the contract of the arguments was not met")
         results.append({"caso": object_name, "codigo": procedure.returncode})
     return results
 
 
 def execute() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, metavar="binario")
+    parser.add_argument("binary", type=Path, metavar="program")
     call_arguments = parser.parse_args()
     binary = call_arguments.binary.resolve(strict=True)
     startup_state = time.monotonic()
@@ -147,7 +150,7 @@ def execute() -> None:
             check=False,
         )
         if procedure.returncode != 3 or procedure.stdout or procedure.stderr:
-            raise RuntimeError("servidor_ausente: contrato de transporte incumplido")
+            raise RuntimeError("servidor_ausente: the contract of the transport was not met")
         results.append({"caso": "servidor_ausente", "codigo": procedure.returncode})
     print(
         json.dumps(
@@ -155,7 +158,7 @@ def execute() -> None:
             ensure_ascii=False,
         )
     )
-    print(f"Canal del helper: {len(results)} escenarios aprobados; sin abrir ni capturar teclados.")
+    print(f"Channel of the helper: {len(results)} scenarios passed; no keyboard was opened.")
 
 
 if __name__ == "__main__":

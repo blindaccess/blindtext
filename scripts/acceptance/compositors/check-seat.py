@@ -33,6 +33,18 @@ def require(condition: bool, detail: str) -> None:
         raise SystemExit(f"it did not work: {detail}")
 
 
+# The process of the reader, its run and how many times the service started it again.
+def run_of(owner: str) -> dict[str, str]:
+    lines = [line.partition("=") for line in owner.splitlines()]
+    run = {
+        name: value
+        for name, _, value in lines
+        if name in ("MainPID", "NRestarts", "InvocationID") and value
+    }
+    require(len(run) == 3, f"the run of the reader is not known: {owner}")
+    return run
+
+
 class LiveSeat:
     """Drive the real guest through its serial console and virtual keyboard."""
 
@@ -156,7 +168,8 @@ class LiveSeat:
     def owner(self) -> str:
         return self.command(
             "until_check systemctl --user is-active --quiet blindtext.service && "
-            "systemctl --user show blindtext.service -p ActiveState -p MainPID -p NRestarts && "
+            "systemctl --user show blindtext.service "
+            "-p ActiveState -p MainPID -p NRestarts -p InvocationID && "
             'pgrep -af -u "$(id -u)" "^/usr/local/bin/blindtext( |$)" && '
             "reader_pid=$(systemctl --user show blindtext.service -p MainPID --value) && "
             'test "$(pgrep -f -u "$(id -u)" "^/usr/local/bin/blindtext( |$)")" = "$reader_pid" && '
@@ -173,7 +186,7 @@ class LiveSeat:
             "gsettings set org.gnome.desktop.screensaver lock-enabled true"
         )
         print(f"Before lock, {profile}", flush=True)
-        self.owner()
+        before = run_of(self.owner())
         self.speech_probe("Check before lock")
         self.command(
             'lock_state() { test "$(loginctl show-session "$seat" -p LockedHint --value)" = '
@@ -187,7 +200,8 @@ class LiveSeat:
             self.key(key)
         self.command('until_check lock_state no && loginctl show-session "$seat" -p LockedHint')
         print(f"After unlock, {profile}", flush=True)
-        self.owner()
+        after = run_of(self.owner())
+        require(before == after, f"the reader was another one: {before}, {after}")
         self.speech_probe("Check after unlock")
         sayings = self.command(f"systemctl --user stop blindtext.service && cat {speech}")
         places = [sayings.find(words) for words in LOCK_PHRASES]

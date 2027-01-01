@@ -17,6 +17,8 @@ use ffi_linux::{check_replaceable, replace_private};
 
 /// Samples that fit in the dump (about three minutes at 22,050 Hz).
 const CAPACITY: usize = 4_000_000;
+/// Orders that fit in the index, far more than anybody hears in that time.
+const ORDERS: usize = 65_536;
 
 /// A dumped order: number, first sample and count.
 struct OrderDumped {
@@ -39,10 +41,12 @@ impl Dump {
         let destination = destination_of(env::var_os("BLINDTEXT_VOLCAR_VOZ")?)?;
         let mut samples = Vec::new();
         samples.try_reserve_exact(CAPACITY).ok()?;
+        let mut orders = Vec::new();
+        orders.try_reserve_exact(ORDERS).ok()?;
         Some(Self {
             destination,
             samples,
-            orders: Vec::new(),
+            orders,
             truncated_value: false,
         })
     }
@@ -56,13 +60,16 @@ impl Dump {
         }
     }
 
-    /// Copies a published sample of the order; when the buffer is full, it stops copying.
+    /// Copies a published sample of the order. Once the buffer or the index is full it stops copying, because
+    /// this thread may not take more memory.
     fn push_item(&mut self, id: u64, demonstration: i16) {
-        if self.samples.len() == CAPACITY {
-            self.truncated_value = true;
+        let is_new = self.orders.last().is_none_or(|order| order.id != id);
+        self.truncated_value |= self.samples.len() == self.samples.capacity()
+            || is_new && self.orders.len() == self.orders.capacity();
+        if self.truncated_value {
             return;
         }
-        if self.orders.last().is_none_or(|order| order.id != id) {
+        if is_new {
             self.orders.push(OrderDumped {
                 id,
                 startup_state: self.samples.len(),
@@ -92,8 +99,8 @@ impl Dump {
         for demonstration in &self.samples {
             bytes.extend_from_slice(&demonstration.to_le_bytes());
         }
-        let mut spoken_text = Vec::new();
-        self.write_index(&mut spoken_text)?;
+        let mut index_text = Vec::new();
+        self.write_index(&mut index_text)?;
         // an index of other samples would tell the wrong places
         if let Err(error) = fs::remove_file(&index)
             && error.kind() != io::ErrorKind::NotFound
@@ -101,21 +108,21 @@ impl Dump {
             return Err(error);
         }
         replace(&pcm, &bytes)?;
-        replace(&index, &spoken_text)
+        replace(&index, &index_text)
     }
 
     // Say where the samples of each order are.
-    fn write_index(&self, spoken_text: &mut impl Write) -> io::Result<()> {
-        writeln!(spoken_text, "orden id inicio muestras")?;
+    fn write_index(&self, output: &mut impl Write) -> io::Result<()> {
+        writeln!(output, "orden id inicio muestras")?;
         for order in &self.orders {
             writeln!(
-                spoken_text,
+                output,
                 "orden {} {} {}",
                 order.id, order.startup_state, order.samples
             )?;
         }
         writeln!(
-            spoken_text,
+            output,
             "total {} truncado {}",
             self.samples.len(),
             self.truncated_value
@@ -142,13 +149,35 @@ mod tests {
 
     use super::*;
 
-    fn dump_in(destination: PathBuf) -> Dump {
-        let mut dump = Dump {
+    // An empty dump with room for so many samples and orders.
+    fn empty_dump(destination: PathBuf, samples: usize, orders: usize) -> Dump {
+        Dump {
             destination,
-            samples: Vec::new(),
-            orders: Vec::new(),
+            samples: Vec::with_capacity(samples),
+            orders: Vec::with_capacity(orders),
             truncated_value: false,
-        };
+        }
+    }
+
+    // Short orders fill the index first, and a long one the samples. None of them takes more memory.
+    #[test]
+    fn a_full_dump_stops_without_more_memory() {
+        for (samples, orders, kept) in [(64, 3, 3), (2, 8, 2)] {
+            let mut dump = empty_dump(PathBuf::new(), samples, orders);
+            let room = |dump: &Dump| (dump.samples.capacity(), dump.orders.capacity());
+            let before = room(&dump);
+            for id in 1..=100 {
+                dump.push_block(id, &[0.5]);
+            }
+            assert_eq!(room(&dump), before);
+            assert_eq!((dump.samples.len(), dump.orders.len()), (kept, kept));
+            let indexed: usize = dump.orders.iter().map(|order| order.samples).sum();
+            assert!(dump.truncated_value && indexed == kept);
+        }
+    }
+
+    fn dump_in(destination: PathBuf) -> Dump {
+        let mut dump = empty_dump(destination, 64, 8);
         dump.push_block(7, &[0.5, -1.0, 0.0]);
         dump.push_block(8, &[i16::MAX.into()].map(|sample: f32| sample / 32_768.0));
         dump

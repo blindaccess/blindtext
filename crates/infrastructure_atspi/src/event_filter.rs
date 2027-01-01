@@ -6,7 +6,7 @@
 use accessible_mirror::Mirror;
 use infrastructure_dbus::MessageText;
 
-use crate::input_event::{PREFIX_INTERFACE_EVENT, REGISTRY_KEYBOARD};
+use crate::atspi_event::{PREFIX_INTERFACE_EVENT, REGISTRY_KEYBOARD};
 
 /// Says whether it is worth decoding the body. What is not an event passes; an event from an
 /// application the mirror does not know, or with no sender, does not.
@@ -15,7 +15,7 @@ pub fn must_decode(mirror: &Mirror, correspondence: &MessageText<'_>) -> bool {
     let data_fields = &correspondence.masthead().data_fields;
     let Some(interface) = data_fields
         .interface
-        .and_then(|interface| interface.spoken_text().ok())
+        .and_then(|interface| interface.text().ok())
     else {
         return false;
     };
@@ -24,7 +24,7 @@ pub fn must_decode(mirror: &Mirror, correspondence: &MessageText<'_>) -> bool {
     }
     data_fields
         .sender
-        .and_then(|sender| sender.spoken_text().ok())
+        .and_then(|sender| sender.text().ok())
         .is_some_and(|sender| mirror.application_layer(sender).is_some())
 }
 
@@ -39,7 +39,7 @@ pub(crate) fn registry_input(interface: &str) -> bool {
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::tests_common::{input_event, owner_changed};
+    use crate::tests_common::{event_bytes, owner_changed};
     use accessible_mirror::LimitsMirror;
 
     fn mirror_with(bus: &str) -> Mirror {
@@ -55,7 +55,7 @@ mod test_suite {
 
     #[test]
     fn active_application_event_is_decoded() {
-        let bytes = input_event(
+        let bytes = event_bytes(
             ["Object", "StateChanged"],
             [":1.7", "/org/a11y/atspi/accessible/3"],
             "focused",
@@ -70,7 +70,7 @@ mod test_suite {
 
     #[test]
     fn event_from_inactive_application_is_discarded() {
-        let bytes = input_event(
+        let bytes = event_bytes(
             ["Object", "StateChanged"],
             [":1.8", "/org/a11y/atspi/accessible/3"],
             "focused",

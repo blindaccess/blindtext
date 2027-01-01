@@ -18,7 +18,7 @@ reserve_prefix() { # PREFIX
       fi
       # Only a name that another run took first is worth another try.
       if [ ! -e "$1-$number.log" ] && [ ! -h "$1-$number.log" ]; then
-        printf 'error: no se pudo crear %s\n' "$1-$number.log" >&2
+        printf 'error: could not create %s\n' "$1-$number.log" >&2
         return 1
       fi
     fi

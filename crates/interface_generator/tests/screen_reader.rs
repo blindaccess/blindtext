@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 use interface_generator::error::ErrorReader;
+use interface_generator::folder::read_plain;
 use interface_generator::model::{Direction, Interface};
 use interface_generator::screen_reader::read_interfaces;
 use std::fs;
@@ -16,9 +17,9 @@ fn read_folder(folder: &Path) -> Vec<Interface> {
     for input_entry in fs::read_dir(folder).unwrap() {
         let file_path = input_entry.unwrap().path();
         if file_path.extension().is_some_and(|e| e == "xml") {
-            let spoken_text = fs::read_to_string(&file_path).unwrap();
-            let read_items = read_interfaces(&spoken_text)
-                .unwrap_or_else(|e| panic!("{}: {e}", file_path.display()));
+            let xml = read_plain(&file_path).unwrap();
+            let read_items =
+                read_interfaces(&xml).unwrap_or_else(|e| panic!("{}: {e}", file_path.display()));
             all_items.extend(read_items);
         }
     }
@@ -35,11 +36,11 @@ fn atspi_has_249_members() {
 #[test]
 fn get_string_at_offset_has_ii_signature() {
     let interfaces = read_folder(&root().join("atspi"));
-    let spoken_text = interfaces
+    let text_interface = interfaces
         .iter()
         .find(|i| i.object_name == "org.a11y.atspi.Text")
         .unwrap();
-    let method = spoken_text
+    let method = text_interface
         .methods
         .iter()
         .find(|m| m.object_name == "GetStringAtOffset")
@@ -126,11 +127,19 @@ fn a_pipe_is_not_an_interface() {
     let root = folder.clone();
     std::thread::spawn(move || {
         let errors = [read_files(listed), read_folder(&root)];
-        let _ = done.send(errors.map(|read| read.map_err(|error| error.to_string())));
+        // a generated file that is a pipe is another one, and it is not waited for either
+        let generated = interface_generator::files::FileGenerated {
+            object_name: "pipe.xml",
+            contents: "<node/>".to_owned(),
+        };
+        let distinct = interface_generator::files::files_distinct(&[generated], &root);
+        let errors = errors.map(|read| read.map_err(|error| error.to_string()));
+        let _ = done.send((errors, distinct));
     });
-    let errors = heard
+    let (errors, distinct) = heard
         .recv_timeout(std::time::Duration::from_secs(10))
         .unwrap();
+    assert_eq!(distinct, ["pipe.xml"]);
     for read in errors {
         assert!(read.unwrap_err().contains("pipe.xml"));
     }

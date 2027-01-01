@@ -42,7 +42,7 @@ impl<O: Copy + Eq> ReadingCourse<O> {
     /// The object that is being read.
     #[must_use]
     pub const fn object(&self) -> &O {
-        self.traversal.current_item()
+        self.traversal.place()
     }
 
     /// Goes on to another object, unless the reading has been there.

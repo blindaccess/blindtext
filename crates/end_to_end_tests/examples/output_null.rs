@@ -305,7 +305,7 @@ mod linux {
     fn cut_queued(source: &mut Source<64>) -> Outcome {
         let old = source
             .control
-            .current_item()
+            .current()
             .ok_or_else(|| failure("audio.marca_inicial_ausente"))?;
         source.fill(&[OLD; QUEUED])?;
         source.control.cut_off()?;

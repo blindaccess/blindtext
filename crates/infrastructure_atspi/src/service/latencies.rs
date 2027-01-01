@@ -124,7 +124,7 @@ impl ServiceMirror {
     pub fn measure_round_trips(
         &mut self,
         bus: &str,
-        file_path: &str,
+        path: &str,
         quantity: usize,
         per_direct: bool,
     ) -> Result<Vec<Duration>, ErrorAtspi> {
@@ -151,7 +151,7 @@ impl ServiceMirror {
             session.invoke(
                 Call {
                     destination,
-                    file_path: file_path.as_bytes(),
+                    path: path.as_bytes(),
                     interface: Query::Role.interface(),
                     member: Query::Role.member(),
                     signature: b"",

@@ -17,16 +17,16 @@ fn converts_names() {
 fn generates_one_constant_per_member_without_duplicates() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../interfaces");
     let interfaces = read_folder(&root).unwrap();
-    let spoken_text = generate_constants(&interfaces);
+    let code = generate_constants(&interfaces);
     let expected_items: usize = interfaces.iter().map(|i| 1 + i.amount_members()).sum();
-    let names: Vec<&str> = spoken_text
+    let names: Vec<&str> = code
         .lines()
         .filter_map(|l| l.strip_prefix("pub const "))
         .filter_map(|l| l.split(':').next())
         .collect();
     assert_eq!(names.len(), expected_items);
     assert_eq!(names.iter().collect::<HashSet<_>>().len(), expected_items);
-    assert!(spoken_text.contains(
+    assert!(code.contains(
         "pub const METHOD_ORG_A11Y_ATSPI_TEXT_GET_STRING_AT_OFFSET: &str = \"GetStringAtOffset\";"
     ));
 }

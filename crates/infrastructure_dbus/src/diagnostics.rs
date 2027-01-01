@@ -22,7 +22,7 @@ const LONG_ID_MACHINE: usize = 32;
 pub struct ObjectDiagnostic<'a> {
     /// Service name; `None` on a direct connection, which carries no destination.
     pub destination: Option<&'a str>,
-    pub file_path: DirectoryPath<'a>,
+    pub path: DirectoryPath<'a>,
 }
 
 impl ObjectDiagnostic<'_> {
@@ -81,7 +81,7 @@ impl ObjectDiagnostic<'_> {
     ) -> Result<&'a [u8], ErrorCable> {
         let data_fields = DataFields::call_method(
             self.destination,
-            self.file_path,
+            self.path,
             interface,
             member,
             MethodSignature::EMPTIES,
@@ -117,7 +117,7 @@ pub fn decode_response_machine_id<'a>(
     if !valid_state {
         return Err(ErrorResponse::IdentifierMachineInvalid);
     }
-    Ok(string.spoken_text()?)
+    Ok(string.text()?)
 }
 
 /// Reply to `Introspectable.Introspect`: the xml as text borrowed from the buffer, without copying
@@ -134,7 +134,7 @@ pub fn decode_response_introspect<'a>(
     let mut message_body = open_response(correspondence, "s")?;
     let string = message_body.read_string()?;
     require_end(&message_body)?;
-    Ok(string.spoken_text()?)
+    Ok(string.text()?)
 }
 
 #[cfg(test)]
@@ -149,11 +149,11 @@ mod test_suite {
     fn accessible_object(destination: Option<&str>) -> ObjectDiagnostic<'_> {
         ObjectDiagnostic {
             destination,
-            file_path: DirectoryPath::new(b"/org/blindtext/Test").unwrap(),
+            path: DirectoryPath::new(b"/org/blindtext/Test").unwrap(),
         }
     }
 
-    fn response(order: OrderBytes, signature: &[u8], spoken_text: Option<&str>) -> Vec<u8> {
+    fn response(order: OrderBytes, signature: &[u8], text: Option<&str>) -> Vec<u8> {
         let mut buffer_data = [0_u8; 256];
         let data_fields = DataFields {
             serial_response: Some(7),
@@ -168,11 +168,8 @@ mod test_suite {
             &data_fields,
         )
         .unwrap();
-        if let Some(spoken_text) = spoken_text {
-            correspondence
-                .message_body()
-                .write_string(spoken_text)
-                .unwrap();
+        if let Some(text) = text {
+            correspondence.message_body().write_string(text).unwrap();
         }
         correspondence.complete().unwrap().to_vec()
     }
@@ -260,13 +257,13 @@ mod test_suite {
 
     #[test]
     fn machine_id_rejects_invalid_length_and_characters() {
-        for spoken_text in [
+        for machine_id in [
             "",
             "abc",
             "0123456789ABCDEF0123456789ABCDEF",
             &ID.replace('0', "g"),
         ] {
-            let bytes = response(OrderBytes::Small, b"s", Some(spoken_text));
+            let bytes = response(OrderBytes::Small, b"s", Some(machine_id));
             let correspondence = MessageText::decode_message(&bytes).unwrap();
             assert_eq!(
                 decode_response_machine_id(&correspondence),
@@ -283,11 +280,11 @@ mod test_suite {
         for order in COMMANDS {
             let bytes = response(order, b"s", Some(xml));
             let correspondence = MessageText::decode_message(&bytes).unwrap();
-            let spoken_text = decode_response_introspect(&correspondence).unwrap();
-            assert_eq!(spoken_text, xml);
+            let read = decode_response_introspect(&correspondence).unwrap();
+            assert_eq!(read, xml);
             // The text points inside the message buffer.
             let range_extent = bytes.as_ptr_range();
-            assert!(range_extent.contains(&spoken_text.as_ptr()));
+            assert!(range_extent.contains(&read.as_ptr()));
         }
     }
 

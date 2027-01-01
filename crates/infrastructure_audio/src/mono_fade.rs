@@ -98,12 +98,12 @@ impl FadeMono {
                 self.operation_mode = OperatingMode::WaitInput;
                 break;
             }
-            let input_value = f64::from(self.origin_state) * self.ramp.gain();
+            let gained = f64::from(self.origin_state) * self.ramp.gain();
             // The gain of FundidoCorte is bounded to [0, 1]; the source is a finite f32.
             #[allow(clippy::cast_possible_truncation)]
-            let input_value = input_value as f32;
-            *demonstration = input_value;
-            self.last_item = input_value;
+            let sample = gained as f32;
+            *demonstration = sample;
+            self.last_item = sample;
             written_records += 1;
             self.ramp.move_ahead();
             if self.ramp.completed_record() {
@@ -139,12 +139,12 @@ impl FadeMono {
                     self.last_item = demonstration;
                 } else {
                     let gain = 1.0 - self.ramp.gain();
-                    let input_value = f64::from(demonstration) * gain;
+                    let gained = f64::from(demonstration) * gain;
                     // The input gain is bounded to [0, 1].
                     #[allow(clippy::cast_possible_truncation)]
-                    let input_value = input_value as f32;
-                    *destination = input_value;
-                    self.last_item = input_value;
+                    let sample = gained as f32;
+                    *destination = sample;
+                    self.last_item = sample;
                     self.ramp.move_ahead();
                     if self.ramp.completed_record() {
                         self.operation_mode = OperatingMode::Direct;

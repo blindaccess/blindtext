@@ -241,7 +241,7 @@ impl VoiceOutput for SpeechOutput {
         self.causes.keep_first_sound(0);
         self.unrepeated.forget();
         self.replaced = true;
-        let Some(mark) = self.control_audio.current_item() else {
+        let Some(mark) = self.control_audio.current() else {
             return Ok(());
         };
         match self.producer.prepare_generation(&mark) {

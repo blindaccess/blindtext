@@ -24,7 +24,7 @@ fn print_output(fragments: &[infrastructure_atspi::service::FragmentReview]) {
         println!(
             "{startup_state}:{end_point}\t{:?}\t{:?}",
             piece.strip_off,
-            piece.spoken_text.as_str()
+            piece.text.as_str()
         );
     }
 }
@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bus = call_arguments
         .next()
         .ok_or("Falta el bus de la aplicación")?;
-    let file_path = call_arguments
+    let path = call_arguments
         .next()
         .ok_or("Falta la ruta del campo de texto")?;
     let connection = connect_bus_accessibility(
@@ -51,11 +51,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     service.incorporate(&AccessibleObject {
         sender: bus.clone(),
-        file_path: "/org/a11y/atspi/accessible/root".to_owned(),
+        path: "/org/a11y/atspi/accessible/root".to_owned(),
     });
     let mut request = RequestReview::new(ReferenceObject {
         sender: &bus,
-        path: &file_path,
+        path: &path,
     });
     let current_status = loop {
         let current_status = service.advance_review(&mut request)?;

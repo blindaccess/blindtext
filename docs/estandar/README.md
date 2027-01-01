@@ -54,9 +54,9 @@ un símbolo infractor exige corregirlo; el nombre viejo no ampara código nuevo.
 La gestión admite únicamente tres operaciones explícitas:
 
 ```sh
-python3 scripts/estandar_global/lista.py congelar
-python3 scripts/estandar_global/lista.py achicar
-python3 scripts/estandar_global/lista.py excepcion \
+python3 scripts/estandar_global/frozen_list.py congelar
+python3 scripts/estandar_global/frozen_list.py achicar
+python3 scripts/estandar_global/frozen_list.py excepcion \
   --identidad '["regla", "archivo", "sujeto"]' \
   --motivo 'Motivo concreto para apartarse de esta regla' \
   --decision docs/decisiones/NNNN-excepcion-concreta.md
@@ -120,7 +120,7 @@ El formato y el ancho de línea corresponden a `rustfmt`.
 
 ## Guías y glosario
 
-La lista configurable central `GLOSARIO` de `scripts/estandar_global/comun.py`
+La lista configurable central `GLOSSARY` de `scripts/estandar_global/comun.py`
 contiene `Manager`, `Helper`, `Service`, `Controller`, `Utils`. Se rechazan esos
 nombres exactos o como sufijo de declaraciones propias de tipos, traits, funciones
 y métodos inherentes. No se examinan cadenas, imports ni nombres de miembros

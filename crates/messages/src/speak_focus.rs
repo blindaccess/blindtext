@@ -220,7 +220,7 @@ pub const ELEMENTS: &str = "elementos";
 /// writes to `destination` what is said when focus reaches an object: its name and then its role,
 /// separated by a comma. without a name only the role is said, and an invalid role is not said.
 /// does not clear the destination: the caller clears it beforehand. writes with [`fmt::Write`], so
-/// it works with a [`TextFixed`](dominio::TextoFijo) without reserving memory.
+/// it works with a [`TextFixed`](domain::TextFixed) without reserving memory.
 ///
 /// # Errors
 /// Propagates the writer's first error; a `TextFixed` never fails.
@@ -230,9 +230,9 @@ pub fn write_focus(
     role: Role,
     language: SessionLanguage,
 ) -> fmt::Result {
-    let object_name = object_name.filter(|spoken_text| !spoken_text.is_empty());
-    if let Some(spoken_text) = object_name {
-        write_name(destination, spoken_text, language)?;
+    let object_name = object_name.filter(|name| !name.is_empty());
+    if let Some(name) = object_name {
+        write_name(destination, name, language)?;
     }
     if role == Role::Invalid {
         return Ok(());
@@ -275,12 +275,12 @@ pub fn write_context_changed(
 /// Propagates the writer's first error.
 pub fn write_change_table(
     destination: &mut impl fmt::Write,
-    data_field: domain::FieldTable,
-    spoken_text: &str,
+    field: domain::FieldTable,
+    text: &str,
     language: SessionLanguage,
 ) -> fmt::Result {
     use domain::FieldTable;
-    let (spanish, english) = match data_field {
+    let (spanish, english) = match field {
         FieldTable::Title => ("Título de tabla", "Table title"),
         FieldTable::Summary => ("Resumen de tabla", "Table summary"),
         FieldTable::HeaderRow => ("Encabezado de fila", "Row header"),
@@ -289,7 +289,7 @@ pub fn write_change_table(
         FieldTable::DescriptionColumn => ("Descripción de columna", "Column description"),
     };
     let name_prefix = language.text(spanish, english);
-    write!(destination, "{name_prefix}, {spoken_text}")
+    write!(destination, "{name_prefix}, {text}")
 }
 
 /// writes an announced ancestor and the separator with what follows: «nombre, rol. ». the caller
@@ -416,15 +416,14 @@ pub fn write_focus_continuation<W: fmt::Write, const N: usize>(
         if spoken.leaves_out(&data_record) {
             continue;
         }
-        let Some(spoken_text) =
-            text_data_for_role_in(language, data_record, accessible_object.role)
+        let Some(label) = text_data_for_role_in(language, data_record, accessible_object.role)
         else {
             continue;
         };
         if there_is_text {
             destination.write_str(", ")?;
         }
-        write!(destination, "{spoken_text}")?;
+        write!(destination, "{label}")?;
         there_is_text = true;
     }
     Ok(())
@@ -659,7 +658,7 @@ mod test_suite {
 
     #[test]
     fn continuation_adds_position_state_and_description_without_repeating_speech() {
-        let spoken_text = continuation(
+        let phrase = continuation(
             accessible_object(
                 Some("Guardar"),
                 Role::ElementOfList,
@@ -668,17 +667,17 @@ mod test_suite {
             true,
             true,
         );
-        assert_eq!(spoken_text, "marcado, tres de diez, conserva el documento");
+        assert_eq!(phrase, "marcado, tres de diez, conserva el documento");
     }
 
     #[test]
     fn continuation_reports_name_and_role_when_missing() {
-        let spoken_text = continuation(
+        let phrase = continuation(
             accessible_object(Some("Guardar"), Role::ControlButton, None),
             false,
             false,
         );
-        assert_eq!(spoken_text, "Guardar, botón, marcado");
+        assert_eq!(phrase, "Guardar, botón, marcado");
     }
 
     #[test]

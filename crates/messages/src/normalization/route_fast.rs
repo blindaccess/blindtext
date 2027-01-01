@@ -23,7 +23,7 @@ struct State {
 }
 
 /// `true` if the text and the options allow copying the input without normalizing it.
-pub(super) fn is_text_simple(spoken_text: &str, options: &NormalizationOptions<'_>) -> bool {
+pub(super) fn is_text_simple(text: &str, options: &NormalizationOptions<'_>) -> bool {
     if options.contents_value != ContentKind::TextContent || !dictionaries_empty(options) {
         return false;
     }
@@ -32,7 +32,7 @@ pub(super) fn is_text_simple(spoken_text: &str, options: &NormalizationOptions<'
         streak: 0,
         as_token: false,
     };
-    for character in spoken_text.chars() {
+    for character in text.chars() {
         if !allows_character(character)
             || is_named_symbol(character, options.score)
             || breaks_identifier(character, &current_status, options.separate_identifiers)

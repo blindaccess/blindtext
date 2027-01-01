@@ -47,15 +47,15 @@ impl ReaderLoop {
 
     /// a key's character is spoken or saved to confirm. it is called by the input thread's drain,
     /// after adopting that key's cut.
-    pub(super) fn echo_of_key(&mut self, input_event: &ReceivedKey) -> Result<(), LoopError> {
+    pub(super) fn echo_of_key(&mut self, received: &ReceivedKey) -> Result<(), LoopError> {
         if self.writing.mode == EchoMode::No
-            || super::confirmed_echo::is_dead_key(input_event.key.symbol)
+            || super::confirmed_echo::is_dead_key(received.key.symbol)
         {
             return Ok(());
         }
         let Some(character) = character_of_echo(
-            input_event.key.character(),
-            input_event.key.current_status,
+            received.key.character(),
+            received.key.current_status,
             self.writing.mode,
         ) else {
             return Ok(());

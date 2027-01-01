@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,3 +88,14 @@ def expect(session: Session, step: str, *words: str) -> None:
     require(len(said) == len(words), f"{step}: {len(words)} phrases were expected and not {said}")
     for word, text in zip(words, said, strict=True):
         require(word in text, f"{step}: {word!r} is not in {text!r}")
+
+
+# Each answer has to come in its own step, and a step without one has none. Only the phrases that
+# could be an answer count.
+def expect_each(
+    session: Session, answers: Mapping[str, str | None], is_answer: Callable[[str], object]
+) -> None:
+    for step, expected in answers.items():
+        said = [text for text in session.during(step) if is_answer(text)]
+        wanted = [] if expected is None else [expected]
+        require(said == wanted, f"{step}: {wanted} was expected and not {said}")

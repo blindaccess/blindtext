@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""prueba disponibilidad de KeyboardMonitor solo en un bus privado."""
+"""Tests if KeyboardMonitor is available, only on a private bus."""
 
 from __future__ import annotations
 
@@ -39,10 +39,10 @@ def call_arguments() -> tuple[Any, Any, Any]:
     parser.add_argument("--binario", required=True, dest="binary")
     data = parser.parse_args()
     file_path = Path(data.binary)
-    require(platform.system() == "Linux", "esta prueba solo corre en linux")
+    require(platform.system() == "Linux", "this test only runs on Linux")
     require(
         file_path.is_absolute() and file_path.is_file() and os.access(file_path, os.X_OK),
-        "--binario debe ser una ruta absoluta ejecutable",
+        "--binario has to be the absolute path of a program",
     )
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     require(
@@ -50,14 +50,14 @@ def call_arguments() -> tuple[Any, Any, Any]:
         and runtime.parent.name.startswith("blindtext-sesion-monitor-teclado.")
         and runtime.is_dir()
         and runtime.parent.is_dir(),
-        "se requiere el runtime privado monitor-teclado",
+        "the private runtime monitor-teclado is needed",
     )
     direction_value = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
-    require(bool(direction_value), "falta el bus privado")
+    require(bool(direction_value), "the private bus is missing")
     addresses = direction_value.split(";")
     require(
         len(addresses) == 1 and addresses[0].startswith("unix:path="),
-        "el bus de prueba debe usar un socket unix privado",
+        "the test bus has to use a private unix socket",
     )
     path_socket = Path(unquote(addresses[0].split(",", 1)[0].removeprefix("unix:path=")))
     try:
@@ -65,7 +65,7 @@ def call_arguments() -> tuple[Any, Any, Any]:
         socket_real = path_socket.resolve(strict=True)
         data_socket = socket_real.stat()
     except OSError as error:
-        raise RuntimeError("no se pudo validar el socket del bus privado") from error
+        raise RuntimeError("the socket of the private bus could not be checked") from error
     require(
         path_socket.is_absolute()
         and (
@@ -74,11 +74,11 @@ def call_arguments() -> tuple[Any, Any, Any]:
         )
         and stat.S_ISSOCK(data_socket.st_mode)
         and data_socket.st_uid == os.getuid(),
-        "el bus debe ser el socket unix propio creado por el lanzador aislado",
+        "the bus has to be the unix socket that the isolated launcher created",
     )
     require(
         not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"),
-        "esta sonda no debe ejecutarse con compositor ni pantalla",
+        "this probe must not run with a compositor or a screen",
     )
     return file_path, runtime, direction_value
 
@@ -93,7 +93,7 @@ class AvailabilityProbe:
         self.runtime = runtime
         self.direction_value = direction_value
         self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        require(bool(self.connection.get_unique_name()), "la conexión no obtuvo nombre único")
+        require(bool(self.connection.get_unique_name()), "the connection got no unique name")
         self.iteration_loop = GLib.MainLoop()
         self.startup_state = time.monotonic()
         self.upper_bound = self.startup_state + TIMEOUT_TOTAL
@@ -118,18 +118,18 @@ class AvailabilityProbe:
         if self.failure is not None:
             raise RuntimeError(self.failure)
         require(
-            self.item_index == len(CASES), "no se completaron los casos de disponibilidad/identidad"
+            self.item_index == len(CASES), "the cases of availability/identity were not completed"
         )
-        print("ausencia y rechazo de identidad comprobados", flush=True)
+        print("absence and refusal of identity checked", flush=True)
 
     def expire(self) -> bool:
-        self.failure = "se agotó el plazo global de 30 s"
+        self.failure = "the global time limit of 30 s ran out"
         self.iteration_loop.quit()
         return GLib.SOURCE_REMOVE
 
     def start_case(self) -> bool:
         if time.monotonic() >= self.upper_bound:
-            self.failure = "se agotó el plazo global antes del siguiente caso"
+            self.failure = "the global time limit ran out before the next case"
             self.iteration_loop.quit()
             return GLib.SOURCE_REMOVE
         self.operation_mode = CASES[self.item_index]
@@ -147,10 +147,10 @@ class AvailabilityProbe:
             )
             self.descriptor_output = self.child.stdout.fileno()
             os.set_blocking(self.descriptor_output, False)
-            print(f"caso {self.operation_mode}: iniciado pid={self.child.pid}", flush=True)
+            print(f"case {self.operation_mode}: started pid={self.child.pid}", flush=True)
             GLib.timeout_add(10, self.check_child)
         except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
-            self.failure = f"caso {self.operation_mode}: {error!r}"
+            self.failure = f"case {self.operation_mode}: {error!r}"
             self.iteration_loop.quit()
         return GLib.SOURCE_REMOVE
 
@@ -167,7 +167,7 @@ class AvailabilityProbe:
                 1000,
                 None,
             )
-            require(response.unpack() == (False,), "org.freedesktop.a11y.Manager no está ausente")
+            require(response.unpack() == (False,), "org.freedesktop.a11y.Manager is not absent")
             return
         if self.operation_mode == "sin-interfaz":
             xml = (
@@ -187,7 +187,7 @@ class AvailabilityProbe:
         self.registration = self.connection.register_object(
             PATH_MANAGER, self.node.interfaces[0], self.call, None, None
         )
-        require(self.registration != 0, "no se pudo exportar el objeto manager falso")
+        require(self.registration != 0, "the fake manager object could not be exported")
         response = self.connection.call_sync(
             "org.freedesktop.DBus",
             "/org/freedesktop/DBus",
@@ -200,7 +200,7 @@ class AvailabilityProbe:
             None,
         )
         source_code = response.unpack()[0]
-        require(source_code == 1, f"RequestName devolvió {source_code}, no propietario primario")
+        require(source_code == 1, f"RequestName gave {source_code}, not the primary owner")
         self.name_manager_claimed = True
 
     def call(  # noqa: PLR0913 # GDBus gives these parameters
@@ -219,12 +219,12 @@ class AvailabilityProbe:
             return
         if interface != INTERFACE_KEYBOARD or method != "WatchKeyboard":
             invocation.return_dbus_error(
-                "org.freedesktop.DBus.Error.UnknownMethod", "método inesperado en la sonda"
+                "org.freedesktop.DBus.Error.UnknownMethod", "unexpected method in the probe"
             )
             return
         if self.operation_mode == "negado":
             invocation.return_dbus_error(
-                "org.freedesktop.DBus.Error.AccessDenied", "denegado por la sonda privada"
+                "org.freedesktop.DBus.Error.AccessDenied", "denied by the private probe"
             )
         elif self.operation_mode == "plazo":
             self.invocations_pending.append(invocation)
@@ -233,7 +233,9 @@ class AvailabilityProbe:
             try:
                 self.send_response_of_other_sender(invocation)
             except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
-                self.failure_callback = f"no se pudo enviar respuesta con otro remitente: {error!r}"
+                self.failure_callback = (
+                    f"the answer with another sender could not be sent: {error!r}"
+                )
                 self.failure = self.failure_callback
                 self.iteration_loop.quit()
         else:
@@ -254,7 +256,7 @@ class AvailabilityProbe:
         require(
             correspondence.get_reply_serial() == call.get_serial()
             and correspondence.get_destination() == invocation.get_sender(),
-            "la respuesta espuria no conserva serie y destino del Rust",
+            "the spurious answer does not keep the serial and the destination of Rust",
         )
         correspondence.set_body(variant_empty())
         delivered_message = self.connection_restored.send_message(
@@ -263,7 +265,7 @@ class AvailabilityProbe:
         enqueued = (
             delivered_message[0] if isinstance(delivered_message, tuple) else delivered_message
         )
-        require(bool(enqueued), "GIO no encoló la respuesta de otro remitente")
+        require(bool(enqueued), "GIO did not queue the answer of another sender")
 
     def drain_output(self) -> None:
         if self.descriptor_output is None:
@@ -276,7 +278,7 @@ class AvailabilityProbe:
             if not block_segment:
                 return
             self.output_result.extend(block_segment)
-            require(len(self.output_result) <= LIMIT_OUTPUT, "la salida Rust excedió 64 KiB")
+            require(len(self.output_result) <= LIMIT_OUTPUT, "the output of Rust went over 64 KiB")
 
     def check_child(self) -> bool:
         try:
@@ -287,16 +289,14 @@ class AvailabilityProbe:
                 return GLib.SOURCE_REMOVE
             if self.child.poll() is None:
                 if time.monotonic() >= min(self.upper_bound, self.startup_state + TIMEOUT_CASE):
-                    self.failure = (
-                        f"caso {self.operation_mode}: el binario no terminó dentro del plazo"
-                    )
+                    self.failure = f"case {self.operation_mode}: the program did not end in time"
                     self.iteration_loop.quit()
                     return GLib.SOURCE_REMOVE
                 return GLib.SOURCE_CONTINUE
             self.drain_output()
             self.finish_case()
         except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
-            self.failure = f"caso {self.operation_mode}: {error!r}"
+            self.failure = f"case {self.operation_mode}: {error!r}"
             self.iteration_loop.quit()
         return GLib.SOURCE_REMOVE
 
@@ -307,22 +307,20 @@ class AvailabilityProbe:
         indicator = f"monitor rechazado: {self.operation_mode}"
         require(
             self.child.returncode == 0,
-            f"binario terminó con código {self.child.returncode}: {spoken_text[-2000:]}",
+            f"the program ended with code {self.child.returncode}: {spoken_text[-2000:]}",
         )
         require(
-            indicator in spoken_text.splitlines(), f"falta {indicator!r}: {spoken_text[-2000:]}"
+            indicator in spoken_text.splitlines(), f"missing {indicator!r}: {spoken_text[-2000:]}"
         )
         if self.operation_mode == "identidad":
-            print(
-                "peer falso sin Watch/Set/Grab; PID/UID suministrados por el bus real", flush=True
-            )
-        print(f"caso {self.operation_mode}: {indicator}", flush=True)
+            print("fake peer without Watch/Set/Grab; the real bus gives the PID/UID", flush=True)
+        print(f"case {self.operation_mode}: {indicator}", flush=True)
         self.require_name_monitor_free()
         if self.operation_mode == "identidad":
             self.drain_calls(self.child.pid)
             require(
                 self.calls_no_authorized == 0,
-                "el peer falso recibió llamadas antes del rechazo de identidad",
+                "the fake peer got calls before the identity was refused",
             )
         self.clear_manager()
         self.invocations_pending.clear()
@@ -350,17 +348,17 @@ class AvailabilityProbe:
         )
         return response.unpack()[0]
 
-    # El bus entrega las llamadas del hijo antes de darlo por ido; recién ahí se atienden y cuentan.
+    # The bus delivers the calls of the child before it says that it is gone, and then they count.
     def drain_calls(self, child_pid: int) -> None:
         upper_bound = min(self.upper_bound, time.monotonic() + 2.0)
         while self.is_connected(child_pid):
-            require(time.monotonic() < upper_bound, "el bus no soltó al hijo en 2 s")
+            require(time.monotonic() < upper_bound, "the bus did not let go of the child in 2 s")
             time.sleep(0.01)
         context = self.iteration_loop.get_context()
         while context.iteration(False):
             pass
 
-    # Si alguna conexión del bus es todavía de ese proceso.
+    # Tells if a connection of the bus is still of that process.
     def is_connected(self, process: int) -> bool:
         for name in self.ask_bus("ListNames", None, "(as)"):
             if not name.startswith(":"):
@@ -395,12 +393,12 @@ class AvailabilityProbe:
             input_values = response.unpack()
             require(
                 len(input_values) == 1 and type(input_values[0]) is bool,
-                "NameHasOwner no devolvió bool",
+                "NameHasOwner gave no bool",
             )
             if not input_values[0]:
                 return
             time.sleep(0.01)
-        raise RuntimeError("el binario no liberó org.gnome.Orca.KeyboardMonitor en 2 s")
+        raise RuntimeError("the program did not release org.gnome.Orca.KeyboardMonitor in 2 s")
 
     def clear_manager(self) -> None:
         if self.registration:
@@ -418,7 +416,7 @@ class AvailabilityProbe:
                 1000,
                 None,
             )
-            require(response.unpack()[0] == 1, "ReleaseName no liberó el manager falso")
+            require(response.unpack()[0] == 1, "ReleaseName did not release the fake manager")
             self.name_manager_claimed = False
 
     def clean_up(self) -> list[Any]:
@@ -432,20 +430,20 @@ class AvailabilityProbe:
                 try:
                     self.child.wait(timeout=2)
                 except subprocess.TimeoutExpired:
-                    failures.append("el hijo Rust no terminó tras terminate+kill")
+                    failures.append("the Rust child did not end after terminate+kill")
         if self.child is not None and self.child.stdout is not None:
             try:
                 self.drain_output()
                 self.child.stdout.close()
             except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
-                failures.append(f"cierre de stdout: {error!r}")
+                failures.append(f"closing stdout: {error!r}")
         try:
             self.clear_manager()
         except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
-            failures.append(f"limpieza del manager: {error!r}")
+            failures.append(f"cleanup of the manager: {error!r}")
         self.invocations_pending.clear()
         for failure in failures:
-            print(f"error de limpieza: {failure}", file=sys.stderr, flush=True)
+            print(f"error of the cleanup: {failure}", file=sys.stderr, flush=True)
         return failures
 
 

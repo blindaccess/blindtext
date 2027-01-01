@@ -1,4 +1,4 @@
-"""Valida dos CSV de latencia evdev/uinput y resume sus muestras."""
+"""Checks two CSV files of evdev/uinput latency and sums up their samples."""
 
 from __future__ import annotations
 
@@ -50,19 +50,19 @@ def integer_u64(spoken_text: str) -> int:
         or not spoken_text.isdecimal()
         or len(spoken_text) > 20
     ):
-        raise ValueError("entero CSV inválido")
+        raise ValueError("invalid integer in the CSV")
     input_value = int(spoken_text)
     if input_value > MAX_U64:
-        raise ValueError("entero CSV fuera de u64")
+        raise ValueError("integer of the CSV out of u64")
     return input_value
 
 
 def analyze(spoken_text: str) -> tuple[Record, ...]:
     if len(spoken_text.encode("utf-8")) > LIMIT_FILE:
-        raise ValueError("CSV excesivo")
+        raise ValueError("the CSV is too large")
     screen_reader = csv.DictReader(io.StringIO(spoken_text, newline=""), strict=True)
     if tuple(screen_reader.fieldnames or ()) != HEADER:
-        raise ValueError("cabecera CSV distinta")
+        raise ValueError("the header of the CSV is another")
     rows: list[Record] = []
     earlier_end = 0
     for item_index, row_entry in enumerate(screen_reader, start=1):
@@ -71,7 +71,7 @@ def analyze(spoken_text: str) -> tuple[Record, ...]:
             or set(row_entry) != set(HEADER)
             or any(input_value is None for input_value in row_entry.values())
         ):
-            raise ValueError("campos CSV distintos")
+            raise ValueError("the fields of the CSV are others")
         registration = Record(
             sequence_chain=integer_u64(row_entry["secuencia"]),
             couple=integer_u64(row_entry["par"]),
@@ -87,23 +87,23 @@ def analyze(spoken_text: str) -> tuple[Record, ...]:
         rows.append(registration)
         earlier_end = registration.end_ns
     if len(rows) != 2080:
-        raise ValueError("se requieren 2080 filas completas")
+        raise ValueError("2080 complete rows are needed")
     return tuple(rows)
 
 
 def validate_record(r: Record, sequence_chain: int, earlier_end: int) -> None:
     if r.sequence_chain != sequence_chain:
-        raise ValueError("secuencia inválida o duplicada")
+        raise ValueError("invalid or repeated sequence")
     pair_expected = (sequence_chain - 1) // 4 + 1
     if r.couple != pair_expected or not 1 <= r.couple <= PAIRS_TOTALS:
-        raise ValueError("par fuera de secuencia o de rango")
+        raise ValueError("pair out of sequence or of range")
     if r.phase != ("calentamiento" if r.couple <= PAIRS_WARMUP else "medicion"):
-        raise ValueError("fase inválida")
+        raise ValueError("invalid phase")
     source_code = CODES[(r.couple - 1) % len(CODES)]
     if r.source_code != source_code or r.input_value != (
         1 if (sequence_chain - 1) // 2 % 2 == 0 else 0
     ):
-        raise ValueError("código o valor fuera de la secuencia")
+        raise ValueError("code or value out of the sequence")
     item_position = (sequence_chain - 1) % 4
     first_traversal = "directo" if r.couple % 2 else "reinyectado"
     traversal_expected = (
@@ -112,26 +112,26 @@ def validate_record(r: Record, sequence_chain: int, earlier_end: int) -> None:
         else ("reinyectado" if first_traversal == "directo" else "directo")
     )
     if r.traversal != traversal_expected:
-        raise ValueError("orden de recorridos inválido")
+        raise ValueError("invalid order of the paths")
     if r.delta_ns == 0 or r.delta_ns > MAX_DELTA_NS:
-        raise ValueError("delta fuera del intervalo permitido")
+        raise ValueError("delta out of the allowed interval")
     if r.end_ns <= r.start_ns or r.end_ns - r.start_ns != r.delta_ns:
-        raise ValueError("tiempo incoherente")
+        raise ValueError("times that contradict each other")
     if r.start_ns <= earlier_end:
-        raise ValueError("intervalos superpuestos o fuera de orden")
+        raise ValueError("intervals that overlap or are out of order")
 
 
 def read_from(file_path: Path) -> tuple[Record, ...]:
     with file_path.open("rb") as file_item:
         data = file_item.read(LIMIT_FILE + 1)
     if len(data) > LIMIT_FILE:
-        raise ValueError("archivo CSV excesivo")
+        raise ValueError("the CSV file is too large")
     return analyze(data.decode("utf-8"))
 
 
 def analyze_series(series: list[tuple[Record, ...]]) -> dict[str, object]:
     if len(series) != 2:
-        raise ValueError("se requieren exactamente dos procesos")
+        raise ValueError("exactly two processes are needed")
     processed_items = []
     for item_index, records in enumerate(series, start=1):
         per_path = {
@@ -159,28 +159,26 @@ def analyze_series(series: list[tuple[Record, ...]]) -> dict[str, object]:
         )
     return {
         "unidad": "ns",
-        "medicion": "emisión antes de encolar uinput hasta lectura del informe de dos eventos",
-        "rutas": (
-            "directo y reinyección medidos en el mismo hilo con Instant; no son marcas input_event"
-        ),
-        "percentiles": "rango más cercano, sin interpolación",
+        "medicion": "from before queueing in uinput to the reading of the report of two events",
+        "rutas": ("both measured in the same thread with Instant; they are not input_event marks"),
+        "percentiles": "nearest rank, without interpolation",
         "interpretacion": (
-            "comparación de software en el entorno ensayado; no mide latencia "
-            "física ni de aplicación"
+            "comparison of software in the tested environment; it does not measure the latency "
+            "of the hardware or of an application"
         ),
-        "orden": "los órdenes alternados son observaciones y no demuestran causalidad",
+        "orden": "the alternate orders are observations and do not prove a cause",
         "series": processed_items,
     }
 
 
 def main(call_arguments: list[str]) -> int:
     if len(call_arguments) != 2:
-        raise ValueError("uso: reinjection_latency.py serie-1.csv serie-2.csv")
+        raise ValueError("usage: reinjection_latency.py series-1.csv series-2.csv")
     first, second = map(Path, call_arguments)
     series = [read_from(first), read_from(second)]
     # one measurement given twice is not two processes
     if first.samefile(second) or series[0] == series[1]:
-        raise ValueError("las dos series son la misma medición")
+        raise ValueError("both series are the same measurement")
     outcome = analyze_series(series)
     print(json.dumps(outcome, ensure_ascii=False, indent=2, allow_nan=False))
     return 0

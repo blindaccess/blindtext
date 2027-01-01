@@ -44,15 +44,13 @@ fn failed_query_does_not_repeat_call_that_invalidates_c_data() {
 
 #[test]
 fn null_metadata_is_not_hidden() {
-    for data_field in [
+    for field in [
         FieldCatalogVoices::Name,
         FieldCatalogVoices::Identifier,
         FieldCatalogVoices::Languages,
     ] {
         assert_eq!(
-            check_pointer(ptr::null(), data_field)
-                .unwrap_err()
-                .source_code(),
+            check_pointer(ptr::null(), field).unwrap_err().source_code(),
             CodeErrorCatalogVoices::NullValue
         );
     }
@@ -72,7 +70,7 @@ fn gender_and_age_preserve_every_c_byte() {
     );
     assert_eq!(AgeSpeechEspeak::from(0), AgeSpeechEspeak::NoSpecified);
     assert!(
-        matches!(AgeSpeechEspeak::from(255), AgeSpeechEspeak::Years(input_value) if input_value.get() == 255)
+        matches!(AgeSpeechEspeak::from(255), AgeSpeechEspeak::Years(years) if years.get() == 255)
     );
 }
 
@@ -114,10 +112,7 @@ fn language_query_preserves_each_pair_and_its_metadata() {
         assert!(std::ptr::eq(matched_item.language(), language_expected));
         assert_eq!(matched_item.voice().identifier(), "repetido");
         assert_eq!(matched_item.language().accessible_label(), "es-419");
-        assert_eq!(
-            matched_item.language().precedence().input_value(),
-            precedence
-        );
+        assert_eq!(matched_item.language().precedence().number(), precedence);
     }
     for accessible_label in ["", "ausente", "es-419 ", " es-419", "espaÑol"] {
         assert_eq!(catalog.per_language(accessible_label).count(), 0);

@@ -46,10 +46,9 @@ mod test_suite {
 
     #[test]
     fn recognizes_all_reference_relations() {
-        for input_value in 0..=22 {
-            let relation =
-                Relation::from_value(input_value).expect("valor enumerado en la referencia");
-            assert_eq!(relation.number(), input_value);
+        for number in 0..=22 {
+            let relation = Relation::from_value(number).expect("valor enumerado en la referencia");
+            assert_eq!(relation.number(), number);
         }
         assert_eq!(Relation::from_value(23), None);
         assert_eq!(Relation::from_value(u32::MAX), None);

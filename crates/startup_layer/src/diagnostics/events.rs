@@ -36,22 +36,22 @@ pub fn execute(options: &EventOptions) -> Outcome {
 }
 
 /// a wire value as short text. types that are not shown come out as `?`.
-fn value_to_text(input_value: &Amount<'_>) -> String {
-    if let Some(number) = integer_to_text(input_value) {
+fn value_to_text(value: &Amount<'_>) -> String {
+    if let Some(number) = integer_to_text(value) {
         return number;
     }
-    match input_value {
-        Amount::StringValue(spoken_text) => spoken_text.spoken_text().unwrap_or("?").to_owned(),
-        Amount::DirectoryPath(file_path) => file_path.spoken_text().to_owned(),
-        Amount::Boolean(input_value) => if *input_value { "si" } else { "no" }.to_owned(),
+    match value {
+        Amount::StringValue(string) => string.text().unwrap_or("?").to_owned(),
+        Amount::DirectoryPath(path) => path.text().to_owned(),
+        Amount::Boolean(value) => if *value { "si" } else { "no" }.to_owned(),
         Amount::Alternative(variant) => variant
-            .input_value()
+            .value()
             .map_or_else(|_| "?".to_owned(), |internal| value_to_text(&internal)),
         Amount::Structure(data_fields) => {
             // a reference (so) is shown as sender and path stuck together
             let parts: Vec<String> = data_fields
                 .clone()
-                .map(|data_field| data_field.map_or_else(|_| "?".to_owned(), |c| value_to_text(&c)))
+                .map(|field| field.map_or_else(|_| "?".to_owned(), |c| value_to_text(&c)))
                 .collect();
             parts.concat()
         }
@@ -60,8 +60,8 @@ fn value_to_text(input_value: &Amount<'_>) -> String {
 }
 
 /// an integer of any size as text.
-fn integer_to_text(input_value: &Amount<'_>) -> Option<String> {
-    Some(match input_value {
+fn integer_to_text(value: &Amount<'_>) -> Option<String> {
+    Some(match value {
         Amount::Byte(n) => n.to_string(),
         Amount::I16(n) => n.to_string(),
         Amount::U16(n) => n.to_string(),
@@ -83,9 +83,9 @@ mod linux {
         TIMEOUT_DEREGISTRATION, connect_bus_accessibility, list_applications,
         read_data_application, register_events, reregister_events, unregister_events,
     };
+    use infrastructure_atspi::atspi_event::{ErrorEvent, decode_event};
     use infrastructure_atspi::bus_address::SourceDirection;
     use infrastructure_atspi::event_channel::{ReceiverEvents, create_channel_events};
-    use infrastructure_atspi::input_event::{ErrorEvent, decode_event};
     use infrastructure_atspi::session::SessionBus;
 
     use domain::RequestSettings;
@@ -123,9 +123,13 @@ mod linux {
             .then(SignalsTermination::install_project)
             .transpose()?;
         let request = (request, options.preserve_settings);
-        settings::with_settings(&adapters, request, value_format, |_| {
-            execute_with_bus(options, limits, signals.as_ref())
-        })
+        settings::with_settings(
+            &mut std::io::stdout(),
+            &adapters,
+            request,
+            value_format,
+            |_, _| execute_with_bus(options, limits, signals.as_ref()),
+        )
     }
 
     /// When the monitor asks for the events again and when it ends.
@@ -173,18 +177,18 @@ mod linux {
             connect_bus_accessibility(&environment, TIMEOUT_REQUEST, move |event_signal| {
                 emitter.publish_value(event_signal);
             })?;
-        prepare(&mut connection, &mut output_result)?;
+        let is_registered = prepare(&mut connection, &mut output_result, || {
+            is_over(limits, signals, Instant::now())
+        })?;
         let session = &mut connection.accessibility;
-        let (printed, illegible) = print_events(
-            &mut receiver,
-            &mut output_result,
-            (limits, signals),
-            session,
-        )?;
-        // normal end: the registry is notified, without anything depending on it answering.
-        let unregistration =
-            unregister_events(&mut connection.accessibility, TIMEOUT_DEREGISTRATION);
-        write_deregistration(&mut output_result, unregistration)?;
+        let (mut printed, mut illegible) = (0, 0);
+        if is_registered {
+            let ends = (limits, signals);
+            (printed, illegible) = print_events(&mut receiver, &mut output_result, ends, session)?;
+            // normal end: the registry is notified, without anything depending on it answering.
+            let unregistration = unregister_events(session, TIMEOUT_DEREGISTRATION);
+            write_deregistration(&mut output_result, unregistration)?;
+        }
         output_result.text_line(
             texts::TYPE_END,
             &[
@@ -233,11 +237,7 @@ mod linux {
             &[
                 (
                     "objeto",
-                    format!(
-                        "{}{}",
-                        application_layer.sender, application_layer.file_path
-                    )
-                    .into(),
+                    format!("{}{}", application_layer.sender, application_layer.path).into(),
                 ),
                 ("toolkit", text(project_data.name_toolkit)),
                 ("version_toolkit", text(project_data.version_toolkit)),
@@ -248,11 +248,39 @@ mod linux {
         Ok(())
     }
 
-    /// state, applications and event registration, each step with its line.
+    // Whether the time is over or somebody has asked for the end.
+    fn is_over(
+        limits: Limits,
+        signals: Option<&SignalsTermination>,
+        now: Instant,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        let signalled = signals.map(SignalsTermination::receive).transpose()?;
+        Ok(signalled.flatten().is_some() || limits.end.is_some_and(|end| now >= end))
+    }
+
+    /// Takes the steps one after another until one fails or the end comes, and tells whether all of them were
+    /// taken. An application that does not answer costs its whole deadline, and the rest are not asked.
+    pub(super) fn each_until_the_end<T>(
+        steps: impl IntoIterator<Item = T>,
+        mut is_over: impl FnMut() -> Result<bool, Box<dyn std::error::Error>>,
+        mut take: impl FnMut(T) -> Outcome,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        for step in steps {
+            if is_over()? {
+                return Ok(false);
+            }
+            take(step)?;
+        }
+        Ok(!is_over()?)
+    }
+
+    /// state, applications and event registration, each step with its line. Gives `false` if the end came
+    /// before the registration.
     fn prepare(
         connection: &mut AccessibilityConnection,
         output_result: &mut Output<'_>,
-    ) -> Outcome {
+        is_over: impl FnMut() -> Result<bool, Box<dyn std::error::Error>>,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
         let origin_state = match connection.origin_state {
             SourceDirection::Environment => texts::SOURCE_ENVIRONMENT,
             SourceDirection::BusSession => texts::SOURCE_SESSION,
@@ -266,10 +294,14 @@ mod linux {
             ],
         )?;
         print_activation(connection, output_result)?;
-        for application_layer in list_applications(&mut connection.accessibility)? {
+        let applications = list_applications(&mut connection.accessibility)?;
+        let is_whole = each_until_the_end(applications, is_over, |application_layer| {
             let project_data =
                 read_data_application(&mut connection.accessibility, &application_layer);
-            print_application(output_result, &application_layer, project_data)?;
+            print_application(output_result, &application_layer, project_data)
+        })?;
+        if !is_whole {
+            return Ok(false);
         }
         let summary = register_events(&mut connection.accessibility)?;
         output_result.text_line(
@@ -279,7 +311,7 @@ mod linux {
                 ("eventos", number(summary.events)),
             ],
         )?;
-        Ok(())
+        Ok(true)
     }
 
     /// prints the events that arrive up to `upper_bound` (or forever). returns how many it printed and
@@ -294,9 +326,8 @@ mod linux {
         loop {
             let has_more = print_received(receiver, output_result, (&mut printed, &mut illegible))?;
             let currently = Instant::now();
-            let signalled = signals.map(SignalsTermination::receive).transpose()?;
             // nobody registers again once the time is over
-            if signalled.flatten().is_some() || limits.end.is_some_and(|end| currently >= end) {
+            if is_over(limits, signals, currently)? {
                 return Ok((printed, illegible));
             }
             if limits

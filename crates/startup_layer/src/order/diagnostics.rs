@@ -6,6 +6,7 @@ mod events;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
+use messages::diagnostics::help as texts;
 
 use domain::{
     EchoMode, PAUSE_MAXIMUM_PER_OMISSION_MS, PauseFinal, PauseMaximum, ReaderKey, ReaderVoice,
@@ -25,11 +26,9 @@ const MAXIMUM_ROUND_TRIPS: u64 = 1_000_000;
 
 #[derive(Debug, Subcommand)]
 pub enum DiagnosticCommand {
-    /// prints the real accessibility bus events, one per line.
-    #[command(name = "events", alias = "eventos")]
+    #[command(name = "events", alias = "eventos", about = texts::HELP_EVENTS)]
     Events(EventOptions),
-    /// builds the local mirror of each application's tree and dumps it.
-    #[command(name = "tree", alias = "arbol")]
+    #[command(name = "tree", alias = "arbol", about = texts::HELP_TREE)]
     Tree(TreeOptions),
     /// prints the object that has focus.
     #[command(name = "focus", alias = "foco", about = messages::diagnostics::HELP_FOCUS)]
@@ -61,7 +60,7 @@ pub struct SpeakFocusOptions {
         long = "voice", alias = "voz",
         value_name = "VOZ",
         value_parser = parse_voice,
-        help = messages::screen_reader::HELP_SPEECH
+        help = texts::HELP_MEASURED_VOICE
     )]
     pub voice: Option<ReaderVoice>,
     #[arg(
@@ -130,7 +129,7 @@ pub struct SpeakFocusOptions {
         help = messages::screen_reader::DANIELA_DEVICE
     )]
     pub daniela_device: Option<domain::InferenceDevice>,
-    #[arg(long = "events", alias = "eventos", value_name = "N", help = messages::speak_focus::HELP_SPEAK_FOCUS_EVENTS)]
+    #[arg(long = "events", alias = "eventos", value_name = "N", value_parser = clap::value_parser!(u32).range(1..), help = messages::speak_focus::HELP_SPEAK_FOCUS_EVENTS)]
     pub events: Option<u32>,
     #[arg(long, help = messages::speak_focus::HELP_SPEAK_FOCUS_JSON)]
     pub json: bool,
@@ -288,8 +287,7 @@ pub struct AccessibilitySettingsOptions {
     pub preserve_state: bool,
     #[arg(long = "seconds", alias = "segundos", value_name = "N", default_value_t = 0, help = messages::settings::HELP_SECONDS_SETTINGS)]
     pub seconds: u64,
-    /// one json line per datum, instead of text.
-    #[arg(long)]
+    #[arg(long, help = texts::HELP_JSON)]
     pub json: bool,
 }
 
@@ -310,69 +308,61 @@ pub struct FocusOptions {
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Args)]
 pub struct TreeOptions {
-    /// one json line per datum, instead of text.
-    #[arg(long)]
+    #[arg(long, help = texts::HELP_JSON)]
     pub json: bool,
-    /// seconds during which events are applied to the mirror before it is dumped.
     #[arg(
         long = "seconds",
         alias = "segundos",
         value_name = "N",
         default_value_t = 5,
-        value_parser = seconds_of_watch()
+        value_parser = seconds_of_watch(),
+        help = texts::HELP_TREE_SECONDS
     )]
     pub seconds: u64,
-    /// objects dumped per application; zero dumps only the summaries.
     #[arg(
         long = "maximum",
         alias = "maximo",
         value_name = "N",
-        default_value_t = 100
+        default_value_t = 100,
+        help = texts::HELP_TREE_MAXIMUM
     )]
     pub greatest: usize,
-    /// makes the focus batch of each object that receives focus and counts the round trips.
-    #[arg(long = "focus", alias = "foco")]
+    #[arg(long = "focus", alias = "foco", help = texts::HELP_TREE_FOCUS)]
     pub navigation_target: bool,
-    /// makes the focus batch of N focusable, enabled, on-screen objects per application, as if they
-    /// received focus twice: the first costs round trips and the second should cost zero.
     #[arg(
         long = "simulate-focus",
         alias = "simular-foco",
         value_name = "N",
-        default_value_t = 0
+        default_value_t = 0,
+        help = texts::HELP_SIMULATE_FOCUS
     )]
     pub simular_focus: usize,
-    /// makes the focus batch of the first N objects that an event names and the mirror does not
-    /// know, like a first focus on something the cache did not fetch (gtk4 exposes its children
-    /// gradually).
     #[arg(
         long = "unknown-batch",
         alias = "lote-desconocidos",
         value_name = "N",
-        default_value_t = 0
+        default_value_t = 0,
+        help = texts::HELP_UNKNOWN_BATCH
     )]
     pub batch_unknowns: usize,
-    /// waits these seconds applying events before simulating focus: gives time to freeze an
-    /// application from outside and check that a batch expires without blocking the reader.
     #[arg(
         long = "focus-delay",
         alias = "demora-foco",
         value_name = "N",
         default_value_t = 0,
-        value_parser = seconds_of_watch()
+        value_parser = seconds_of_watch(),
+        help = texts::HELP_FOCUS_DELAY
     )]
     pub delay_focus: u64,
-    /// measures N round trips to an application with a direct connection, over the direct one and
-    /// over the bus.
     #[arg(
         long = "round-trips",
         alias = "viajes",
         value_name = "N",
-        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..=MAXIMUM_ROUND_TRIPS)
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..=MAXIMUM_ROUND_TRIPS),
+        help = texts::HELP_ROUND_TRIPS
     )]
     pub round_trips: Option<usize>,
-    /// does not open direct connections, like `ATSPI_DISABLE_P2P=1`.
-    #[arg(long = "no-direct", alias = "sin-directa")]
+    #[arg(long = "no-direct", alias = "sin-directa", help = texts::HELP_NO_DIRECT)]
     pub without_direct: bool,
     #[arg(long = "live", alias = "vivo", help = messages::diagnostics::HELP_LIVE)]
     pub live: bool,
@@ -380,20 +370,20 @@ pub struct TreeOptions {
     pub depth: usize,
     #[arg(long = "node-limit", alias = "tope-nodos", value_name = "N", default_value_t = 500, requires = "live", help = messages::diagnostics::HELP_LIMIT_NODES)]
     pub limit_nodes: usize,
-    /// objects per application that the mirror keeps before evicting the least used.
     #[arg(
         long = "object-limit",
         alias = "tope-objetos",
         value_name = "N",
-        default_value_t = 16_384
+        default_value_t = 16_384,
+        help = texts::HELP_OBJECT_LIMIT
     )]
     pub limit_objects: usize,
-    /// bytes of texts per application that the mirror keeps before compacting and evicting.
     #[arg(
         long = "arena-limit",
         alias = "tope-arena",
         value_name = "N",
-        default_value_t = 8_388_608
+        default_value_t = 8_388_608,
+        help = texts::HELP_ARENA_LIMIT
     )]
     pub limit_arena: usize,
 }

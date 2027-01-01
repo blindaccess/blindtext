@@ -30,14 +30,14 @@ while [ "$#" -gt 0 ]; do
     --voces) voice_support=$2; shift 2 ;;
     --sin-voces) voice_support=; shift ;;
     --ayuda | -h) sed -n '2,15p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
 architecture=$(uname -m)
 [ "$architecture" = x86_64 ] || {
-  echo "error: el paquete es para x86_64; este sistema es $architecture" >&2
+  echo "error: the package is for x86_64; this system is $architecture" >&2
   exit 2
 }
 # shellcheck source=/dev/null
@@ -53,7 +53,7 @@ release=$(package_release) || {
 voice_sums=
 [ ! -f "$voice_support/$voice_list" ] || voice_sums=$(cat -- "$voice_support/$voice_list" 2>/dev/null)
 if [ -n "$voice_support" ] && ! check_voice_files "$voice_support" "$voice_sums"; then
-  echo "error: $voice_support falta o no está completa; armala con scripts/prepare-voice-libraries.sh o usá --sin-voces" >&2
+  echo "error: $voice_support is missing or not complete; make it with scripts/prepare-voice-libraries.sh or use --sin-voces" >&2
   exit 2
 fi
 
@@ -69,7 +69,7 @@ if [ "$compile_sources" -eq 1 ]; then
   package_scratch=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-package.XXXXXXXX") || exit 1
   trap 'rm -rf -- "$package_scratch"' EXIT
   trap 'exit 143' HUP INT TERM
-  echo "compilando las dos versiones release con el cerrojo de la vm"
+  echo "building both release versions under the lock of the VM"
   (cd "$root" && flock -o "$HOME/verificar.cerrojo" nice -n 19 ionice -c 3 \
     sh -eus -- "$package_scratch" <<'BUILD'
 package_scratch=$1
@@ -98,15 +98,15 @@ install -m 755 "$package_target/release/blindtext" "$package_scratch/blindtext"
 install -m 755 "$package_target/generico/release/blindtext" "$package_scratch/blindtext-generico"
 BUILD
   ) || {
-    echo "error: falló la compilación" >&2
+    echo "error: the build failed" >&2
     exit 1
   }
   binary="$package_scratch/blindtext"
   binary_generic="$package_scratch/blindtext-generico"
 fi
 
-[ -x "$binary" ] || { echo "error: falta el binario $binary" >&2; exit 2; }
-[ -x "$binary_generic" ] || { echo "error: falta el binario $binary_generic" >&2; exit 2; }
+[ -x "$binary" ] || { echo "error: the program $binary is missing" >&2; exit 2; }
+[ -x "$binary_generic" ] || { echo "error: the program $binary_generic is missing" >&2; exit 2; }
 
 # Everything is prepared apart, so a failure leaves the package that was there.
 mkdir -p "$output_result" || exit 1
@@ -151,7 +151,7 @@ if [ -n "$voice_support" ]; then
   # the build takes minutes, and what is published has to be what was checked before it
   if ! copy_voice_files "$voice_support" "$voice_sums" "$destination/voices" ||
     ! check_voice_files "$destination/voices" "$voice_sums"; then
-    echo "error: los archivos de $voice_support cambiaron mientras se armaba el paquete" >&2
+    echo "error: the files of $voice_support changed while the package was being made" >&2
     exit 1
   fi
   install -m 644 "$root/project_data/debian/voces-LEEME.txt" "$destination/voices/LEEME.txt" || exit 1
@@ -177,9 +177,9 @@ install -m 644 "$root/project_data/debian/README.txt" "$destination/README.txt" 
 install -m 644 "$root/project_data/debian/SHORTCUTS.txt" "$destination/SHORTCUTS.txt" || exit 1
 
 tar -czf "$destination.tar.gz" -C "$staging" "$object_name" || {
-  echo "error: no se pudo armar el tar" >&2
+  echo "error: the tar could not be made" >&2
   exit 1
 }
 publish_package "$staging" "$object_name" "$output_result" || exit 1
-echo "listo: $finished.tar.gz"
-echo "tamaño: $(du -h "$finished.tar.gz" | cut -f1)"
+echo "done: $finished.tar.gz"
+echo "size: $(du -h "$finished.tar.gz" | cut -f1)"

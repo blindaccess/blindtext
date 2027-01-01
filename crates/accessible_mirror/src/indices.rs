@@ -18,8 +18,8 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
 
 /// Mixes a 32-bit integer.
 #[must_use]
-pub(crate) const fn hash_u32(input_value: u32) -> u64 {
-    (input_value as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+pub(crate) const fn hash_u32(number: u32) -> u64 {
+    (number as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
 /// Position of a hash in a table with mask `mask`.
@@ -36,12 +36,12 @@ fn cells_for(entries: usize) -> Result<usize, ErrorMirror> {
         .ok_or(ErrorMirror::WithoutMemory)
 }
 
-fn book<T: Clone>(cells: usize, input_value: T) -> Result<Box<[T]>, ErrorMirror> {
+fn book<T: Clone>(cells: usize, empty_cell: T) -> Result<Box<[T]>, ErrorMirror> {
     let mut vector = Vec::new();
     vector
         .try_reserve_exact(cells)
         .map_err(|_| ErrorMirror::WithoutMemory)?;
-    vector.resize(cells, input_value);
+    vector.resize(cells, empty_cell);
     Ok(vector.into_boxed_slice())
 }
 

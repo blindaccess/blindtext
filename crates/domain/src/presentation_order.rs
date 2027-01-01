@@ -193,7 +193,7 @@ pub fn sort_presentation<'a>(
         .chain(
             accessible_object
                 .object_name
-                .filter(|spoken_text| !spoken_text.is_empty())
+                .filter(|name| !name.is_empty())
                 .map(PresentationData::Name),
         )
         .chain(Some(PresentationData::Role(accessible_object.role)))
@@ -211,7 +211,7 @@ pub fn sort_presentation<'a>(
         .chain(
             accessible_object
                 .details
-                .filter(|spoken_text| !spoken_text.is_empty())
+                .filter(|details| !details.is_empty())
                 .map(PresentationData::Description),
         )
 }

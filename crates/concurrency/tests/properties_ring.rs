@@ -18,10 +18,10 @@ proptest! {
         // Fills, empties and reoccupies all physical indexes many times.
         for _ in 0..128 {
             for _ in 0..buffer_capacity {
-                let input_value = value_next;
+                let number = value_next;
                 value_next += 1;
-                prop_assert_eq!(producer.transmit_message(input_value), Ok(()));
-                model.push_back(input_value);
+                prop_assert_eq!(producer.transmit_message(number), Ok(()));
+                model.push_back(number);
             }
 
             let declined = value_next;
@@ -35,15 +35,15 @@ proptest! {
             }
         }
 
-        for (transmit_message, input_value) in operations {
+        for (transmit_message, number) in operations {
             if transmit_message {
-                let outcome = producer.transmit_message(input_value);
+                let outcome = producer.transmit_message(number);
                 if model.len() < buffer_capacity {
                     prop_assert_eq!(outcome, Ok(()));
-                    model.push_back(input_value);
+                    model.push_back(number);
                 } else {
                     match outcome {
-                        Err(ErrorSending::Filled(returned)) => prop_assert_eq!(returned, input_value),
+                        Err(ErrorSending::Filled(returned)) => prop_assert_eq!(returned, number),
                         other_item => prop_assert!(false, "se esperaba anillo lleno, se recibió {other_item:?}"),
                     }
                 }

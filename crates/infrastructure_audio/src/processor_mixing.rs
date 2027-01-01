@@ -262,7 +262,7 @@ mod test_suite {
         samples: &[f32],
     ) {
         producer
-            .prepare_generation(&control.current_item().unwrap())
+            .prepare_generation(&control.current().unwrap())
             .unwrap();
         assert_eq!(producer.author(samples), Ok(samples.len()));
     }
@@ -284,7 +284,7 @@ mod test_suite {
             assert!(
                 output_result
                     .iter()
-                    .all(|input_value| input_value.to_bits() == 0.75_f32.to_bits())
+                    .all(|sample| sample.to_bits() == 0.75_f32.to_bits())
             );
             assert_eq!(mix.errors_callback(), 0);
             assert_eq!(ffi_pipewire::ProcessAudio::maximum_frames(&mix), 2);
@@ -359,7 +359,7 @@ mod test_suite {
         let new_instance = control_speech.cut_off().unwrap();
         producer_speech.prepare_generation(&new_instance).unwrap();
         producer_speech.author(&[0.5]).unwrap();
-        let current_sounds = control_sounds.current_item().unwrap();
+        let current_sounds = control_sounds.current().unwrap();
         producer_sounds.prepare_generation(&current_sounds).unwrap();
         producer_sounds.author(&[0.25, 0.25]).unwrap();
 

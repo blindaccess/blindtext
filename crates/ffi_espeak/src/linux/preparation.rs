@@ -138,7 +138,7 @@ fn initialize(api: &'static Api, chunk_ms: u32, voice: InitialVoice) -> Result<S
     };
     // SAFETY: the cycle was claimed before any call; the context starts null.
     unsafe {
-        (api.file_path)(ptr::null());
+        (api.initialize_path)(ptr::null());
         let mut context = ptr::null_mut();
         let outcome = (api.initialize)(&raw mut context);
         (api.clear_context)(&raw mut context);
@@ -158,10 +158,7 @@ fn initialize(api: &'static Api, chunk_ms: u32, voice: InitialVoice) -> Result<S
         current_status.voice = SpeechRestore::Initial(selected);
         for setting in SETTINGS_INITIAL {
             let (object_name, parameter, _, _) = setting.parameter.limits();
-            inspect_state(
-                object_name,
-                (api.parameter)(parameter, setting.input_value, 0),
-            )?;
+            inspect_state(object_name, (api.parameter)(parameter, setting.value, 0))?;
         }
         let frequency = (api.frequency)();
         current_status.frequency = u32::try_from(frequency)

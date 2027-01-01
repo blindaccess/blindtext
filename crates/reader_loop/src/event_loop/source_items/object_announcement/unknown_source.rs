@@ -141,10 +141,7 @@ mod tests {
             object.states(states);
             object.interfaces(Interfaces::default());
         }
-        let reference = |file_path| ReferenceObject {
-            sender,
-            path: file_path,
-        };
+        let reference = |path| ReferenceObject { sender, path };
         assert!(role_missing(&mirror, reference("/new")));
         assert!(!role_missing(&mirror, reference("/label")));
         assert!(!role_missing(&mirror, reference("/password")));

@@ -7,15 +7,15 @@ const MANIFEST: &str = "version_formato=1\nvoz=es_AR-daniela-high\nformato=f32le
 struct FileFolder(std::path::PathBuf);
 impl FileFolder {
     fn new() -> Self {
-        let file_path = std::env::temp_dir().join(format!(
+        let folder = std::env::temp_dir().join(format!(
             "paquete-daniela-{}-{}",
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir(&file_path).unwrap();
-        fs::write(file_path.join("manifiesto.txt"), MANIFEST).unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("manifiesto.txt"), MANIFEST).unwrap();
         fs::write(
-            file_path.join("indice.tsv"),
+            folder.join("indice.tsv"),
             "clave\toffset_muestras\tlongitud_muestras\nprimera\t0\t2\nalias\t0\t2\n",
         )
         .unwrap();
@@ -23,8 +23,8 @@ impl FileFolder {
             .into_iter()
             .flat_map(f32::to_le_bytes)
             .collect();
-        fs::write(file_path.join("audio.f32le"), audio).unwrap();
-        Self(file_path)
+        fs::write(folder.join("audio.f32le"), audio).unwrap();
+        Self(folder)
     }
 }
 impl Drop for FileFolder {
@@ -69,7 +69,7 @@ fn rejects_corrupt_files_and_contents() {
         ),
         (
             "indice.tsv",
-            b"clave\toffset_muestras\tlongitud_muestras\nprimera\t0\t3\n".to_vec(),
+            b"clave\toffset_muestras\tlongitud_muestras\nprimera\t0\t3\nalias\t0\t3\n".to_vec(),
         ),
         (
             "indice.tsv",

@@ -2,15 +2,15 @@
 # runs the ancestors scenario of the gtk4 app against the real reader (or the diagnostic) and leaves
 # the sink audio, the time of each step and what the reader said. Linux only.
 #
-# uso: scripts/measure-ancestors.sh --salida PREFIJO [--comando lector|hablar-foco]
-#        [--binario RUTA] [--espera-ms MS] [--prefijo-atspi DIR] [--prefijo-pipewire DIR]
+# usage: scripts/measure-ancestors.sh --salida PREFIX [--comando lector|hablar-foco]
+#        [--binario PATH] [--espera-ms MS] [--prefijo-atspi DIR] [--prefijo-pipewire DIR]
 #
 # the app's script goes through: the first row of the «Opciones» group in window one, the second and
 # third rows, opening and closing a dialog, moving to window two, focusing and checking the
 # checkbox, going back to the already checked checkbox, and opening a window with nothing focusable.
-# Each step records its monotonic time in PREFIJO.pasos.
+# Each step records its monotonic time in PREFIX.pasos.
 #
-# files: PREFIJO.pasos, .pcm (raw sink audio and its .inicio), .bloques, .tramos, .interno (output
+# files: PREFIX.pasos, .pcm (raw sink audio and its .inicio), .bloques, .tramos, .interno (output
 # of the reader or diagnostic), .hilos and .notas.
 #
 # with --comando hablar-foco it runs the diagnostic with --eventos 300: its internal output has the
@@ -38,17 +38,17 @@ while [ "$#" -gt 0 ]; do
     --prefijo-pipewire) prefix_pipewire=$2; shift 2 ;;
     --interno) internal=1; shift ;;
     --ayuda | -h) sed -n '2,20p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
-[ -n "$output_result" ] || { echo "error: falta --salida PREFIJO" >&2; exit 2; }
-case "$reader_command" in lector | hablar-foco) ;; *) echo "error: --comando pide lector o hablar-foco" >&2; exit 2 ;; esac
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
+[ -n "$output_result" ] || { echo "error: --salida PREFIX is missing" >&2; exit 2; }
+case "$reader_command" in lector | hablar-foco) ;; *) echo "error: --comando needs lector or hablar-foco" >&2; exit 2 ;; esac
 if [ -z "$binary" ]; then
   binary="$directory_script/../target/release/blindtext"
 fi
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
+[ -x "$binary" ] || { echo "error: the program $binary is missing; build it first" >&2; exit 2; }
 binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 mkdir -p "$(dirname -- "$output_result")" || exit 2
 output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
@@ -100,7 +100,7 @@ setsid wireplumber >"$XDG_RUNTIME_DIR/wireplumber.log" 2>&1 &
 groups="$groups $!"
 wait_period=0
 until pw-metadata -n default 2>/dev/null | grep -q 'default.audio.sink'; do
-  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber no fijó el sumidero por omisión" >&2; exit 1; }
+  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber did not set the default sink" >&2; exit 1; }
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
@@ -112,7 +112,7 @@ while [ ! -S "$XDG_RUNTIME_DIR/wayland-0" ] && [ "$wait_period" -lt 200 ]; do
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
-[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell no abrió wayland-0" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell did not open wayland-0" >&2; exit 1; }
 export WAYLAND_DISPLAY=wayland-0
 sleep 6
 
@@ -137,19 +137,19 @@ while [ "$attempt" -le 4 ]; do
   attempt=$((attempt + 1))
 done
 [ -n "$keyboard" ] || {
-  echo "error: no se pudo abrir el teclado virtual" >&2
+  echo "error: the virtual keyboard could not be opened" >&2
   cat "$XDG_RUNTIME_DIR/teclado-virtual.log" >&2
   exit 1
 }
 
 : >"$output_result.pasos"
 setsid python3 "$directory_script/recording-sink.py" "$output_result.bloques" \
-  --tramos "$output_result.tramos" --crudo "$output_result.pcm" --silencio-ms 1 \
+  --tramos "$output_result.tramos" --crudo "$output_result.pcm" --silencio-ms 1 --cierre-estricto \
   >"$XDG_RUNTIME_DIR/grabador.out" 2>"$XDG_RUNTIME_DIR/grabador.err" &
 recorder=$!
 groups="$groups $recorder"
 wait_file "$XDG_RUNTIME_DIR/grabador.out" '^listo' 150 || {
-  echo "error: el grabador no recibió audio del sumidero" >&2
+  echo "error: the recorder got no audio from the sink" >&2
   cat "$XDG_RUNTIME_DIR/grabador.err" >&2
   exit 1
 }
@@ -163,7 +163,7 @@ screen_reader=$!
 groups="$groups $screen_reader"
 sleep "$(LC_ALL=C awk -v ms="$wait_interval_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
 kill -0 "$screen_reader" 2>/dev/null || {
-  echo "error: el lector terminó antes de la app" >&2
+  echo "error: the reader ended before the application" >&2
   cat "$output_result.interno" >&2
   exit 1
 }
@@ -181,17 +181,17 @@ sleep 2
 kill -USR1 "$keyboard" 2>/dev/null
 wait_period=0
 until grep -q ' fin$' "$output_result.pasos" 2>/dev/null; do
-  [ "$wait_period" -lt 400 ] || { echo "error: la app no terminó el guion" >&2; cat "$output_result.app.log" >&2; exit 1; }
+  [ "$wait_period" -lt 400 ] || { echo "error: the application did not finish the script" >&2; cat "$output_result.app.log" >&2; exit 1; }
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
 failed=0
-close_child "$application_layer" 100 "la aplicación" || failed=1
+close_child "$application_layer" 100 "the application" || failed=1
 sleep 1
-close_child "$screen_reader" 100 "el lector" || failed=1
+close_child "$screen_reader" 100 "the reader" || failed=1
 echo "$child_status" >"$output_result.estado"
-close_child "$recorder" 100 "el grabador" || failed=1
+close_recorder "$recorder" "$XDG_RUNTIME_DIR/grabador.err" || failed=1
 [ "$failed" -eq 0 ] || exit 1
 
-echo "listo: pasos en $output_result.pasos, audio en $output_result.pcm"
+echo "done: steps in $output_result.pasos, audio in $output_result.pcm"
 cat "$output_result.pasos"

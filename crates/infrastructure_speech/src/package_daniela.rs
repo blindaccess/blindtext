@@ -143,13 +143,13 @@ fn as_text(project_data: &ModelOrtMapped) -> Result<&str, ErrorPackageDaniela> {
     std::str::from_utf8(project_data.bytes()).map_err(|_| ErrorPackageDaniela::Invalid)
 }
 
-fn manifest(spoken_text: &str) -> Result<(usize, usize), ErrorPackageDaniela> {
+fn manifest(manifest_text: &str) -> Result<(usize, usize), ErrorPackageDaniela> {
     let mut data_fields = BTreeMap::new();
-    for text_line in spoken_text.lines() {
-        let (keycode, input_value) = text_line
+    for text_line in manifest_text.lines() {
+        let (keycode, value) = text_line
             .split_once('=')
             .ok_or(ErrorPackageDaniela::Invalid)?;
-        if data_fields.insert(keycode, input_value).is_some() {
+        if data_fields.insert(keycode, value).is_some() {
             return Err(ErrorPackageDaniela::Invalid);
         }
     }
@@ -188,7 +188,7 @@ fn validate_fields(data_fields: &BTreeMap<&str, &str>) -> Result<(), ErrorPackag
     if data_fields.len() != 7
         || expected_values
             .iter()
-            .any(|(keycode, input_value)| data_fields.get(keycode) != Some(input_value))
+            .any(|(keycode, value)| data_fields.get(keycode) != Some(value))
     {
         return Err(ErrorPackageDaniela::Invalid);
     }
@@ -196,10 +196,10 @@ fn validate_fields(data_fields: &BTreeMap<&str, &str>) -> Result<(), ErrorPackag
 }
 
 fn item_index(
-    spoken_text: &str,
+    index_text: &str,
     total: usize,
 ) -> Result<BTreeMap<String, ValueRange>, ErrorPackageDaniela> {
-    let mut line_count = spoken_text.lines();
+    let mut line_count = index_text.lines();
     if line_count.next() != Some("clave\toffset_muestras\tlongitud_muestras") {
         return Err(ErrorPackageDaniela::Invalid);
     }

@@ -32,13 +32,13 @@ use crate::order::LatencyOptions;
 /// why the latency could not be calculated; the text comes from the message catalog.
 #[derive(Debug, thiserror::Error)]
 pub enum ErrorLatency {
-    #[error("{spoken_text}: {0}", spoken_text = NO_COULD_READ)]
+    #[error("{text}: {0}", text = NO_COULD_READ)]
     Reading(#[from] io::Error),
-    #[error("{spoken_text}", spoken_text = WITHOUT_MARKS)]
+    #[error("{text}", text = WITHOUT_MARKS)]
     WithoutMarks,
-    #[error("{spoken_text}", spoken_text = SCHEMA_INVALID)]
+    #[error("{text}", text = SCHEMA_INVALID)]
     Schema(#[from] ErrorSchema),
-    #[error("{spoken_text}", spoken_text = WITHOUT_CAUSES_COMPLETE)]
+    #[error("{text}", text = WITHOUT_CAUSES_COMPLETE)]
     WithoutCausesComplete,
 }
 
@@ -127,8 +127,7 @@ fn calculate(reading: &reading::Reading, value_format: Format) -> Result<Output,
     }
     let cutoff = summarize_section(reading, value_format, Section::Cutoff, &mut line_count)?;
     let reverberation = summarize_section(reading, value_format, Section::Echo, &mut line_count)?;
-    let spoken_text =
-        summarize_section(reading, value_format, Section::TextContent, &mut line_count)?;
+    let report = summarize_section(reading, value_format, Section::TextContent, &mut line_count)?;
     summarize_section(
         reading,
         value_format,
@@ -149,9 +148,7 @@ fn calculate(reading: &reading::Reading, value_format: Format) -> Result<Output,
     let complete_echo = reverberation
         .as_ref()
         .map_or(0, |summary| summary.complete_items);
-    let complete_text = spoken_text
-        .as_ref()
-        .map_or(0, |summary| summary.complete_items);
+    let complete_text = report.as_ref().map_or(0, |summary| summary.complete_items);
     let fallback_default = reading
         .cuts
         .is_some_and(|cuts| cuts.subruns > 0 || cuts.late_items > 0);
@@ -223,7 +220,7 @@ fn extras_and_types(
         Section::Focus => (
             report::Extras {
                 cuts: reading.cuts,
-                policy: reading.policy_audio.as_ref(),
+                policies: &reading.policies_audio,
                 discarded_overload: reading.discarded_overload,
                 unattributed: reading.unattributed,
             },
@@ -261,6 +258,10 @@ fn summarize_section(
     }
     let mut stages: BTreeSet<u8> = names.keys().copied().collect();
     stages.extend(ends_of(section_body));
+    if section_body == Section::TextContent && stages.len() == 1 {
+        // a sound alone took no time from anywhere, so the beginning is missed
+        stages.insert(FIRST_STAGE_TEXT);
+    }
     let stages: Vec<u8> = stages.into_iter().collect();
     let mut schema = SchemaStages::new(&stages)?;
     if section_body == Section::Echo {

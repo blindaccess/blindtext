@@ -34,11 +34,11 @@ mod linux {
             accelerator: None,
         }
     }
-    fn synthesize(engine: &mut Piper, spoken_text: &str) -> Outcome<Vec<f32>> {
-        if spoken_text.trim().is_empty() {
+    fn synthesize(engine: &mut Piper, phrase: &str) -> Outcome<Vec<f32>> {
+        if phrase.trim().is_empty() {
             return Err(io::Error::other("texto vacío").into());
         }
-        engine.launch(spoken_text, Priority::Enqueue)?;
+        engine.launch(phrase, Priority::Enqueue)?;
         let pcm = drain_contents(engine)?;
         validate_pcm(&pcm)?;
         Ok(pcm)
@@ -115,10 +115,10 @@ mod linux {
         offset: &mut u64,
         input_entry: &super::inventory::Input,
     ) -> Outcome<(u64, usize)> {
-        if let Some(item_position) = cache.get(&input_entry.spoken_text) {
+        if let Some(item_position) = cache.get(&input_entry.text) {
             return Ok(*item_position);
         }
-        let samples = synthesize(engine, &input_entry.spoken_text)
+        let samples = synthesize(engine, &input_entry.text)
             .map_err(|e| io::Error::other(format!("{}: {e}", input_entry.keycode)))?;
         let item_position = (*offset, samples.len());
         for demonstration in &samples {
@@ -127,7 +127,7 @@ mod linux {
         *offset = offset
             .checked_add(samples.len() as u64)
             .ok_or_else(|| io::Error::other("offset excedido"))?;
-        cache.insert(input_entry.spoken_text.clone(), item_position);
+        cache.insert(input_entry.text.clone(), item_position);
         Ok(item_position)
     }
     fn publish_manifest(

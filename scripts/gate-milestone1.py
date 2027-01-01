@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""Compuerta del hito 1 (f11.033): blindtext tiene que ganarle a orca en p50 y p95 en los tres
-escenarios base (corte, eco de carácter y flecha en lista).
+"""Gate of milestone 1 (f11.033): blindtext has to beat Orca in p50 and p95 in the three base
+scenarios (cut, echo of a character and arrow in a list).
 
-uso: gate-milestone1.py [--directorio DIR] [--json]
+usage: gate-milestone1.py [--directorio DIR] [--json]
 
-Lee los análisis guardados por `scripts/analyze-external-measurement.py --json`, uno por
-escenario, en
-DIR (por omisión ./compuerta-hito1): DIR/corte.json, DIR/eco.json y DIR/flecha.json. Compara las
-cifras crudas de la herramienta externa, que es la misma para los dos lectores en los tres
-escenarios. Imprime, por escenario, el p50 y el p95 de cada lector y si blindtext gana en los
-dos. La
-compuerta pasa solo si gana en los tres escenarios y cada lector contestó casi todas las teclas que
-se pudieron medir; si falta un análisis, la compuerta no pasa y lo dice. No se suma a
-`verify_project.sh`: son mediciones largas que necesitan escritorio.
+It reads the analyses that `scripts/analyze-external-measurement.py --json` saved, one for each
+scenario, in DIR (./compuerta-hito1 by default): DIR/corte.json, DIR/eco.json and DIR/flecha.json.
+It compares the raw figures of the external tool, which is the same for both readers in the three
+scenarios. For each scenario it prints the p50 and the p95 of each reader, and if blindtext wins in
+both. The gate only passes if it wins in the three scenarios and each reader answered almost every
+key that could be measured. If an analysis is missing, the gate does not pass and says so. It is not
+part of `verify_project.sh`: these are long measurements that need a desktop.
 
-Salida JSON con --json:
+JSON output with --json:
   {"pasa": bool, "escenarios": {"corte": {"blindtext": {...}, "orca": {...}, "gana": bool}, ...},
    "faltan": ["flecha", ...]}
 """
@@ -34,7 +32,7 @@ ANSWERED, MEASURED = 0.9, 0.5
 
 
 def is_measured(subject: dict[str, Any]) -> bool:
-    """Cifras con muestras, finitas y en orden."""
+    """Figures with samples, finite and in order."""
     # the marks inside one reader are not the sound that is heard from the other one
     if subject.get("fuente") == "marcas_internas":
         return False
@@ -97,12 +95,12 @@ def evaluate(directory: Path) -> dict[str, Any]:
 
 
 def spoken_text(outcome: dict[str, Any]) -> None:
-    print("compuerta del hito 1: blindtext contra orca, cifras crudas de la herramienta externa")
+    print("gate of milestone 1: blindtext against orca, raw figures of the external tool")
     print("escenario lector n sin_audio descartados p50_ms p95_ms")
     for scenario in SCENARIOS:
         data = outcome["escenarios"].get(scenario)
         if data is None:
-            print(f"{scenario} (falta el análisis o no sirve)")
+            print(f"{scenario} (the analysis is missing or cannot be used)")
             continue
         for screen_reader in ("blindtext", "orca"):
             digits = data[screen_reader]
@@ -111,11 +109,11 @@ def spoken_text(outcome: dict[str, Any]) -> None:
                 f"{digits['descartados']} {digits['p50_ms']:.2f} {digits['p95_ms']:.2f}"
             )
         if not data["cobertura"]:
-            print(f"{scenario} no se puede comparar: faltan respuestas de demasiadas teclas")
-        print(f"{scenario} gana blindtext en p50 y p95: {'sí' if data['gana'] else 'no'}")
+            print(f"{scenario} cannot be compared: too many keys have no answer")
+        print(f"{scenario} blindtext wins in p50 and p95: {'yes' if data['gana'] else 'no'}")
     if outcome["faltan"]:
-        print("faltan análisis de: " + ", ".join(outcome["faltan"]))
-    print("compuerta: " + ("pasa" if outcome["pasa"] else "no pasa"))
+        print("missing analyses: " + ", ".join(outcome["faltan"]))
+    print("gate: " + ("passes" if outcome["pasa"] else "does not pass"))
 
 
 def main(call_arguments: list[str]) -> int:

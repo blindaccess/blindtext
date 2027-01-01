@@ -12,9 +12,9 @@ pub const VARIABLE_DISABLE_DIRECT: &str = "ATSPI_DISABLE_P2P";
 /// `true` if the value of `ATSPI_DISABLE_P2P` turns off direct connections. an absent, empty or
 /// non-positive-integer value leaves them on.
 #[must_use]
-pub fn direct_disabled(input_value: Option<&str>) -> bool {
-    input_value
-        .and_then(|spoken_text| spoken_text.trim().parse::<i64>().ok())
+pub fn direct_disabled(setting: Option<&str>) -> bool {
+    setting
+        .and_then(|text| text.trim().parse::<i64>().ok())
         .is_some_and(|number| number > 0)
 }
 

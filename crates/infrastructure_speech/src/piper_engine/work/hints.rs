@@ -42,7 +42,7 @@ mod test_suite {
         let (mut send_order, mut audible) = create_ring::<Order>(4).unwrap();
         let (mut send_hint, mut orders) = create_ring::<Order>(4).unwrap();
         let generations = CounterGeneration::new();
-        let mark = generations.current_item();
+        let mark = generations.current();
         let mut hints = Hints {
             orders: &mut orders,
             generations: &generations,

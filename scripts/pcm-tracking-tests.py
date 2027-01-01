@@ -1,4 +1,4 @@
-"""pruebas unitarias del parser de pcm de seguimiento."""
+"""Unit tests of the parser of the tracking PCM."""
 
 import struct
 import unittest
@@ -26,11 +26,11 @@ class TestsPcmTracking(unittest.TestCase):
 
     def test_polling_incremental_no_accepts_suffix_of_silence(self) -> None:
         data = pictures(PHASES[1], 512) + pictures((0.0, 0.0), 1)
-        with self.assertRaisesRegex(ErrorCapture, "silencio inesperado"):
+        with self.assertRaisesRegex(ErrorCapture, "unexpected silence"):
             analyze_pcm(data, 2, final=False)
 
     def test_sink_b_no_accepts_only_pcm_of_to(self) -> None:
-        with self.assertRaisesRegex(ErrorCapture, "menos de 512"):
+        with self.assertRaisesRegex(ErrorCapture, "fewer than 512"):
             analyze_pcm(pictures(PHASES[0], 600), 2)
 
     def test_rejects_values_mixed_nan_and_phase_unknown(self) -> None:
@@ -45,20 +45,20 @@ class TestsPcmTracking(unittest.TestCase):
 
     def test_rejects_phase_subsequent_to_the_goal(self) -> None:
         data = pictures(PHASES[0], 512) + pictures(PHASES[1], 1)
-        with self.assertRaisesRegex(ErrorCapture, "fase posterior al objetivo"):
+        with self.assertRaisesRegex(ErrorCapture, "phase after the target"):
             analyze_pcm(data, 1)
 
     def test_rejects_phase_previous_after_goal(self) -> None:
         data = pictures(PHASES[1], 512) + pictures(PHASES[0], 1)
-        with self.assertRaisesRegex(ErrorCapture, "vuelta a fase anterior"):
+        with self.assertRaisesRegex(ErrorCapture, "back to an earlier phase"):
             analyze_pcm(data, 2)
 
     def test_rejects_truncated_and_excess_of_size(self) -> None:
-        with self.assertRaisesRegex(ErrorCapture, "desalineada"):
+        with self.assertRaisesRegex(ErrorCapture, "not aligned"):
             analyze_pcm(pictures(PHASES[0], 512) + b"x", 1)
-        with self.assertRaisesRegex(ErrorCapture, "menos de 512"):
+        with self.assertRaisesRegex(ErrorCapture, "fewer than 512"):
             analyze_pcm(pictures(PHASES[0], 300), 1, final=True)
-        with self.assertRaisesRegex(ErrorCapture, "excede 4 mib"):
+        with self.assertRaisesRegex(ErrorCapture, "is over 4 mib"):
             analyze_pcm(b"\0" * (MAX_BYTES + 8), 1)
 
     def test_rejects_segment_goal_interrupted_before_of_512(self) -> None:

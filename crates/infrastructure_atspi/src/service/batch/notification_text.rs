@@ -123,21 +123,21 @@ impl RequestNotification {
     }
 
     /// Keeps one complete reference per object.
-    fn add_path(&mut self, file_path: &str, parent: usize) {
+    fn add_path(&mut self, new_path: &str, parent: usize) {
         if self.length == MAXIMUM_NODES {
             self.is_cut = true;
             return;
         }
-        if file_path.len() > CAPACITY_REFERENCE
-            || !names_object(file_path)
+        if new_path.len() > CAPACITY_REFERENCE
+            || !names_object(new_path)
             || self.paths[..self.length]
                 .iter()
-                .any(|path| path.as_str() == file_path)
+                .any(|path| path.as_str() == new_path)
         {
             return;
         }
         self.paths[self.length].clear();
-        let _ = self.paths[self.length].write_str(file_path);
+        let _ = self.paths[self.length].write_str(new_path);
         self.parts[self.length] = Part {
             parent,
             ..Part::default()

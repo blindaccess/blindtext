@@ -10,7 +10,7 @@ fn audio_stream<const N: usize>(
 ) -> (ControlAudio, ProducerAudio<N>, ProcessorAudio<N>) {
     let (control, mut producer, processor) = create_stream_audio::<N>(blocks).unwrap();
     producer
-        .prepare_generation(&control.current_item().unwrap())
+        .prepare_generation(&control.current().unwrap())
         .unwrap();
     (control, producer, processor)
 }

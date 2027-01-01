@@ -101,7 +101,7 @@ impl OptionsSession {
 pub struct RequestBatch<'a> {
     /// destination bus name; `None` on a direct connection.
     pub destination: Option<&'a str>,
-    pub file_path: &'a [u8],
+    pub path: &'a [u8],
     pub interface: &'a str,
     pub member: &'a str,
     pub call_arguments: ArgumentsBatch<'a>,
@@ -154,7 +154,7 @@ pub struct SessionBus {
 pub struct Call<'a> {
     /// Name of the application; a direct connection has none.
     pub destination: Option<&'a str>,
-    pub file_path: &'a [u8],
+    pub path: &'a [u8],
     pub interface: &'a str,
     pub member: &'a str,
     /// Signature of the body of the call.
@@ -203,23 +203,18 @@ impl SessionBus {
     ) -> Result<R, ErrorSession> {
         let Call {
             destination,
-            file_path,
+            path,
             interface,
             member,
             signature,
         } = call;
-        let file_path = DirectoryPath::new(file_path)?;
+        let path = DirectoryPath::new(path)?;
         let signature = MethodSignature::new(signature)?;
         self.wait_until_ready(
             |client, context, deadline| {
                 client.send_request(context, Some(deadline), |buffer_data, serial| {
-                    let data_fields = DataFields::call_method(
-                        destination,
-                        file_path,
-                        interface,
-                        member,
-                        signature,
-                    );
+                    let data_fields =
+                        DataFields::call_method(destination, path, interface, member, signature);
                     let mut correspondence = WriterMessage::call_method(
                         buffer_data,
                         OrderBytes::Small,
@@ -342,11 +337,11 @@ fn write_request_batch(
     serial: u32,
     request: &RequestBatch<'_>,
 ) -> Result<usize, ErrorCable> {
-    let file_path = DirectoryPath::new(request.file_path)?;
+    let path = DirectoryPath::new(request.path)?;
     let signature = MethodSignature::new(request.call_arguments.signature())?;
     let data_fields = DataFields::call_method(
         request.destination,
-        file_path,
+        path,
         request.interface,
         request.member,
         signature,
@@ -372,7 +367,7 @@ fn result_of_request<R>(
                 .masthead()
                 .data_fields
                 .name_error
-                .and_then(|object_name| object_name.spoken_text().ok())
+                .and_then(|object_name| object_name.text().ok())
                 .unwrap_or("desconocido");
             Err(ErrorSession::ErrorRemote(object_name.to_owned()))
         }

@@ -8,8 +8,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use accessible_mirror::{LimitsMirror, Mirror};
+use infrastructure_atspi::atspi_event::decode_event;
 use infrastructure_atspi::event_filter::must_decode;
-use infrastructure_atspi::input_event::decode_event;
 use infrastructure_dbus::{Amount, MessageText, OrderBytes};
 
 use crate::common::{EventValue, signal_event};
@@ -69,7 +69,7 @@ fn percentiles(batches: usize, warm_up: usize, mut step: impl FnMut()) -> (f64, 
 // Decodes the event and reads its value and every property; returns how many properties it read.
 fn read_whole(message: &MessageText<'_>) -> Option<usize> {
     let event = decode_event(message).ok()?;
-    consume(event.input_value.input_value().ok()?)?;
+    consume(event.value.value().ok()?)?;
     let mut properties = 0;
     for entry in event.properties() {
         let (keycode, value) = entry.ok()?;
@@ -84,9 +84,9 @@ fn read_whole(message: &MessageText<'_>) -> Option<usize> {
 fn consume(value: Amount<'_>) -> Option<()> {
     match value {
         Amount::StringValue(text) => {
-            black_box(text.spoken_text().ok()?);
+            black_box(text.text().ok()?);
         }
-        Amount::Alternative(variant) => consume(variant.input_value().ok()?)?,
+        Amount::Alternative(variant) => consume(variant.value().ok()?)?,
         other => {
             black_box(other);
         }

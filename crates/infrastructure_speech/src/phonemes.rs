@@ -17,11 +17,11 @@ pub(crate) const LIMIT_TEXT: usize = 4096;
 pub struct IdPhonemes(u64);
 
 impl IdPhonemes {
-    pub(crate) const fn new(input_value: u64) -> Self {
-        Self(input_value)
+    pub(crate) const fn new(number: u64) -> Self {
+        Self(number)
     }
 
-    pub(crate) const fn input_value(self) -> u64 {
+    pub(crate) const fn number(self) -> u64 {
         self.0
     }
 }
@@ -96,19 +96,19 @@ pub(crate) struct TextValidated {
 }
 
 impl TextValidated {
-    pub(crate) fn new(spoken_text: &str) -> Result<Self, ErrorValidationText> {
-        if spoken_text.len() > LIMIT_TEXT {
+    pub(crate) fn new(text: &str) -> Result<Self, ErrorValidationText> {
+        if text.len() > LIMIT_TEXT {
             return Err(ErrorValidationText::Long);
         }
-        if spoken_text.as_bytes().contains(&0) {
+        if text.as_bytes().contains(&0) {
             return Err(ErrorValidationText::Nul);
         }
         let mut validated = Self {
             bytes: [0; LIMIT_TEXT + 1],
-            sequence_length: spoken_text.len(),
+            sequence_length: text.len(),
         };
-        let contents = &mut validated.bytes[..spoken_text.len()];
-        contents.copy_from_slice(spoken_text.as_bytes());
+        let contents = &mut validated.bytes[..text.len()];
+        contents.copy_from_slice(text.as_bytes());
         blank_controls(contents);
         Ok(validated)
     }
@@ -155,7 +155,7 @@ pub(crate) enum ModePhonemes {
 pub(crate) struct RequestPhonemes {
     pub(crate) id: IdPhonemes,
     pub(crate) operation_mode: ModePhonemes,
-    pub(crate) spoken_text: TextValidated,
+    pub(crate) text: TextValidated,
     pub(crate) deadline: Instant,
     pub(crate) cancel: AtomicBool,
     pub(crate) epoch: concurrency::MarkGeneration,
@@ -166,16 +166,16 @@ impl RequestPhonemes {
     #[cfg(test)]
     pub(crate) fn new(
         id: IdPhonemes,
-        spoken_text: TextValidated,
+        text: TextValidated,
         deadline: Instant,
         epoch: concurrency::MarkGeneration,
     ) -> Self {
-        Self::with_mode(id, spoken_text, deadline, epoch, ModePhonemes::Original)
+        Self::with_mode(id, text, deadline, epoch, ModePhonemes::Original)
     }
 
     pub(crate) fn with_mode(
         id: IdPhonemes,
-        spoken_text: TextValidated,
+        text: TextValidated,
         deadline: Instant,
         epoch: concurrency::MarkGeneration,
         operation_mode: ModePhonemes,
@@ -183,7 +183,7 @@ impl RequestPhonemes {
         Self {
             id,
             operation_mode,
-            spoken_text,
+            text,
             deadline,
             cancel: AtomicBool::new(false),
             epoch,
@@ -225,7 +225,7 @@ pub(crate) fn process_phonemes_with(
         submission.complete(Err(error));
         return;
     }
-    let Ok(spoken_text) = submission.spoken_text.cstr() else {
+    let Ok(text) = submission.text.cstr() else {
         submission.complete(Err(ErrorTerminalPhonemes::Espeak(std::sync::Arc::new(
             ErrorEspeak::PhonemesInvalid,
         ))));
@@ -236,7 +236,7 @@ pub(crate) fn process_phonemes_with(
         sequence_length: 0,
     };
     let mut keep_going = || terminal().is_none();
-    match execute(spoken_text, &mut project_data.bytes, &mut keep_going) {
+    match execute(text, &mut project_data.bytes, &mut keep_going) {
         Ok(sequence_length) if sequence_length <= project_data.bytes.len() => {
             if let Some(error) = terminal() {
                 submission.complete(Err(error));
@@ -315,7 +315,7 @@ mod test_suite {
             IdPhonemes::new(1),
             TextValidated::new("hola").unwrap(),
             deadline,
-            CounterGeneration::new().current_item(),
+            CounterGeneration::new().current(),
         )
     }
 
@@ -326,8 +326,8 @@ mod test_suite {
             &normal,
             || false,
             || true,
-            |spoken_text, destination, keep_going| {
-                assert_eq!(spoken_text.to_bytes(), b"hola");
+            |text, destination, keep_going| {
+                assert_eq!(text.to_bytes(), b"hola");
                 assert!(keep_going());
                 destination[..2].copy_from_slice(b"hO");
                 Ok(2)
@@ -342,7 +342,7 @@ mod test_suite {
             IdPhonemes::new(2),
             TextValidated::new("").unwrap(),
             Instant::now() + Duration::from_secs(1),
-            CounterGeneration::new().current_item(),
+            CounterGeneration::new().current(),
         );
         process_phonemes_with(&empties, || false, || true, |_, _, _| Ok(0));
         assert!(
@@ -424,16 +424,16 @@ mod test_suite {
     #[test]
     fn notifies_after_success_and_terminal_publication() {
         for cancelled_item in [false, true] {
-            let current_item = submission(Instant::now() + Duration::from_secs(1));
-            current_item.cancel.store(cancelled_item, Ordering::Release);
+            let request = submission(Instant::now() + Duration::from_secs(1));
+            request.cancel.store(cancelled_item, Ordering::Release);
             let alerts = std::cell::Cell::new(0);
             super::process_and_notify(
-                &current_item,
+                &request,
                 || false,
                 || true,
                 |_, _, _| Ok(0),
                 || {
-                    assert!(current_item.outcome.get().is_some());
+                    assert!(request.outcome.get().is_some());
                     alerts.set(alerts.get() + 1);
                 },
             );

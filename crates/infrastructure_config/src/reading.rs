@@ -104,11 +104,11 @@ impl PreferencesRead {
 
 /// Interprets the content of the file.
 #[must_use]
-pub fn extract_text(spoken_text: &str) -> PreferencesRead {
-    let document_value = match spoken_text.parse::<DocumentMut>() {
+pub fn extract_text(toml: &str) -> PreferencesRead {
+    let document_value = match toml.parse::<DocumentMut>() {
         Ok(document_value) => document_value,
         Err(error) => {
-            let text_line = line_of_error(spoken_text, &error);
+            let text_line = line_of_error(toml, &error);
             return PreferencesRead::with_notice(NoticeConfiguration::Syntax { text_line });
         }
     };
@@ -127,8 +127,8 @@ pub fn extract_text(spoken_text: &str) -> PreferencesRead {
             continue;
         }
         match value_from_toml(keycode, item) {
-            Ok(input_value) => {
-                read_items.preferences.put(input_value);
+            Ok(preference) => {
+                read_items.preferences.put(preference);
                 read_items.of_file.push(keycode);
             }
             Err(_) => read_items
@@ -152,7 +152,7 @@ pub(crate) fn read_bounded(path: &Path) -> io::Result<String> {
 #[must_use]
 pub fn read_file(file_path: &Path) -> PreferencesRead {
     match read_bounded(file_path) {
-        Ok(spoken_text) => extract_text(&spoken_text),
+        Ok(toml) => extract_text(&toml),
         Err(error) if error.kind() == io::ErrorKind::NotFound => PreferencesRead::per_omission(),
         Err(error) => PreferencesRead::with_notice(NoticeConfiguration::NoRead(error.kind())),
     }

@@ -13,7 +13,7 @@ pub struct ApplicationId(pub(super) u16);
 impl ApplicationId {
     /// The number, to display it.
     #[must_use]
-    pub const fn input_value(self) -> u16 {
+    pub const fn number(self) -> u16 {
         self.0
     }
 }

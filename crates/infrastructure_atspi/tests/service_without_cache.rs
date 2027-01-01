@@ -74,7 +74,7 @@ mod linux {
         );
         // The private bus can assign :1.1 to the application itself.
         e.bus = if app == ":1.1" { ":1.2" } else { ":1.1" };
-        armed::input_event(&e)
+        armed::event_bytes(&e)
     }
 
     /// `Socket.Available` as the real registry sends it: the body carries its known name.
@@ -114,7 +114,7 @@ mod linux {
             "focused",
         );
         e.bus = sender;
-        armed::input_event(&e)
+        armed::event_bytes(&e)
     }
 
     fn wait_mark_without_cache(
@@ -281,7 +281,7 @@ mod linux {
     fn root_application(bus: &str) -> AccessibleObject {
         AccessibleObject {
             sender: bus.to_owned(),
-            file_path: String::from_utf8_lossy(ROOT).into_owned(),
+            path: String::from_utf8_lossy(ROOT).into_owned(),
         }
     }
 
@@ -297,7 +297,7 @@ mod linux {
             .iter()
             .map(|session| AccessibleObject {
                 sender: session.name_unique().to_owned(),
-                file_path: String::from_utf8_lossy(ROOT).into_owned(),
+                path: String::from_utf8_lossy(ROOT).into_owned(),
             })
             .collect();
         let start = Instant::now();

@@ -9,7 +9,7 @@ use super::output_result::ErrorStream;
 #[repr(C)]
 pub(super) struct ItemDictionary {
     keycode: *const c_char,
-    input_value: *const c_char,
+    value: *const c_char,
 }
 
 #[repr(C)]
@@ -23,7 +23,7 @@ pub(super) struct Dictionary {
 const _: () = {
     assert!(mem::size_of::<ItemDictionary>() == 16);
     assert!(mem::offset_of!(ItemDictionary, keycode) == 0);
-    assert!(mem::offset_of!(ItemDictionary, input_value) == 8);
+    assert!(mem::offset_of!(ItemDictionary, value) == 8);
     assert!(mem::size_of::<Dictionary>() == 16);
     assert!(mem::offset_of!(Dictionary, flags) == 0);
     assert!(mem::offset_of!(Dictionary, quantity) == 4);
@@ -35,15 +35,15 @@ pub(super) fn with_properties_awake(
     maintain: bool,
     refresh_configuration: impl FnOnce(&Dictionary) -> c_int,
 ) -> Result<(), ErrorStream> {
-    let input_value = if maintain { c"true" } else { c"false" };
+    let value = if maintain { c"true" } else { c"false" };
     let items = [
         ItemDictionary {
             keycode: c"node.always-process".as_ptr(),
-            input_value: input_value.as_ptr(),
+            value: value.as_ptr(),
         },
         ItemDictionary {
             keycode: c"node.pause-on-idle".as_ptr(),
-            input_value: c"true".as_ptr(),
+            value: c"true".as_ptr(),
         },
     ];
     let dictionary = Dictionary {
@@ -85,10 +85,7 @@ mod test_suite {
                 let strings: Vec<_> = items
                     .iter()
                     .map(|item| unsafe {
-                        (
-                            CStr::from_ptr(item.keycode),
-                            CStr::from_ptr(item.input_value),
-                        )
+                        (CStr::from_ptr(item.keycode), CStr::from_ptr(item.value))
                     })
                     .collect();
                 assert_eq!(strings[0].0, c"node.always-process");

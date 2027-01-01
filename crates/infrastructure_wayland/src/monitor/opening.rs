@@ -210,7 +210,7 @@ impl MonitorKeyboard {
         monitor.rpc(
             upper_bound,
             SourceRpc::Manager,
-            |buffer_data, serial| candidate.author(buffer_data, serial, asset_owner.spoken_text()),
+            |buffer_data, serial| candidate.author(buffer_data, serial, asset_owner.text()),
             |correspondence| Ok(decode_response_empties(correspondence)?),
         )?;
         monitor.check_reception()?;

@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::ffi::{CStr, CString, c_int, c_uint, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -117,19 +118,15 @@ impl EngineRhvoice {
     /// Fails if `RHVoice` cannot synthesize or changes the frequency announced at startup.
     pub fn synthesize(
         &mut self,
-        spoken_text: &CStr,
+        text: &CStr,
         spell: bool,
         mut receive: impl FnMut(&[i16]) -> bool,
     ) -> Result<bool, ErrorRhvoice> {
-        if spoken_text.is_empty() {
+        if text.is_empty() {
             return Ok(true);
         }
         Ok(!self
-            .emit(
-                spoken_text,
-                if spell { CHARACTERS } else { TEXT },
-                &mut receive,
-            )?
+            .emit(text, if spell { CHARACTERS } else { TEXT }, &mut receive)?
             .cancelled_request)
     }
 
@@ -158,25 +155,26 @@ impl EngineRhvoice {
 
     fn emit<'a>(
         &self,
-        spoken_text: &CStr,
+        text: &CStr,
         value_type: c_int,
         receive: &'a mut dyn FnMut(&[i16]) -> bool,
     ) -> Result<Context<'a>, ErrorRhvoice> {
         let sequence_length =
-            c_uint::try_from(spoken_text.count_bytes()).map_err(|_| ErrorRhvoice::Length)?;
+            c_uint::try_from(text.count_bytes()).map_err(|_| ErrorRhvoice::Length)?;
         let parameters = Parameters::new(&self.voice, self.speed);
         let mut context = Context {
             frequency: self.frequency,
             receive,
             cancelled_request: false,
             error: None,
+            payload: None,
         };
         // SAFETY: the message lives within the call and is destroyed by the same API. RHVoice keeps
         // the context pointer only for the message's lifetime.
         let outcome = unsafe {
             let correspondence = (self.api.create_message)(
                 self.engine.as_ptr(),
-                spoken_text.as_ptr(),
+                text.as_ptr(),
                 sequence_length,
                 value_type,
                 &raw const parameters,
@@ -189,6 +187,9 @@ impl EngineRhvoice {
             (self.api.destroy_message)(correspondence);
             outcome
         };
+        if let Some(payload) = context.payload.take() {
+            release_payload(payload);
+        }
         if let Some(error) = context.error.take() {
             return Err(error);
         }
@@ -211,6 +212,15 @@ struct Context<'a> {
     receive: &'a mut dyn FnMut(&[i16]) -> bool,
     cancelled_request: bool,
     error: Option<ErrorRhvoice>,
+    /// what a panic of `receive` carried, which is dropped once the library has returned.
+    payload: Option<Box<dyn Any + Send>>,
+}
+
+// Drop what a panic carried. Its own drop may panic again, and what that one carries is left.
+fn release_payload(payload: Box<dyn Any + Send>) {
+    if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        std::mem::forget(second);
+    }
 }
 
 extern "C" fn frequency(frequency: c_int, context: *mut c_void) -> c_int {
@@ -255,7 +265,7 @@ extern "C" fn audio(samples: *const i16, quantity: c_uint, context: *mut c_void)
         }
         Err(payload) => {
             // dropping it could panic again, which in here would abort the process
-            std::mem::forget(payload);
+            context.payload = Some(payload);
             context.error = Some(ErrorRhvoice::Callback);
             0
         }
@@ -266,6 +276,7 @@ extern "C" fn audio(samples: *const i16, quantity: c_uint, context: *mut c_void)
 #[allow(clippy::panic)]
 mod test_suite {
     use std::panic::panic_any;
+    use std::sync::Arc;
 
     use super::*;
 
@@ -277,19 +288,37 @@ mod test_suite {
         }
     }
 
-    // A second panic inside the callback would abort the whole test process.
-    #[test]
-    fn a_panic_whose_value_panics_on_drop_is_only_an_error() {
-        let mut receive = |_: &[i16]| -> bool { panic_any(PanicsOnDrop) };
+    // Call the callback with a receiver that panics, and give what the panic carried.
+    fn carried_by(receive: &mut dyn FnMut(&[i16]) -> bool) -> Box<dyn Any + Send> {
         let mut context = Context {
             frequency: 24_000,
-            receive: &mut receive,
+            receive,
             cancelled_request: false,
             error: None,
+            payload: None,
         };
         let samples = [1_i16];
         let answer = audio(samples.as_ptr(), 1, (&raw mut context).cast());
         assert_eq!(answer, 0);
         assert!(matches!(context.error, Some(ErrorRhvoice::Callback)));
+        context.payload.take().unwrap()
+    }
+
+    // A second panic inside the callback would abort the whole test process.
+    #[test]
+    fn a_panic_whose_value_panics_on_drop_is_only_an_error() {
+        release_payload(carried_by(&mut |_| panic_any(PanicsOnDrop)));
+    }
+
+    // What the panic carried is not kept after the error.
+    #[test]
+    fn what_a_panic_carries_is_dropped() {
+        let resource = Arc::new(());
+        let given = Arc::clone(&resource);
+        let payload = carried_by(&mut |_| panic_any(Arc::clone(&given)));
+        drop(given);
+        assert_eq!(Arc::strong_count(&resource), 2);
+        release_payload(payload);
+        assert_eq!(Arc::strong_count(&resource), 1);
     }
 }

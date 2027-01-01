@@ -18,7 +18,7 @@ pub enum PresentationText<'a> {
 impl fmt::Display for PresentationText<'_> {
     fn fmt(&self, destination: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Literal(spoken_text) => destination.write_str(spoken_text),
+            Self::Literal(text) => destination.write_str(text),
             Self::PositionInEnglish(position) => {
                 write!(destination, "{} of {}", position.number(), position.total())
             }
@@ -43,8 +43,8 @@ fn data_text(
     data_record: PresentationData<'_>,
 ) -> Option<PresentationText<'_>> {
     match data_record {
-        PresentationData::Name(spoken_text) | PresentationData::Description(spoken_text) => {
-            (!spoken_text.is_empty()).then_some(PresentationText::Literal(spoken_text))
+        PresentationData::Name(text) | PresentationData::Description(text) => {
+            (!text.is_empty()).then_some(PresentationText::Literal(text))
         }
         PresentationData::Role(role) => Some(PresentationText::Literal(role_text(language, role))),
         PresentationData::State(current_status) => {
@@ -207,12 +207,11 @@ mod test_suite {
                 PresentationData::StateAbsent(State::Marked),
                 Role::CheckboxOfVerification
             )
-            .map(|spoken_text| spoken_text.to_string()),
+            .map(|text| text.to_string()),
             Some("no marcada".to_owned())
         );
         assert_eq!(
-            text_data(PresentationData::StateAbsent(State::Sensitive))
-                .map(|spoken_text| spoken_text.to_string()),
+            text_data(PresentationData::StateAbsent(State::Sensitive)).map(|text| text.to_string()),
             Some("no disponible".to_owned())
         );
         assert_eq!(

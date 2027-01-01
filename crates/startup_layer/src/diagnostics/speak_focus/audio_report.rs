@@ -43,8 +43,8 @@ impl ReportAudio {
 }
 
 /// an unsigned number as data; it saturates instead of failing.
-fn number(input_value: u64) -> Data {
-    Data::Number(i64::try_from(input_value).unwrap_or(i64::MAX))
+fn number(quantity: u64) -> Data {
+    Data::Number(i64::try_from(quantity).unwrap_or(i64::MAX))
 }
 
 /// prints what the callback counted, its defects (cuts and late ones) and the effective quantum. if

@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# This variable would leave out the assertions of the checks.
-unset PYTHONOPTIMIZE
 
 # Opens a document with links and an editable region in the private session.
 code=$(cd "$1" && pwd)
@@ -79,19 +77,6 @@ PY
 # Requires the edited text, the arrows' target and the audible signals.
 timeout -k 10s 140s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/modes" >"$output/modes.log" 2>&1
-grep -Fxq 0 "$output/modes.estado"
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
-from pathlib import Path
-from sys import argv
-
-said = [line.split("\t", 1)[1] for line in Path(argv[1]).read_text().splitlines()]
-assert "La corriente baja despacio." in said, said
-# the notice of the debug mode is not a change of mode
-assert [phrase for phrase in said if phrase in ("Modo navegación.", "Modo foco.")] == [
-    "Modo navegación.", "Modo foco.",
-], said
-assert any("Texto abxc. Flechas de la página 0, 1, 1, 1. Con foco fijado." in phrase for phrase in said), said
-assert said[-1] == "Lector cerrado.", said
-print("\n".join(said))
-PY
+cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" web-modes "$BLINDTEXT_REGISTRAR_DICHOS" "$output/modes"
 python3 "$fixture/check-web-mode-tones.py" "$output/modes" >"$output/tonos.json"

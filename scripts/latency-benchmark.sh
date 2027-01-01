@@ -2,9 +2,9 @@
 # gate and measurements of the synthetic latency bench (f01.030 to f01.032). Linux only.
 #
 # Usage: scripts/latency-benchmark.sh [--corridas K] [--eventos N] [--escenario caliente|frio]
-# [--binario RUTA] [--directorio DIR] [--semilla-inicial N] [--linea-base ARCHIVO]
+# [--binario PATH] [--directorio DIR] [--semilla-inicial N] [--linea-base FILE]
 # compares with the baseline (by default) [--dispersion]                            shows the spread
-# of p95 and p99 between runs [--escribir-linea ARCHIVO --margen-relativo R --margen-absoluto-ns N
+# of p95 and p99 between runs [--escribir-linea FILE --margen-relativo R --margen-absoluto-ns N
 # --causas-minimas C]
 #
 # repeats K times (default 3) scripts/synthetic-benchmark.sh with seed 1, 2, 3... (or from
@@ -46,44 +46,48 @@ while [ "$#" -gt 0 ]; do
     --margen-absoluto-ns) margin_absolute=$2; shift 2 ;;
     --causas-minimas) causes_minimum=$2; shift 2 ;;
     --ayuda | -h) sed -n '2,17p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "aviso: el banco sintético solo corre en linux; se saltea" >&2; exit 2; }
-case "$run_instances:$events:$seed_initial" in *[!0-9:]* | :* | *: | *::*) echo "error: --corridas, --eventos y --semilla-inicial piden enteros" >&2; exit 2 ;; esac
+[ "$(uname -s)" = Linux ] || { echo "notice: the synthetic benchmark only runs on Linux; it is skipped" >&2; exit 2; }
+case "$run_instances:$events:$seed_initial" in *[!0-9:]* | :* | *: | *::*) echo "error: --corridas, --eventos and --semilla-inicial need integers" >&2; exit 2 ;; esac
 if [ "$operation_mode" = linea ] && { [ -z "$margin_relative" ] || [ -z "$margin_absolute" ] || [ -z "$causes_minimum" ]; }; then
-  echo "error: --escribir-linea pide --margen-relativo, --margen-absoluto-ns y --causas-minimas" >&2
+  echo "error: --escribir-linea needs --margen-relativo, --margen-absoluto-ns and --causas-minimas" >&2
   exit 2
 fi
-[ "$run_instances" -ge 1 ] && [ "$events" -ge 1 ] || { echo "error: hace falta al menos una corrida y un evento" >&2; exit 2; }
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes (cargo build -p arranque)" >&2; exit 2; }
+[ "$operation_mode" != linea ] || [ ! -d "$destination_line" ] || { echo "error: $destination_line is a folder" >&2; exit 2; }
+[ "$run_instances" -ge 1 ] && [ "$events" -ge 1 ] || { echo "error: at least one run and one event are needed" >&2; exit 2; }
+[ -x "$binary" ] || { echo "error: the program $binary is missing; build it first (cargo build -p startup_layer)" >&2; exit 2; }
 
 if [ -z "$directory" ]; then
   directory=$(mktemp -d "${TMPDIR:-/tmp}/banco-latencia.XXXXXX") || exit 2
   trap 'rm -rf "$directory"' 0
   trap 'exit 143' HUP INT TERM
+else
+  # a folder of this run, so nobody loses what another one left
+  mkdir -p -- "$directory" && directory=$(mktemp -d "$directory/run.XXXXXX") || exit 2
+  echo "folder: $directory"
 fi
-mkdir -p "$directory" || exit 2
 
 # The positional parameters keep each summary apart, also in a folder with spaces.
 set --
 number=1
 while [ "$number" -le "$run_instances" ]; do
-  echo "corrida $number de $run_instances"
-  "$directory_script/synthetic-benchmark.sh" --salida "$directory/corrida-$number.txt" \
+  echo "run $number of $run_instances"
+  "$directory_script/synthetic-benchmark.sh" --salida "$directory/run-$number.txt" \
     --binario "$binary" --eventos "$events" --escenario "$scenario" --semilla "$((seed_initial + number - 1))" \
-    >"$directory/corrida-$number.salida" 2>&1 || {
-    echo "error: la corrida $number falló:" >&2
-    tail -15 "$directory/corrida-$number.salida" >&2
+    >"$directory/run-$number.salida" 2>&1 || {
+    echo "error: run $number failed:" >&2
+    tail -15 "$directory/run-$number.salida" >&2
     exit 1
   }
-  "$binary" diagnostico latencia --json "$directory/corrida-$number.txt" \
-    >"$directory/corrida-$number.json" || {
-    echo "error: la corrida $number no tiene latencia calculable" >&2
+  "$binary" diagnostico latencia --json "$directory/run-$number.txt" \
+    >"$directory/run-$number.json" || {
+    echo "error: run $number has no latency that can be worked out" >&2
     exit 1
   }
-  set -- "$@" "$directory/corrida-$number.json"
+  set -- "$@" "$directory/run-$number.json"
   number=$((number + 1))
 done
 
@@ -100,9 +104,9 @@ case "$operation_mode" in
       --margen-absoluto-ns "$margin_absolute" --causas-minimas "$causes_minimum" "$@" >"$new_line" &&
       chmod 644 "$new_line" && mv -f -- "$new_line" "$destination_line" || {
       rm -f -- "$new_line"
-      echo "error: no se escribió la línea base; queda la anterior" >&2
+      echo "error: the baseline was not written; the previous one stays" >&2
       exit 1
     }
-    echo "línea base escrita en $destination_line"
+    echo "baseline written in $destination_line"
     ;;
 esac

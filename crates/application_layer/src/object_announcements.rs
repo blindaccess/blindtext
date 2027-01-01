@@ -236,10 +236,7 @@ mod test_suite {
             object.states(states);
             object.interfaces(Interfaces::default());
         }
-        let reference = |file_path| ReferenceObject {
-            sender,
-            path: file_path,
-        };
+        let reference = |path| ReferenceObject { sender, path };
         assert!(shell_dialog_label(
             &mirror,
             reference("/dialog"),

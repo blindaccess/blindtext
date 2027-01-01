@@ -10,6 +10,8 @@ pub enum VoiceLack<'a> {
     File(&'a str),
     Language(&'a str),
     Damaged,
+    /// A file has the name of its folder.
+    Place,
     Unsupported,
     /// Its name does not fit in the preferences.
     Name,
@@ -55,41 +57,51 @@ pub fn unavailable(name: &VoiceName, language: SessionLanguage) -> String {
 /// Why a voice of the folder cannot be chosen.
 #[must_use]
 pub fn incomplete(name: &str, lack: VoiceLack<'_>, language: SessionLanguage) -> String {
-    match (language, lack) {
-        (SessionLanguage::Spanish, VoiceLack::File(file)) => {
-            format!("A la voz {name} le falta el archivo {file}.")
-        }
-        (SessionLanguage::Spanish, VoiceLack::Language(spoken)) => {
+    match language {
+        SessionLanguage::Spanish => incomplete_in_spanish(name, lack),
+        SessionLanguage::English => incomplete_in_english(name, lack),
+    }
+}
+
+fn incomplete_in_spanish(name: &str, lack: VoiceLack<'_>) -> String {
+    match lack {
+        VoiceLack::File(file) => format!("A la voz {name} le falta el archivo {file}."),
+        VoiceLack::Language(spoken) => {
             format!("A la voz {name} le falta el idioma {spoken} de RHVoice.")
         }
-        (SessionLanguage::Spanish, VoiceLack::Damaged) => {
+        VoiceLack::Damaged => {
             format!("El archivo de la voz {name} está incompleto o dañado. Bajalo otra vez.")
         }
-        (SessionLanguage::Spanish, VoiceLack::Unsupported) => {
+        VoiceLack::Place => format!(
+            "No pude descomprimir la voz {name}, porque al lado hay un archivo que se llama igual. Cambiale el nombre a ese archivo."
+        ),
+        VoiceLack::Unsupported => {
             format!("La voz {name} es de un tipo que el lector no conoce.")
         }
-        (SessionLanguage::Spanish, VoiceLack::Name) => {
-            format!(
-                "El nombre de la voz {name} es muy largo, o es el de un motor. Si es de Piper, ponele a sus archivos uno más corto."
-            )
-        }
-        (SessionLanguage::English, VoiceLack::Name) => {
-            format!(
-                "The name of the voice {name} is too long, or is the one of an engine. If it is of Piper, give its files a shorter one."
-            )
-        }
-        (SessionLanguage::English, VoiceLack::File(file)) => {
-            format!("The voice {name} lacks the file {file}.")
-        }
-        (SessionLanguage::English, VoiceLack::Language(spoken)) => {
+        VoiceLack::Name => format!(
+            "El nombre de la voz {name} es muy largo, o es el de un motor. Si es de Piper, ponele a sus archivos uno más corto."
+        ),
+    }
+}
+
+fn incomplete_in_english(name: &str, lack: VoiceLack<'_>) -> String {
+    match lack {
+        VoiceLack::File(file) => format!("The voice {name} lacks the file {file}."),
+        VoiceLack::Language(spoken) => {
             format!("The voice {name} lacks the RHVoice language {spoken}.")
         }
-        (SessionLanguage::English, VoiceLack::Damaged) => {
+        VoiceLack::Damaged => {
             format!("The file of the voice {name} is incomplete or damaged. Download it again.")
         }
-        (SessionLanguage::English, VoiceLack::Unsupported) => {
+        VoiceLack::Place => format!(
+            "The voice {name} could not be unpacked, because there is a file with the same name beside it. Rename that file."
+        ),
+        VoiceLack::Unsupported => {
             format!("The voice {name} is of a kind that the reader does not know.")
         }
+        VoiceLack::Name => format!(
+            "The name of the voice {name} is too long, or is the one of an engine. If it is of Piper, give its files a shorter one."
+        ),
     }
 }
 

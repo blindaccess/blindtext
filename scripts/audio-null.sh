@@ -8,12 +8,12 @@ directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 
 usage_text() {
   cat <<'EOF'
-uso: scripts/audio-null.sh [--ayuda] -- COMANDO [ARGUMENTOS...]
+usage: scripts/audio-null.sh [--ayuda] -- COMMAND [ARGUMENTS...]
 
-levanta un pipewire privado y un sumidero nulo estéreo, ejecuta el comando
-indicado y limpia todo al terminar. el comando es obligatorio: sin terminal
-propia, una shell nacería sin entrada.
-ctrl+c termina solo los procesos de esta prueba.
+starts a private pipewire and a stereo null sink, runs the given command
+and cleans everything at the end. The command is needed: without a terminal
+of its own, a shell would start without input.
+Ctrl+C only ends the processes of this test.
 EOF
 }
 
@@ -25,11 +25,11 @@ case "${1:-}" in
   --) shift ;;
 esac
 
-[ "$#" -gt 0 ] || session_error "indique un comando: scripts/audio-null.sh -- COMANDO [ARGUMENTOS...]"
+[ "$#" -gt 0 ] || session_error "give a command: scripts/audio-null.sh -- COMMAND [ARGUMENTS...]"
 
 session_isolated_prepare audio
 for reader_command in pipewire pw-cli pw-dump python3; do
-  command -v "$reader_command" >/dev/null 2>&1 || session_error "falta el comando requerido: $reader_command"
+  command -v "$reader_command" >/dev/null 2>&1 || session_error "missing command: $reader_command"
 done
 
 script_internal=$directory/ejecutar-audio.sh
@@ -53,7 +53,7 @@ while [ "$attempts" -lt 100 ] && [ "$(date +%s)" -lt "$preparation_end" ]; do
     break
   fi
   if ! kill -0 "$pipewire_pid" 2>/dev/null; then
-    printf 'error: pipewire terminó antes de aceptar conexiones\n' >&2
+    printf 'error: pipewire ended before accepting connections\n' >&2
     cat "$root/pipewire.log" >&2
     exit 1
   fi
@@ -61,14 +61,14 @@ while [ "$attempts" -lt 100 ] && [ "$(date +%s)" -lt "$preparation_end" ]; do
   attempts=$((attempts + 1))
 done
 timeout -k 1 2 pw-cli info 0 >/dev/null 2>&1 || {
-  printf 'error: pipewire no respondió a tiempo\n' >&2
+  printf 'error: pipewire did not answer in time\n' >&2
   cat "$root/pipewire.log" >&2
   exit 1
 }
 
 if ! timeout -k 1 5 pw-cli create-node adapter \
   '{ factory.name=support.null-audio-sink node.name=blindtext.audio.nulo node.description=blindtext_audio_test media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }'; then
-  printf 'error: pipewire no pudo crear el sumidero nulo\n' >&2
+  printf 'error: pipewire could not create the null sink\n' >&2
   exit 1
 fi
 
@@ -100,7 +100,7 @@ while [ "$attempts" -lt 50 ] && [ "$(date +%s)" -lt "$preparation_end" ]; do
     break
   fi
   if ! kill -0 "$pipewire_pid" 2>/dev/null; then
-    printf 'error: pipewire terminó antes de registrar el sumidero nulo\n' >&2
+    printf 'error: pipewire ended before registering the null sink\n' >&2
     cat "$root/pipewire.log" >&2
     exit 1
   fi
@@ -108,7 +108,7 @@ while [ "$attempts" -lt 50 ] && [ "$(date +%s)" -lt "$preparation_end" ]; do
   attempts=$((attempts + 1))
 done
 sink_present || {
-  printf 'error: el sumidero nulo no apareció en pw-dump a tiempo\n' >&2
+  printf 'error: the null sink did not appear in pw-dump in time\n' >&2
   exit 1
 }
 
@@ -125,6 +125,6 @@ export WIREPLUMBER_CONFIG_DIR
 printf 'listo: sumidero nulo blindtext.audio.nulo\n'
 exec "$@"
 EOF
-chmod 700 "$script_internal" || session_error "no se pudo proteger el script temporal"
+chmod 700 "$script_internal" || session_error "the temporary script could not be protected"
 
 session_isolated_launch audio sh "$script_internal" "$directory" "$@"

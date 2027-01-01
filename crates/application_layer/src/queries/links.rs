@@ -7,12 +7,8 @@ pub struct IndexLink(i32);
 impl IndexLink {
     /// The place of a link, which is never before the first one.
     #[must_use]
-    pub const fn new(input_value: i32) -> Option<Self> {
-        if input_value < 0 {
-            None
-        } else {
-            Some(Self(input_value))
-        }
+    pub const fn new(index: i32) -> Option<Self> {
+        if index < 0 { None } else { Some(Self(index)) }
     }
 
     /// The place, as the application counts it.

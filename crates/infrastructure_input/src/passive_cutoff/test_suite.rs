@@ -13,11 +13,11 @@ fn options(policy: PolicyCutoffKeyboard, codes: &[u16]) -> Options {
         .active
         .unwrap()
 }
-fn key_button(source_code: u16, input_value: i32) -> EventInputRaw {
+fn key_button(source_code: u16, value: i32) -> EventInputRaw {
     EventInputRaw {
         value_type: 1,
         source_code,
-        input_value,
+        value,
         ..EventInputRaw::default()
     }
 }
@@ -167,7 +167,7 @@ fn cut_policy_stops_press_and_repeat_but_not_release() {
         EventInputRaw {
             value_type: 4,
             source_code: 4,
-            input_value: -1,
+            value: -1,
             ..EventInputRaw::default()
         },
     ];
@@ -319,11 +319,11 @@ fn maximum_batch_returns_all_64_results_in_one_read() {
     assert_eq!(calls.get(), 1);
 }
 
-fn event_raw(value_type: u16, source_code: u16, input_value: i32) -> EventInputRaw {
+fn event_raw(value_type: u16, source_code: u16, value: i32) -> EventInputRaw {
     EventInputRaw {
         value_type,
         source_code,
-        input_value,
+        value,
         ..EventInputRaw::default()
     }
 }

@@ -219,7 +219,7 @@ mod linux {
     fn send_ping(client: &mut ClientLoop, context: u64) {
         let target = ObjectDiagnostic {
             destination: Some("org.blindtext.Test"),
-            file_path: DirectoryPath::new(b"/org/blindtext").unwrap(),
+            path: DirectoryPath::new(b"/org/blindtext").unwrap(),
         };
         client
             .send_request(context, Some(TIMEOUT), |buffer, serial| {

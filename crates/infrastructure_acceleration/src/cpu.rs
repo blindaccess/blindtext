@@ -76,7 +76,8 @@ pub fn detect_cpu(root: &Path) -> io::Result<CpuFeatures> {
     })
 }
 
-// Counts the CPUs of a kernel CPU list such as `0-7,12`; `None` when the file is absent.
+// Counts the CPUs of a kernel CPU list such as `0-7,12`; `None` when the file is absent or its
+// numbers make no sense.
 fn cpu_list_size(path: &Path) -> Option<usize> {
     let contents = fs::read_to_string(path).ok()?;
     contents
@@ -91,7 +92,7 @@ fn cpu_list_size(path: &Path) -> Option<usize> {
                 .checked_add(1),
             None => part.parse::<usize>().ok().map(|_| 1),
         })
-        .sum()
+        .try_fold(0_usize, |total, size| total.checked_add(size?))
 }
 
 #[cfg(test)]
@@ -127,6 +128,17 @@ mod test_suite {
         assert_eq!(cpu.instruction_sets.len(), 4);
         assert!(cpu.has(InstructionSet::Amx));
         assert_eq!((cpu.performance_cpus, cpu.efficiency_cpus), (1, 0));
+    }
+
+    // Each range fits, and all of them together do not.
+    #[test]
+    fn a_list_that_does_not_fit_is_not_counted() {
+        let tree = TestTree::new("overflow");
+        tree.write("proc/cpuinfo", HYBRID);
+        let list = format!("0-{},{}\n", usize::MAX - 1, usize::MAX);
+        tree.write("sys/devices/cpu_core/cpus", &list);
+        let cpu = detect_cpu(tree.root()).unwrap();
+        assert_eq!((cpu.performance_cpus, cpu.efficiency_cpus), (2, 0));
     }
 
     #[test]

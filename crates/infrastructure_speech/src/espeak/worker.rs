@@ -82,7 +82,7 @@ fn pause_to_samples(pause: Duration, frequency: u32) -> usize {
     usize::try_from(samples).unwrap_or(usize::MAX)
 }
 
-enum StepWork {
+pub(super) enum StepWork {
     Proceed,
     Finish,
     Exit,
@@ -180,8 +180,8 @@ fn process_control_espeak(
             }
             process_setting(
                 engine,
-                *submission,
-                *setting,
+                (EngineEspeak::apply_setting, recover_failure),
+                (*submission, *setting),
                 &mut outputs.failures,
                 shared_value,
             )
@@ -250,10 +250,17 @@ fn wait_acceptance(id: u64, shared_value: &Shared) -> bool {
     true
 }
 
-fn process_setting(
-    engine: &mut EngineEspeak,
-    submission: u64,
-    setting: SettingEspeak,
+/// How an engine takes a setting, and how it comes back from a failure.
+pub(super) type WaysOfSetting<E> = (
+    fn(&mut E, SettingEspeak) -> Result<(), ErrorEspeak>,
+    fn(&mut E, ErrorEspeak) -> Result<ErrorEspeak, ErrorEspeak>,
+);
+
+// Apply a setting once its request is there, and tell what became of it.
+pub(super) fn process_setting<E>(
+    engine: &mut E,
+    (apply, recover): WaysOfSetting<E>,
+    (submission, setting): (u64, SettingEspeak),
     failures: &mut Producer<FailureOrder>,
     shared_value: &Shared,
 ) -> StepWork {
@@ -263,39 +270,27 @@ fn process_setting(
         }
         thread::park();
     }
-    if let Err(error) = apply_setting(submission, setting, shared_value, |setting| {
-        engine.apply_setting(setting)
-    }) {
-        recover_setting(engine, submission, failures, shared_value, error);
-        return state_of_step(shared_value);
-    }
-    StepWork::Proceed
-}
-
-fn recover_setting(
-    engine: &mut EngineEspeak,
-    submission: u64,
-    failures: &mut Producer<FailureOrder>,
-    shared_value: &Shared,
-    error: ErrorEspeak,
-) {
-    match recover_failure(engine, error) {
+    let applied = apply_setting(submission, setting, shared_value, |setting| {
+        apply(engine, setting)
+    });
+    let Err(error) = applied else {
+        return StepWork::Proceed;
+    };
+    match recover(engine, error) {
         Ok(source_object) => {
             shared_value
                 .setting(submission)
                 .current_status
                 .store(SETTING_FAILED, Ordering::Release);
-            publish_failure(
-                failures,
-                FailureOrder::Setting {
-                    submission,
-                    source_object,
-                },
-                shared_value,
-            );
+            let failure = FailureOrder::Setting {
+                submission,
+                source_object,
+            };
+            publish_failure(failures, failure, shared_value);
         }
         Err(error) => shared_value.fail_operation(error),
     }
+    state_of_step(shared_value)
 }
 
 fn state_of_step(shared_value: &Shared) -> StepWork {
@@ -320,11 +315,11 @@ fn process_phonemes(
                 || shared_value.current_status.load(Ordering::Acquire) != LIVE
         },
         || shared_value.current_state(submission.epoch),
-        |spoken_text, destination, keep_going| match submission.operation_mode {
-            ModePhonemes::Original => engine.phonemize(spoken_text, destination, keep_going),
+        |text, destination, keep_going| match submission.operation_mode {
+            ModePhonemes::Original => engine.phonemize(text, destination, keep_going),
             ModePhonemes::Daniela => {
-                word_cache.phonemize(spoken_text, destination, keep_going, |output, active| {
-                    super::daniela_ipa::phonemize(engine, spoken_text, output, active)
+                word_cache.phonemize(text, destination, keep_going, |output, active| {
+                    super::daniela_ipa::phonemize(engine, text, output, active)
                 })
             }
         },

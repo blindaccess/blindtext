@@ -29,8 +29,8 @@ impl ControlMixed {
         }
     }
 
-    pub(super) fn current_item(&self) -> MarkGeneration {
-        self.generations.current_item()
+    pub(super) fn current(&self) -> MarkGeneration {
+        self.generations.current()
     }
 
     /// Cuts every engine and invalidates the orders not dispatched yet.

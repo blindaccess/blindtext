@@ -49,7 +49,7 @@ impl MonitorKeyboard {
         let asset_owner = self.owner_asked(origin_state)?;
         let destination = asset_owner
             .as_ref()
-            .map_or("org.freedesktop.DBus", |owner| owner.spoken_text());
+            .map_or("org.freedesktop.DBus", |owner| owner.text());
         let context = self.send(upper_bound, author)?;
         let mut read_from = Some(read_from);
         loop {
@@ -93,7 +93,7 @@ impl MonitorKeyboard {
         let context = self
             .context
             .checked_add(1)
-            .filter(|input_value| *input_value <= MAXIMUM_RPC)
+            .filter(|serial| *serial <= MAXIMUM_RPC)
             .ok_or(ErrorMonitorKeyboard::Configuration)?;
         self.context = context;
         self.client
@@ -171,9 +171,9 @@ pub(super) fn error_remote(
         .data_fields
         .name_error
         .ok_or(ErrorMonitorKeyboard::Response(ErrorResponse::ErrorRemote))?
-        .spoken_text()?
+        .text()?
         .to_owned();
-    let spoken_text = if correspondence
+    let detail = if correspondence
         .masthead()
         .data_fields
         .signature_body()
@@ -181,21 +181,21 @@ pub(super) fn error_remote(
         == b"s"
     {
         let mut message_body = correspondence.message_body();
-        let spoken_text = message_body.read_string()?.spoken_text()?.to_owned();
+        let detail = message_body.read_string()?.text()?.to_owned();
         if message_body.remaining() != 0 {
             return Err(ErrorCable::DataLeftovers {
                 remaining_excess: message_body.remaining(),
             }
             .into());
         }
-        Some(spoken_text)
+        Some(detail)
     } else {
         None
     };
     let absent = object_name == "org.freedesktop.DBus.Error.NameHasNoOwner";
     let remote = ErrorRemoteMonitor {
         object_name,
-        spoken_text,
+        detail,
     };
     Ok(if absent {
         ErrorMonitorKeyboard::ManagerAbsent(remote)

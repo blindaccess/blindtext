@@ -1,11 +1,10 @@
-"""Correlación cruzada normalizada para ubicar una frase sintetizada en el audio del sumidero.
+"""Normalized cross-correlation that finds a synthesized phrase in the audio of the sink.
 
-Lo usa `correlate-phrase.py` y `analyze-external-measurement.py`. Sintetiza con `espeak-ng` con
-la voz
-del lector (es-419) y la velocidad por omisión, recorta el silencio inicial como blindtext y
-correlaciona contra el crudo estéreo f32 que deja `recording-sink.py --crudo`.
+`correlate-phrase.py` and `analyze-external-measurement.py` use it. It synthesizes with `espeak-ng`,
+the voice of the reader (es-419) and the default speed, cuts the silence at the start as blindtext
+does and correlates with the raw f32 stereo that `recording-sink.py --crudo` leaves.
 
-Necesita numpy y espeak-ng. Solo para las mediciones.
+It needs numpy and espeak-ng. Only for the measurements.
 """
 
 from __future__ import annotations
@@ -18,13 +17,15 @@ from pathlib import Path
 import numpy as np
 
 FREQUENCY_GRAPH = 48000
+# Two channels of four bytes.
+FRAME_BYTES = 8
 
 
 def synthesize(
     phrase: str, espeak: str, frequency: int, template_ms: float, voice: str = "es-419"
 ) -> np.ndarray:
-    """sintetiza la frase con espeak-ng y la deja en mono, a la frecuencia pedida y sin el
-    silencio inicial."""
+    """Synthesizes the phrase with espeak-ng, in mono, at the given rate and without the silence at
+    the start."""
     with tempfile.TemporaryDirectory() as directory:
         file_path = Path(directory) / "plantilla.wav"
         subprocess.run([espeak, "-v", voice, "-w", str(file_path), phrase], check=True)
@@ -34,7 +35,7 @@ def synthesize(
             origin_state = wav.getframerate()
             data = wav.readframes(wav.getnframes())
     if width != 2:
-        raise SystemExit(f"se esperaba pcm de 16 bits, llegó de {width * 8}")
+        raise SystemExit(f"16-bit pcm was expected, got {width * 8}")
     samples = np.frombuffer(data, dtype="<i2").astype(np.float64)
     if channels > 1:
         samples = samples.reshape(-1, channels).mean(axis=1)
@@ -54,11 +55,12 @@ def synthesize(
 
 
 def read_raw(file_path: str, frequency: int) -> np.ndarray:
-    """lee el crudo estéreo f32 y devuelve el canal izquierdo."""
+    """Reads the raw f32 stereo and gives back the left channel."""
+    # Without its last channel the two of them would be read as one, with other times.
+    if Path(file_path).stat().st_size % FRAME_BYTES:
+        raise SystemExit(f"error: {file_path} ends in the middle of a stereo frame")
     data = np.fromfile(file_path, dtype="<f4")
-    if data.size % 2 == 0:
-        data = data.reshape(-1, 2)[:, 0]
-    return data.astype(np.float64)
+    return data.reshape(-1, 2)[:, 0].astype(np.float64)
 
 
 def time_start(file_path: str, argument: int | None) -> int:
@@ -69,7 +71,7 @@ def time_start(file_path: str, argument: int | None) -> int:
 
 
 def correlation(pattern: np.ndarray, pane: np.ndarray) -> np.ndarray:
-    """NCC entre el patrón (de media cero) y cada posición de la ventana."""
+    """NCC between the pattern (with a mean of zero) and each place of the window."""
     template = pattern - pattern.mean()
     guideline = float(np.sqrt(np.sum(template * template)))
     length = len(template)

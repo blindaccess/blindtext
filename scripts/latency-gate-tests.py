@@ -25,18 +25,18 @@ def run_instance(
     losses: int = 0,
     stages: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """texto de `diagnostico latencia --json` con dos etapas y el total."""
+    """The text of `diagnostico latencia --json`, with two stages and the total."""
     stages = stages or [("a", "b"), ("b", "c")]
     p99 = max(p95, 12_000_000) if p99 is None else p99
     line_count = [
         text_line("latencia", completas=complete_items, incompletas=0, marcas_perdidas=losses)
     ]
-    for desde, hasta in stages:
+    for first, last in stages:
         line_count.append(
             text_line(
                 "etapa",
-                desde=desde,
-                hasta=hasta,
+                desde=first,
+                hasta=last,
                 p50_ns=p95 // 2,
                 p95_ns=p95,
                 p99_ns=p99,
@@ -57,9 +57,9 @@ def run_instance(
     return c.read_run("\n".join(line_count))
 
 
-BASE = """# comentario
+BASE = """# comment
 [meta]
-descripcion = "prueba"
+descripcion = "test"
 margen_relativo = 0.5
 margen_absoluto_ns = 1000000
 causas_minimas = 40
@@ -89,7 +89,7 @@ class GateLatency(unittest.TestCase):
 
     def test_a_run_without_summary_no_works(self) -> None:
         with self.assertRaises(c.ErrorGate):
-            c.read_run("listo:\n")
+            c.read_run("done:\n")
 
     # A second record would hide the first one, which may be the one that failed.
     def test_a_run_with_a_repeated_record_is_refused(self) -> None:
@@ -102,7 +102,7 @@ class GateLatency(unittest.TestCase):
         c.read_run("\n".join(records))
         for record in records:
             for repeated in ([record, *records], [*records, record]):
-                with self.subTest(record=record), self.assertRaisesRegex(c.ErrorGate, "dos"):
+                with self.subTest(record=record), self.assertRaisesRegex(c.ErrorGate, "twice"):
                     c.read_run("\n".join(repeated))
 
     # A figure that cannot be a time would be under any limit.
@@ -145,13 +145,13 @@ class GateLatency(unittest.TestCase):
         self.assertEqual(issues, 0)
         report, issues = c.compare([run_instance(p95=16_100_000)], self.line_base())
         self.assertGreater(issues, 0)
-        self.assertTrue(any(l.startswith("falla: a->b: p95") for l in report), report)
+        self.assertTrue(any(l.startswith("failure: a->b: p95") for l in report), report)
 
     def test_the_p99_also_monitors(self) -> None:
         # p99 limit for a->b: 12 ms * 1,5 + 1 ms = 19 ms
         report, issues = c.compare([run_instance(p99=19_100_000)], self.line_base())
         self.assertGreater(issues, 0)
-        self.assertTrue(any("p99" in l and l.startswith("falla") for l in report), report)
+        self.assertTrue(any("p99" in l and l.startswith("failure") for l in report), report)
 
     def test_improve_never_fails(self) -> None:
         _, issues = c.compare([run_instance(p95=1_000_000, p99=2_000_000)], self.line_base())
@@ -161,7 +161,7 @@ class GateLatency(unittest.TestCase):
         sin_a_b = run_instance(stages=[("x", "y")])
         report, issues = c.compare([sin_a_b], self.line_base())
         self.assertGreater(issues, 0)
-        self.assertTrue(any("falta la etapa a->b" in l for l in report), report)
+        self.assertTrue(any("stage a->b is missing" in l for l in report), report)
 
     # A stage that only some runs measured has not been measured enough, whatever their order.
     def test_a_stage_that_one_run_does_not_have_fails(self) -> None:
@@ -172,7 +172,7 @@ class GateLatency(unittest.TestCase):
             report, issues = c.compare(runs, self.line_base())
             self.assertGreater(issues, 0)
             self.assertTrue(
-                any(f"falta la etapa a->b en la corrida {number}" in l for l in report), report
+                any(f"stage a->b is missing in run {number}" in l for l in report), report
             )
 
     def test_marks_lost_invalidate_the_run(self) -> None:
@@ -197,7 +197,7 @@ class GateLatency(unittest.TestCase):
             run_instance(p95=11_000_000),
             run_instance(p95=10_000_000),
         ]
-        spoken_text = c.write_line(run_instances, 0.5, 1_000_000, 40, "prueba")
+        spoken_text = c.write_line(run_instances, 0.5, 1_000_000, 40, "test")
         data = c.read_toml(spoken_text)
         self.assertEqual(data["meta"]["corridas"], 3)
         self.assertEqual(data["etapa"][0]["p95_ns"], 10_000_000)
@@ -213,14 +213,23 @@ class GateLatency(unittest.TestCase):
             ]
         )
         a_b = next(l for l in line_count if l.startswith("a->b p95"))
-        self.assertIn("mínimo 8.00 ms", a_b)
-        self.assertIn("mediana 10.00 ms", a_b)
-        self.assertIn("máximo 12.00 ms", a_b)
-        self.assertIn("separación 40 %", a_b)
+        self.assertIn("lowest 8.00 ms", a_b)
+        self.assertIn("median 10.00 ms", a_b)
+        self.assertIn("highest 12.00 ms", a_b)
+        self.assertIn("spread 40 %", a_b)
+
+    # A stage that is not in every run, or a run that lost marks, has no spread.
+    def test_the_dispersion_needs_whole_runs(self) -> None:
+        first, second = run_instance(stages=[("a", "b")]), run_instance(stages=[("b", "c")])
+        for runs in ([first, second], [second, first]):
+            with self.assertRaisesRegex(c.ErrorGate, "is missing"):
+                c.dispersion(runs)
+        with self.assertRaisesRegex(c.ErrorGate, "lost 3 marks"):
+            c.dispersion([run_instance(), run_instance(losses=3)])
 
     def test_a_line_base_without_margin_no_works(self) -> None:
         with self.assertRaises(c.ErrorGate):
-            c.read_toml("basura sin igual\n")
+            c.read_toml("junk without an equals sign\n")
 
 
 class Benchmark(unittest.TestCase):
@@ -245,6 +254,27 @@ class Benchmark(unittest.TestCase):
             program.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
             program.chmod(0o755)
         self.baseline = self.folder / "baseline.toml"
+
+    # A folder cannot be read as a baseline, and what is measured does not go inside it.
+    def test_a_folder_is_not_a_baseline(self) -> None:
+        self.baseline.mkdir()
+        self.assertEqual(self.write("1").returncode, 2)
+        self.assertEqual(list(self.baseline.iterdir()), [])
+
+    # Each run has a folder of its own, and one that fails leaves the others as they were.
+    def test_a_run_keeps_what_the_others_left(self) -> None:
+        self.assertEqual(self.write("1").returncode, 0)
+        runs = self.folder / "some runs"
+        left = {path: path.read_text(encoding="utf-8") for path in runs.glob("*/*")}
+        self.assertGreater(len(left), 1)
+        for body, status in (("exit 0", 0), ("echo broken; exit 1", 1)):
+            benchmark = self.folder / "synthetic-benchmark.sh"
+            benchmark.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+            result = self.write("1")
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertIn(f"folder: {runs}/", result.stdout)
+        self.assertEqual({path: path.read_text(encoding="utf-8") for path in left}, left)
+        self.assertEqual(len(list(runs.iterdir())), 3)
 
     def write(self, runs: str) -> subprocess.CompletedProcess[str]:
         command = [
@@ -285,7 +315,7 @@ class Benchmark(unittest.TestCase):
         self.baseline.write_text(gone, encoding="utf-8")
         result = self.write("2")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("falta la etapa x a y", result.stderr)
+        self.assertIn("stage x a y is missing", result.stderr)
         self.assertEqual(self.baseline.read_text(encoding="utf-8"), gone)
         self.assertEqual(
             sorted(path.name for path in self.folder.glob("baseline*")), ["baseline.toml"]
@@ -328,13 +358,15 @@ class ScenarioTests(unittest.TestCase):
                         ]
                     )
                     text = output.getvalue()
-                    self.assertIn(f'descripcion = "banco sintético {written or "caliente"}"', text)
+                    self.assertIn(
+                        f'descripcion = "synthetic benchmark {written or "caliente"}"', text
+                    )
                     # the baselines from before do not have it
                     without = text.replace('escenario = "caliente"\n', "")
                     base.write_text(text if written else without)
                     order = ["comparar", "--linea-base", str(base), "--escenario", compared]
                     self.assertEqual(c.main([*order, str(run)]), code)
-                self.assertEqual("es del escenario" in output.getvalue(), code == 1)
+                self.assertEqual("is of scenario" in output.getvalue(), code == 1)
 
 
 if __name__ == "__main__":

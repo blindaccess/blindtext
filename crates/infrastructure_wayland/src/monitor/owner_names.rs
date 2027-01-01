@@ -28,7 +28,7 @@ impl NameUniqueInline {
     }
 
     #[must_use]
-    pub fn spoken_text(&self) -> &str {
+    pub fn text(&self) -> &str {
         // new only copies validated utf8, and these fields are private.
         std::str::from_utf8(&self.bytes[..self.sequence_length]).unwrap_or_default()
     }

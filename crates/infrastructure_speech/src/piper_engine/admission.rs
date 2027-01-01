@@ -17,7 +17,7 @@ fn fill_text(
     operation_mode: ModeInput,
 ) -> Result<(), ErrorPiperEngine> {
     let destination = order
-        .spoken_text
+        .text
         .get_mut(..bytes.len())
         .ok_or(ErrorPiperEngine::TextContent)?;
     destination.copy_from_slice(bytes);
@@ -61,12 +61,12 @@ impl Piper {
 
     pub(super) fn admit(
         &mut self,
-        spoken_text: &str,
+        text: &str,
         precedence: Priority,
         clip: Option<KeyClipCharacter>,
         operation_mode: ModeInput,
     ) -> Result<(), ErrorPiperEngine> {
-        let bytes = spoken_text.as_bytes();
+        let bytes = text.as_bytes();
         self.validate_input(operation_mode, bytes)?;
         let id = self
             .last_entry
@@ -80,15 +80,15 @@ impl Piper {
         // A cut through the control (the key) may have advanced the generation: the old is
         // discarded now, before the worker writes the new phrase, so that its beginning is not
         // discarded later.
-        let current_item = self.generations.current_item();
-        if current_item != self.mark_audio {
-            self.mark_audio = current_item;
+        let current = self.generations.current();
+        if current != self.mark_audio {
+            self.mark_audio = current;
             self.discard_obsolete();
         }
         // The order and the cleanup must observe the same generation.
         let mut order = Order {
             clip,
-            ..Order::blank(id, current_item)
+            ..Order::blank(id, current)
         };
         fill_text(&mut order, bytes, operation_mode)?;
         self.send(&order)?;

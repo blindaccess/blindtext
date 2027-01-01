@@ -67,16 +67,9 @@ mod linux {
         )?;
         let mut events = [EventInputRaw::default(); 3];
         if capture.read_from(&mut events)? != 2
-            || (
-                events[0].value_type,
-                events[0].source_code,
-                events[0].input_value,
-            ) != (1, key, state as i32)
-            || (
-                events[1].value_type,
-                events[1].source_code,
-                events[1].input_value,
-            ) != (0, 0, 0)
+            || (events[0].value_type, events[0].source_code, events[0].value)
+                != (1, key, state as i32)
+            || (events[1].value_type, events[1].source_code, events[1].value) != (0, 0, 0)
             || !(0..1_000_000).contains(&events[0].microseconds)
         {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "uinput.report").into());

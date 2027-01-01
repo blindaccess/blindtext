@@ -19,20 +19,20 @@ pub enum DataVariant<'a> {
     Discarded,
 }
 
-fn reference_of(input_value: Amount<'_>) -> Result<Option<ReferenceObject<'_>>, ErrorCable> {
-    let Amount::Structure(mut data_fields) = input_value else {
+fn reference_of(value: Amount<'_>) -> Result<Option<ReferenceObject<'_>>, ErrorCable> {
+    let Amount::Structure(mut data_fields) = value else {
         return Ok(None);
     };
-    let (Some(object_name), Some(file_path), None) =
+    let (Some(object_name), Some(path), None) =
         (data_fields.next(), data_fields.next(), data_fields.next())
     else {
         return Ok(None);
     };
-    match (object_name?, file_path?) {
-        (Amount::StringValue(object_name), Amount::DirectoryPath(file_path)) => {
+    match (object_name?, path?) {
+        (Amount::StringValue(object_name), Amount::DirectoryPath(path)) => {
             Ok(Some(ReferenceObject {
-                name_bus: object_name.spoken_text()?,
-                file_path,
+                name_bus: object_name.text()?,
+                path,
             }))
         }
         _ => Ok(None),
@@ -44,11 +44,11 @@ fn reference_of(input_value: Amount<'_>) -> Result<Option<ReferenceObject<'_>>, 
 /// # Errors
 /// only if the content is malformed.
 pub fn classify<'a>(variant: &Alternative<'a>) -> Result<DataVariant<'a>, ErrorCable> {
-    Ok(match variant.input_value()? {
-        Amount::StringValue(string) => DataVariant::TextContent(string.spoken_text()?),
-        Amount::I32(input_value) => DataVariant::Integer(input_value),
-        Amount::U32(input_value) => DataVariant::Natural(input_value),
-        Amount::Boolean(input_value) => DataVariant::Boolean(input_value),
+    Ok(match variant.value()? {
+        Amount::StringValue(string) => DataVariant::TextContent(string.text()?),
+        Amount::I32(value) => DataVariant::Integer(value),
+        Amount::U32(value) => DataVariant::Natural(value),
+        Amount::Boolean(value) => DataVariant::Boolean(value),
         structure @ Amount::Structure(_) => {
             reference_of(structure)?.map_or(DataVariant::Discarded, DataVariant::Reference)
         }
@@ -74,12 +74,11 @@ impl<'a> Iterator for PropertiesEvent<'a> {
     type Item = Result<(&'a str, DataVariant<'a>), ErrorCable>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let (keycode, input_value) = match self.entries.next()? {
+        let (keycode, value) = match self.entries.next()? {
             Ok(input_entry) => input_entry,
             Err(error) => return Some(Err(error)),
         };
-        let (Amount::StringValue(keycode), Amount::Alternative(variant)) = (keycode, input_value)
-        else {
+        let (Amount::StringValue(keycode), Amount::Alternative(variant)) = (keycode, value) else {
             return Some(Err(ErrorCable::TypeUnexpected {
                 anticipated: b'v',
                 source_code: b'?',
@@ -87,7 +86,7 @@ impl<'a> Iterator for PropertiesEvent<'a> {
         };
         Some(
             keycode
-                .spoken_text()
+                .text()
                 .and_then(|keycode| Ok((keycode, classify(&variant)?))),
         )
     }

@@ -15,6 +15,7 @@ use infrastructure_speech::{ConfigurationEspeak, Espeak, SettingEspeak};
 const PHRASE: &str = "prueba de voz del lector de pantalla";
 const WARMUP: u64 = 5;
 const MEASUREMENTS: u64 = 20;
+/// Longest wait for the first sound of a phrase, and for the next one while it sounds.
 const TIMEOUT: Duration = Duration::from_secs(15);
 const PAUSE: Duration = Duration::from_millis(1);
 const SPEED_VARIABLE: &str = "BLINDTEXT_FIRST_PCM_SPEED";
@@ -116,6 +117,29 @@ impl Recipient {
     }
 }
 
+/// The time that is left for something else to sound. It starts again with each sample that is taken, so a
+/// long phrase has all the time that it needs.
+struct Patience {
+    taken: u64,
+    limit: Instant,
+}
+
+impl Patience {
+    fn new(taken: u64, now: Instant) -> Self {
+        Self {
+            taken,
+            limit: now + TIMEOUT,
+        }
+    }
+
+    fn is_over(&mut self, taken: u64, now: Instant) -> bool {
+        if taken != self.taken {
+            *self = Self::new(taken, now);
+        }
+        now >= self.limit
+    }
+}
+
 struct Count {
     synthesized: u64,
     accepted_items: u64,
@@ -186,7 +210,7 @@ fn prepare() -> Outcome<Meter> {
     let library = LibraryPipewire::load_data()?;
     let (control, mut producer, processor) = create_stream_audio::<64>(128)?;
     let mark = control
-        .current_item()
+        .current()
         .ok_or_else(|| io::Error::other("marca ausente"))?;
     producer.prepare_generation(&mark)?;
     let current_status = Arc::new(State::new());
@@ -211,7 +235,7 @@ impl Meter {
     fn execute_batch(&mut self) -> Outcome<()> {
         wait_link()?;
         let callback_prior = self.current_status.callbacks.load(Ordering::Acquire);
-        self.wait_silence(callback_prior, Instant::now() + TIMEOUT)?;
+        self.wait_silence(callback_prior, &mut Patience::new(0, Instant::now()))?;
         println!(
             "secuencia,fase,inicio_ns,primer_pcm_ns,delta_ns,frecuencia_hz,sintetizadas,aceptadas,copiadas"
         );
@@ -222,18 +246,18 @@ impl Meter {
     }
 
     fn measure(&mut self, sequence_chain: u64) -> Outcome<()> {
-        let upper_bound = Instant::now() + TIMEOUT;
         let base_copied = self.current_status.copied_items.load(Ordering::Acquire);
         let base_discarded = self.current_status.dropped_items.load(Ordering::Acquire);
         self.current_status
             .active
             .store(sequence_chain, Ordering::Release);
+        let patience = &mut Patience::new(base_copied, Instant::now());
         let startup_state = self.current_status.now_ns()?;
         self.engine.launch(&self.phrase, Priority::Removal)?;
-        let item_count = self.feed_input(upper_bound)?;
-        self.wait_consumption(base_copied, item_count.accepted_items, upper_bound)?;
+        let item_count = self.feed_input(patience)?;
+        self.wait_consumption(base_copied, item_count.accepted_items, patience)?;
         let callback = self.current_status.callbacks.load(Ordering::Acquire);
-        self.wait_silence(callback, upper_bound)?;
+        self.wait_silence(callback, patience)?;
         self.current_status.active.store(0, Ordering::Release);
         self.validate_value(Record {
             sequence_chain,
@@ -245,18 +269,18 @@ impl Meter {
         Ok(())
     }
 
-    fn feed_input(&mut self, upper_bound: Instant) -> Outcome<Count> {
+    fn feed_input(&mut self, patience: &mut Patience) -> Outcome<Count> {
         let mut pcm = [0.0_f32; 512];
         let mut synthesized = 0_u64;
         let mut accepted_items = 0_u64;
         loop {
-            self.inspect_state(upper_bound)?;
+            self.inspect_state(patience)?;
             let audio_chunk = self.engine.synthesize(&mut pcm)?;
             if audio_chunk.samples > pcm.len() {
                 return Err(io::Error::other("trozo inválido").into());
             }
             synthesized += audio_chunk.samples as u64;
-            accepted_items += self.write_chunk(&pcm[..audio_chunk.samples], upper_bound)?;
+            accepted_items += self.write_chunk(&pcm[..audio_chunk.samples], patience)?;
             if audio_chunk.completed_record {
                 return Ok(Count {
                     synthesized,
@@ -269,11 +293,11 @@ impl Meter {
         }
     }
 
-    fn write_chunk(&mut self, pcm: &[f32], upper_bound: Instant) -> Outcome<u64> {
+    fn write_chunk(&mut self, pcm: &[f32], patience: &mut Patience) -> Outcome<u64> {
         let mut item_position = 0;
         let mut accepted_items = 0_u64;
         while item_position < pcm.len() {
-            self.inspect_state(upper_bound)?;
+            self.inspect_state(patience)?;
             let quantity = self.producer.author(&pcm[item_position..pcm.len()])?;
             if quantity > pcm.len() - item_position {
                 return Err(io::Error::other("aceptación inválida").into());
@@ -291,10 +315,10 @@ impl Meter {
         &self,
         base: u64,
         accepted_items: u64,
-        upper_bound: Instant,
+        patience: &mut Patience,
     ) -> Outcome<()> {
         loop {
-            self.inspect_state(upper_bound)?;
+            self.inspect_state(patience)?;
             let copied_items = self.current_status.copied_items.load(Ordering::Acquire) - base;
             if copied_items == accepted_items && accepted_items > 0 {
                 return Ok(());
@@ -306,9 +330,9 @@ impl Meter {
         }
     }
 
-    fn wait_silence(&self, after: u64, upper_bound: Instant) -> Outcome<()> {
+    fn wait_silence(&self, after: u64, patience: &mut Patience) -> Outcome<()> {
         loop {
-            self.inspect_state(upper_bound)?;
+            self.inspect_state(patience)?;
             if self.current_status.quiet.load(Ordering::Acquire) > after {
                 return Ok(());
             }
@@ -316,8 +340,9 @@ impl Meter {
         }
     }
 
-    fn inspect_state(&self, upper_bound: Instant) -> Outcome<()> {
-        if Instant::now() >= upper_bound {
+    fn inspect_state(&self, patience: &mut Patience) -> Outcome<()> {
+        let taken = self.current_status.copied_items.load(Ordering::Acquire);
+        if patience.is_over(taken, Instant::now()) {
             return Err(io::Error::other("plazo vencido").into());
         }
         if self.current_status.invalid_value.load(Ordering::Acquire)
@@ -344,7 +369,7 @@ impl Meter {
             synthesized,
             accepted_items,
         } = item_count;
-        self.inspect_state(Instant::now() + TIMEOUT)?;
+        self.inspect_state(&mut Patience::new(0, Instant::now()))?;
         let first_entry = self.current_status.first_sequence.load(Ordering::Acquire);
         let first_ns = self.current_status.first_ns.load(Ordering::Relaxed);
         let copied_items = self.current_status.copied_items.load(Ordering::Acquire) - base;

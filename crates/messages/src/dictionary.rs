@@ -101,14 +101,14 @@ mod test_suite {
         let key_codes = ["", "a", "A", "ñ🦀"];
         let pronunciations = ["primera", "", "tercera", "cuarta", "quinta", "sexta"];
         for seed in 0..4096_usize {
-            let mut input_value = seed;
+            let mut rest = seed;
             let mut entries = Vec::new();
             for pronunciation in pronunciations {
                 entries.push(DictionaryEntry {
-                    original: key_codes[input_value % key_codes.len()],
+                    original: key_codes[rest % key_codes.len()],
                     pronunciation,
                 });
-                input_value /= key_codes.len();
+                rest /= key_codes.len();
             }
             for length in 0..=entries.len() {
                 let source_versions = &entries[..length];

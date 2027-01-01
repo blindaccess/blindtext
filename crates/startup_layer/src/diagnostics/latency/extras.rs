@@ -14,9 +14,8 @@ pub fn extra_lines(extras: &Extras<'_>, value_format: Format) -> Vec<String> {
     if let Some(cuts) = extras.cuts {
         line_count.push(line_cuts(cuts, value_format));
     }
-    if let Some(policy) = extras.policy {
-        line_count.push(line_policy(policy, value_format));
-    }
+    let policies = extras.policies.iter();
+    line_count.extend(policies.map(|policy| line_policy(policy, value_format)));
     if let Some(drops) = extras.discarded_overload {
         line_count.push(assemble(
             value_format,

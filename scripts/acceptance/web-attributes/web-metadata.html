@@ -16,7 +16,7 @@
   const controls = ["current", "popup", "invalid", "details"];
   let next = 0;
 
-  // Enfoca cada control por orden con una tecla y conserva los datos de la página.
+  // Focuses each control in order with a key and keeps the data of the page.
   document.addEventListener("keydown", event => {
     if (event.key !== "F8" || next >= controls.length) return;
     event.preventDefault();

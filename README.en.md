@@ -146,6 +146,8 @@ bash scripts/verify_project.sh
 ```
 
 See [how to contribute](CONTRIBUTING.md) and the [checks with real programs](scripts/acceptance/README.md).
+There is also [how we treat each other](CODE_OF_CONDUCT.md) and [how to report a security problem](SECURITY.md) in
+private.
 Many documents are still in Spanish. Any help is welcome: code, translations and, above all, telling how
 it works for you.
 

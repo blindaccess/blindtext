@@ -35,10 +35,9 @@ fn admission_cutoff_and_spelling_consumption_do_not_reserve_in_caller() {
 
 fn rejections_no_reserve(voice: &mut Espeak, operation_mode: SpellingMode) {
     let length = "a".repeat(4097);
-    for (spoken_text, class_kind) in [("a\0b", 0), (length.as_str(), 1)] {
-        let (outcome, reservations) = count_reservations(|| {
-            start_spelling(voice, spoken_text, Priority::Interrupt, operation_mode)
-        });
+    for (text, class_kind) in [("a\0b", 0), (length.as_str(), 1)] {
+        let (outcome, reservations) =
+            count_reservations(|| start_spelling(voice, text, Priority::Interrupt, operation_mode));
         assert_eq!(reservations, 0);
         match class_kind {
             0 => assert!(matches!(outcome, Err(ErrorEngineSpeech::TextWithNul))),

@@ -59,14 +59,14 @@ impl CycleLearning {
 
     fn decide(
         &mut self,
-        input_event: KeyEvent,
+        key: KeyEvent,
         new_instance: bool,
         reader_command: Option<ReaderCommand>,
     ) -> DecisionLearning {
         if self.current_status != StateLearning::ActiveState || !new_instance {
             return DecisionLearning::WithoutDescription;
         }
-        if input_event.symbol == ESCAPE {
+        if key.symbol == ESCAPE {
             self.current_status = StateLearning::Exiting;
             return DecisionLearning::OutputRequested;
         }
@@ -76,13 +76,13 @@ impl CycleLearning {
     pub(super) fn parse(
         &mut self,
         processor: &mut ProcessorShortcuts<'_>,
-        input_event: KeyEvent,
+        key: KeyEvent,
     ) -> Result<DecisionLearning, CauseLearning> {
-        let new_instance = self.presses.keep_running(input_event)?;
+        let new_instance = self.presses.keep_running(key)?;
         let solved_state = processor
-            .execute_processing(input_event)
+            .execute_processing(key)
             .map_err(CauseLearning::Modifiers)?;
-        Ok(self.decide(input_event, new_instance, solved_state.reader_command))
+        Ok(self.decide(key, new_instance, solved_state.reader_command))
     }
 
     // Forget the keys whose release has not come a while after Escape, and tell whether it was so.

@@ -10,7 +10,7 @@
 
 use infrastructure_dbus::{Amount, MessageText, TypeMessage, Values};
 
-use crate::input_event::decode_event;
+use crate::atspi_event::decode_event;
 use crate::mirror_feed::reference_in_value;
 
 /// Desktop path, the root object of the registry.
@@ -58,8 +58,8 @@ pub fn detect_notice<'a>(correspondence: &MessageText<'a>) -> Option<NoticeRecor
         return None;
     }
     let data_fields = &masthead.data_fields;
-    let interface = data_fields.interface?.spoken_text().ok()?;
-    let member = data_fields.member?.spoken_text().ok()?;
+    let interface = data_fields.interface?.text().ok()?;
+    let member = data_fields.member?.text().ok()?;
     match (interface, member) {
         (INTERFACE_SOCKET, "Available") => {
             record_available(correspondence).then_some(NoticeRecord::RecordAvailable)
@@ -70,8 +70,8 @@ pub fn detect_notice<'a>(correspondence: &MessageText<'a>) -> Option<NoticeRecor
         // are not decoded here.
         (INTERFACE_EVENT_OBJECT, "ChildrenChanged")
             if data_fields
-                .file_path
-                .map(infrastructure_dbus::DirectoryPath::spoken_text)
+                .path
+                .map(infrastructure_dbus::DirectoryPath::text)
                 == Some(PATH_DESKTOP) =>
         {
             from_desktop(correspondence)
@@ -84,7 +84,7 @@ pub fn detect_notice<'a>(correspondence: &MessageText<'a>) -> Option<NoticeRecor
 /// The name that sent a message. The bus writes it, so nobody can invent it.
 pub(crate) fn sender_of<'a>(correspondence: &MessageText<'a>) -> Option<&'a str> {
     let sender = correspondence.masthead().data_fields.sender;
-    sender.and_then(|sender| sender.spoken_text().ok())
+    sender.and_then(|sender| sender.text().ok())
 }
 
 /// Whether a message comes from this name.
@@ -93,14 +93,14 @@ pub(crate) fn sender_is(correspondence: &MessageText<'_>, name: &str) -> bool {
 }
 
 fn from_desktop<'a>(correspondence: &MessageText<'a>) -> Option<ChangeApplication<'a>> {
-    let input_event = decode_event(correspondence).ok()?;
+    let event = decode_event(correspondence).ok()?;
     // detect_notice already checked the event interface, member and root path.
     // Application roots share the desktop path and also add or remove their own windows.
-    let (bus, file_path) = reference_in_value(input_event.input_value.input_value().ok()?)?;
-    if bus == input_event.accessible_object.sender || file_path != PATH_DESKTOP {
+    let (bus, path) = reference_in_value(event.value.value().ok()?)?;
+    if bus == event.accessible_object.sender || path != PATH_DESKTOP {
         return None;
     }
-    match input_event.detail {
+    match event.detail {
         "add" => Some(ChangeApplication::New(bus)),
         "remove" => Some(ChangeApplication::Exited(bus)),
         _ => None,
@@ -116,17 +116,17 @@ fn from_desktop<'a>(correspondence: &MessageText<'a>) -> Option<ChangeApplicatio
 fn record_available(correspondence: &MessageText<'_>) -> bool {
     let data_fields = &correspondence.masthead().data_fields;
     let path_signal = data_fields
-        .file_path
-        .map(infrastructure_dbus::DirectoryPath::spoken_text);
-    let sender = data_fields.sender.and_then(|r| r.spoken_text().ok());
+        .path
+        .map(infrastructure_dbus::DirectoryPath::text);
+    let sender = data_fields.sender.and_then(|r| r.text().ok());
     let reference = correspondence
         .input_values()
         .next()
         .and_then(Result::ok)
         .and_then(reference_in_value);
     match (path_signal, sender, reference) {
-        (Some(PATH_DESKTOP), Some(sender), Some((bus, file_path))) => {
-            (bus == NAME_RECORD || bus == sender) && file_path == PATH_DESKTOP
+        (Some(PATH_DESKTOP), Some(sender), Some((bus, path))) => {
+            (bus == NAME_RECORD || bus == sender) && path == PATH_DESKTOP
         }
         _ => false,
     }
@@ -149,7 +149,7 @@ fn from_owner<'a>(correspondence: &MessageText<'a>) -> Option<ChangeApplication<
 
 fn next_text<'a>(input_values: &mut Values<'a>) -> Option<&'a str> {
     match input_values.next()?.ok()? {
-        Amount::StringValue(text) => text.spoken_text().ok(),
+        Amount::StringValue(text) => text.text().ok(),
         _ => None,
     }
 }
@@ -157,7 +157,7 @@ fn next_text<'a>(input_values: &mut Values<'a>) -> Option<&'a str> {
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::tests_common::{input_event, owner_changed, socket_available};
+    use crate::tests_common::{event_bytes, owner_changed, socket_available};
 
     fn read_from(bytes: &[u8]) -> Option<(ChangeApplication<'_>, SourceChange)> {
         match detect_notice(&MessageText::decode_message(bytes).unwrap()) {
@@ -174,7 +174,7 @@ mod test_suite {
 
     #[test]
     fn desktop_children_changed_registers_and_removes_children() {
-        let addition = input_event(
+        let addition = event_bytes(
             ["Object", "ChildrenChanged"],
             [":1.1", PATH_DESKTOP],
             "add",
@@ -185,7 +185,7 @@ mod test_suite {
             read_from(&addition),
             Some((ChangeApplication::New(":1.9"), SourceChange::Desktop))
         );
-        let removal_event = input_event(
+        let removal_event = event_bytes(
             ["Object", "ChildrenChanged"],
             [":1.1", PATH_DESKTOP],
             "remove",
@@ -207,7 +207,7 @@ mod test_suite {
                 (":1.9", PATH_DESKTOP),
                 (":1.8", "/org/a11y/atspi/accessible/128"),
             ] {
-                let event = input_event(
+                let event = event_bytes(
                     ["Object", "ChildrenChanged"],
                     [":1.9", PATH_DESKTOP],
                     detail,
@@ -221,7 +221,7 @@ mod test_suite {
 
     #[test]
     fn ignores_children_changed_for_other_object_or_missing_reference() {
-        let other_item = input_event(
+        let other_item = event_bytes(
             ["Object", "ChildrenChanged"],
             [":1.1", "/org/a11y/atspi/accessible/5"],
             "add",
@@ -229,7 +229,7 @@ mod test_suite {
             Some((":1.9", "/x")),
         );
         assert_eq!(read_from(&other_item), None);
-        let without_reference = input_event(
+        let without_reference = event_bytes(
             ["Object", "ChildrenChanged"],
             [":1.1", PATH_DESKTOP],
             "add",

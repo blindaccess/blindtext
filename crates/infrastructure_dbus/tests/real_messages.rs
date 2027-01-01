@@ -12,32 +12,32 @@ use infrastructure_dbus::{
     Alternative, Amount, Flags, Header, MessageText, OrderBytes, TypeMessage,
 };
 
-fn wait_string(input_value: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) -> String {
-    match input_value {
-        Some(Ok(Amount::StringValue(string))) => string
-            .spoken_text()
-            .map_or_else(|e| panic!("{e}"), str::to_owned),
+fn wait_string(amount: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) -> String {
+    match amount {
+        Some(Ok(Amount::StringValue(string))) => {
+            string.text().map_or_else(|e| panic!("{e}"), str::to_owned)
+        }
         other_item => panic!("se esperaba una cadena: {other_item:?}"),
     }
 }
 
-fn wait_i32(input_value: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) -> i32 {
-    match input_value {
+fn wait_i32(amount: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) -> i32 {
+    match amount {
         Some(Ok(Amount::I32(number))) => number,
         other_item => panic!("se esperaba un i32: {other_item:?}"),
     }
 }
 
-fn wait_u32(input_value: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) -> u32 {
-    match input_value {
+fn wait_u32(amount: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) -> u32 {
+    match amount {
         Some(Ok(Amount::U32(number))) => number,
         other_item => panic!("se esperaba un u32: {other_item:?}"),
     }
 }
 
-fn wait_path(input_value: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) -> String {
-    match input_value {
-        Some(Ok(Amount::DirectoryPath(file_path))) => file_path.spoken_text().to_owned(),
+fn wait_path(amount: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) -> String {
+    match amount {
+        Some(Ok(Amount::DirectoryPath(path))) => path.text().to_owned(),
         other_item => panic!("se esperaba una ruta: {other_item:?}"),
     }
 }
@@ -71,10 +71,7 @@ fn check_state_changed_header(masthead: &Header<'_>) {
     assert_eq!(masthead.fixed.serial, 77);
     assert_eq!(masthead.fixed.start_body, 152);
     assert_eq!(masthead.fixed.long_body, 100);
-    assert_eq!(
-        masthead.data_fields.file_path.unwrap().spoken_text(),
-        PATH_OBJECT
-    );
+    assert_eq!(masthead.data_fields.path.unwrap().text(), PATH_OBJECT);
     assert_eq!(
         masthead.data_fields.interface.unwrap().bytes(),
         b"org.a11y.atspi.Event.Object"
@@ -83,10 +80,7 @@ fn check_state_changed_header(masthead: &Header<'_>) {
         masthead.data_fields.member.unwrap().bytes(),
         b"StateChanged"
     );
-    assert_eq!(
-        masthead.data_fields.sender.unwrap().spoken_text(),
-        Ok(SENDER)
-    );
+    assert_eq!(masthead.data_fields.sender.unwrap().text(), Ok(SENDER));
     assert_eq!(
         masthead.data_fields.signature_body().bytes(),
         SIGNATURE_EVENT
@@ -101,23 +95,20 @@ fn check_state_changed_body(correspondence: &MessageText<'_>) {
     assert_eq!(wait_i32(input_values.next()), 0);
     let variant = contents_value(input_values.next().unwrap());
     assert_eq!(variant.value_type().bytes(), b"i");
-    assert!(matches!(variant.input_value(), Ok(Amount::I32(0))));
+    assert!(matches!(variant.value(), Ok(Amount::I32(0))));
 
     let Some(Ok(Amount::Dictionary(mut properties))) = input_values.next() else {
         panic!("se esperaba el diccionario de propiedades");
     };
-    let (keycode, input_value) = properties.next().unwrap().unwrap();
+    let (keycode, value) = properties.next().unwrap().unwrap();
     assert_eq!(wait_string(Some(Ok(keycode))), "accessible-name");
     assert_eq!(
-        wait_string(Some(contents_value(Ok(input_value)).input_value())),
+        wait_string(Some(contents_value(Ok(value)).value())),
         "Aceptar"
     );
-    let (keycode, input_value) = properties.next().unwrap().unwrap();
+    let (keycode, value) = properties.next().unwrap().unwrap();
     assert_eq!(wait_string(Some(Ok(keycode))), "accessible-role");
-    assert_eq!(
-        wait_u32(Some(contents_value(Ok(input_value)).input_value())),
-        43
-    );
+    assert_eq!(wait_u32(Some(contents_value(Ok(value)).value())), 43);
     assert!(properties.next().is_none());
     assert!(input_values.next().is_none());
 }

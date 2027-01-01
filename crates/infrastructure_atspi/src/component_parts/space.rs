@@ -41,7 +41,7 @@ pub fn read_layer(
     bus.invoke(
         Call {
             destination: Some(accessible_object.sender),
-            file_path: accessible_object.path.as_bytes(),
+            path: accessible_object.path.as_bytes(),
             interface: INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
             member: METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_LAYER,
             signature: b"",
@@ -91,7 +91,7 @@ pub fn read_center(
     bus.invoke(
         Call {
             destination: Some(accessible_object.sender),
-            file_path: accessible_object.path.as_bytes(),
+            path: accessible_object.path.as_bytes(),
             interface: INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
             member: METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_EXTENTS,
             signature: b"u",
@@ -144,7 +144,7 @@ pub fn read_path_in_point(
     bus.invoke(
         Call {
             destination: Some(accessible_object.sender),
-            file_path: accessible_object.path.as_bytes(),
+            path: accessible_object.path.as_bytes(),
             interface: INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
             member: METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_ACCESSIBLE_AT_POINT,
             signature: b"iiu",
@@ -165,13 +165,13 @@ pub fn read_path_in_point(
             {
                 return Err(incorrect);
             }
-            let input_value = correspondence.input_values().next().ok_or(incorrect)??;
-            let (sender, file_path) = reference(input_value)
-                .ok_or(ErrorSession::TypeUnexpected("GetAccessibleAtPoint"))?;
-            if sender != accessible_object.sender || file_path == "/org/a11y/atspi/null" {
+            let value = correspondence.input_values().next().ok_or(incorrect)??;
+            let (sender, path) =
+                reference(value).ok_or(ErrorSession::TypeUnexpected("GetAccessibleAtPoint"))?;
+            if sender != accessible_object.sender || path == "/org/a11y/atspi/null" {
                 return Ok(None);
             }
-            Ok(Some(file_path.to_owned()))
+            Ok(Some(path.to_owned()))
         },
     )
 }

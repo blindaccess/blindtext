@@ -10,13 +10,13 @@ const NULL: &str = "/org/a11y/atspi/null";
 // Populate one accessible object in the mirror.
 fn accessible_object(
     mirror: &mut Mirror,
-    file_path: &str,
+    path: &str,
     parent_node: &str,
     role: Role,
     states: StateSet,
 ) -> ObjectId {
-    let mut editor = mirror.edit(BUS, file_path).unwrap();
-    editor.index_card(file_path, "", 0, Some((BUS, parent_node)));
+    let mut editor = mirror.edit(BUS, path).unwrap();
+    editor.index_card(path, "", 0, Some((BUS, parent_node)));
     editor.role(role.number());
     editor.states(states);
     editor.interfaces(Interfaces::default());
@@ -47,16 +47,16 @@ fn focused_table_can_refresh_a_cell_that_lost_focus() {
         StateSet::default(),
     );
 
-    let current_item = ReferenceObject {
+    let focus = ReferenceObject {
         sender: BUS,
         path: grid_cell,
     };
     let descendant = DescendantActive::default();
-    assert!(descendant.allows(&mirror, origin_state, current_item));
-    assert!(!descendant.allows(&mirror, source_foreign, current_item));
+    assert!(descendant.allows(&mirror, origin_state, focus));
+    assert!(!descendant.allows(&mirror, source_foreign, focus));
 
     mirror.edit(BUS, table).unwrap().states(StateSet::default());
-    assert!(!descendant.allows(&mirror, origin_state, current_item));
+    assert!(!descendant.allows(&mirror, origin_state, focus));
 }
 
 // Keep page menus and other browser windows out of native focus handling.

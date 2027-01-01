@@ -20,7 +20,7 @@ pub trait SpeechEngine {
     type Error;
     /// # Errors
     /// returns the adapter's error if it cannot complete the operation.
-    fn launch(&mut self, spoken_text: &str, precedence: Priority) -> Result<(), Self::Error>;
+    fn launch(&mut self, text: &str, precedence: Priority) -> Result<(), Self::Error>;
     /// # Errors
     /// returns the adapter's error if it cannot complete the operation.
     fn synthesize(&mut self, destination: &mut [f32]) -> Result<ChunkSpeech, Self::Error>;
@@ -96,7 +96,7 @@ pub trait SettingsSession {
     fn read_from(&self, keycode: domain::KeySetting) -> Result<bool, ErrorSettings>;
     /// # Errors
     /// returns the adapter's error if it cannot be written.
-    fn author(&self, keycode: domain::KeySetting, input_value: bool) -> Result<(), ErrorSettings>;
+    fn author(&self, keycode: domain::KeySetting, is_on: bool) -> Result<(), ErrorSettings>;
 }
 
 /// asks whether orca would start on its own when `screen-reader-enabled` becomes true.

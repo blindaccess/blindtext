@@ -142,11 +142,11 @@ impl<const N: usize> ProcessorAudio<N> {
         dropped_items
     }
 
-    fn observe_generation(&mut self, current_item: Option<MarkGeneration>) {
-        if self.observed != current_item {
-            self.observed = current_item;
+    fn observe_generation(&mut self, current: Option<MarkGeneration>) {
+        if self.observed != current {
+            self.observed = current;
             self.generation_changed = true;
-            if current_item.is_none() {
+            if current.is_none() {
                 // exhaustion is terminal: do not keep a synthetic tail.
                 self.fade.mute_audio();
             } else {
@@ -189,14 +189,14 @@ impl<const N: usize> ProcessorAudio<N> {
     /// returns how many samples it copied.
     fn copy_partial(
         &mut self,
-        current_item: Option<MarkGeneration>,
+        current: Option<MarkGeneration>,
         destination: &mut [f32],
         summary: &mut SummaryAudio,
     ) -> usize {
         let Some((block_segment, item_position)) = self.partial.as_mut() else {
             return 0;
         };
-        if current_item != Some(block_segment.mark) {
+        if current != Some(block_segment.mark) {
             summary.dropped_items = summary
                 .dropped_items
                 .saturating_add(block_segment.sequence_length - *item_position);
@@ -246,14 +246,14 @@ impl<const N: usize> ProcessorAudio<N> {
             }
             // re-reading after receiving avoids discarding a new mark that arrived between reads.
             // do not retry without progress: the ramp fills the destination or a block is consumed.
-            let current_item = self.control.generation_current();
-            self.observe_generation(current_item);
+            let current = self.control.generation_current();
+            self.observe_generation(current);
             cursor += self.fade.fill_output_cutoff(&mut output_result[cursor..]);
             if cursor == output_result.len() {
                 break;
             }
             let copied_items =
-                self.copy_partial(current_item, &mut output_result[cursor..], &mut summary);
+                self.copy_partial(current, &mut output_result[cursor..], &mut summary);
             note_first_no_null(
                 &mut summary,
                 &output_result[cursor..cursor + copied_items],
@@ -285,8 +285,8 @@ impl<const N: usize> ProcessorAudio<N> {
 
     /// Whether the phrase of now still has something to write.
     fn is_phrase_pending(&self) -> bool {
-        let current_item = self.control.generation_current();
-        current_item.is_some_and(|mark| self.control.0.phrase_pending.has(mark))
+        let current = self.control.generation_current();
+        current.is_some_and(|mark| self.control.0.phrase_pending.has(mark))
     }
 
     /// notes the callback in the defect counters. it only reads and writes relaxed atomics and
@@ -395,7 +395,7 @@ mod test_suite {
 
         let (control, mut producer, mut processor) =
             super::super::create_stream_audio::<2>(4).unwrap();
-        let mark = control.current_item().unwrap();
+        let mark = control.current().unwrap();
         producer.prepare_generation(&mark).unwrap();
         let (was_pending, there_was_silence) = (processor.is_phrase_pending(), true);
         assert_eq!(producer.author(&[1., 1.]), Ok(2));
@@ -416,7 +416,7 @@ mod test_suite {
 
         let (control, mut producer, mut processor) =
             super::super::create_stream_audio::<2>(4).unwrap();
-        let old = control.current_item().unwrap();
+        let old = control.current().unwrap();
         producer.prepare_generation(&old).unwrap();
         assert_eq!(producer.author(&[1., 1.]), Ok(2));
         let new = control.cut_off().unwrap();

@@ -1,5 +1,6 @@
 //! One press at a time, so a cut that is late or missing is never taken for the one of another press.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -46,6 +47,32 @@ pub(crate) struct Waits {
     pub(crate) silence: Duration,
 }
 
+/// More presses than this are a mistake in the order, not a measurement.
+pub(crate) const MOST_PRESSES: usize = 100_000;
+
+/// How many presses an argument asks for.
+pub(crate) fn presses_of(argument: &str) -> Result<usize, String> {
+    let presses = argument.parse().ok();
+    presses
+        .filter(|presses| (1..=MOST_PRESSES).contains(presses))
+        .ok_or_else(|| format!("PRESSES goes from 1 to {MOST_PRESSES}"))
+}
+
+/// Says that the typing ended when it is left, also by a panic.
+struct Ending<'a>(&'a AtomicBool);
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Types, and then lets the readers that look at this mark end, however the typing did.
+pub(crate) fn while_active<T>(active: &AtomicBool, typing: impl FnOnce() -> T) -> T {
+    let _ending = Ending(active);
+    typing()
+}
+
 /// Something else keeps cutting if the silence takes longer than this.
 const LONGEST_NOISE: Duration = Duration::from_secs(2);
 
@@ -63,33 +90,34 @@ pub(crate) fn trial<E>(
     waits: &Waits,
     press: impl FnOnce() -> Result<(), E>,
 ) -> Result<Option<[Instant; 3]>, E> {
-    trial_with(clocks, waits, press, thread::sleep)
+    trial_with(clocks, waits, press, Instant::now, thread::sleep)
 }
 
-/// The same, with another way to wait in silence, for the tests.
+/// The same, with another time and another way to wait, for the tests.
 pub(crate) fn trial_with<E>(
     clocks: [&Clock; 2],
     waits: &Waits,
     press: impl FnOnce() -> Result<(), E>,
+    now: impl Fn() -> Instant,
     mut rest: impl FnMut(Duration),
 ) -> Result<Option<[Instant; 3]>, E> {
     let before = clocks.map(Clock::count);
     let cuts = || clocks[0].get(before[0]).zip(clocks[1].get(before[1]));
-    let sent = Instant::now();
+    let sent = now();
     press()?;
-    while cuts().is_none() && sent.elapsed() < waits.answer {
-        thread::sleep(Duration::from_millis(1));
+    while cuts().is_none() && now().duration_since(sent) < waits.answer {
+        rest(Duration::from_millis(1));
     }
     let answered = cuts().and_then(|cuts| in_time(sent, cuts, waits.answer));
     let mut counts = clocks.map(Clock::count);
-    let noise = Instant::now();
-    while noise.elapsed() < LONGEST_NOISE.max(waits.silence * 2) {
+    let noise = now();
+    while now().duration_since(noise) < LONGEST_NOISE.max(waits.silence * 2) {
         rest(waits.silence);
-        let now = clocks.map(Clock::count);
-        if now == counts {
+        let heard = clocks.map(Clock::count);
+        if heard == counts {
             return Ok(answered);
         }
-        counts = now;
+        counts = heard;
     }
     Ok(None)
 }
@@ -102,7 +130,7 @@ pub(crate) fn series<E>(
     presses: usize,
     mut press: impl FnMut() -> Result<(), E>,
 ) -> Result<Vec<[Instant; 3]>, E> {
-    let mut answered = Vec::with_capacity(presses);
+    let mut answered = Vec::new();
     for _ in 0..presses {
         match trial(clocks, waits, &mut press)? {
             Some(marks) => answered.push(marks),
@@ -119,10 +147,14 @@ pub(crate) fn distance(from: Instant, to: Instant) -> i128 {
     i128::try_from(after).unwrap_or(i128::MAX) - i128::try_from(before).unwrap_or(i128::MAX)
 }
 
-/// The count of a series with its 50th, 95th and 99th percentiles, or that it has nothing.
+/// The count of a series with its 50th, 95th and 99th percentiles by nearest rank, or that it has
+/// nothing.
 pub(crate) fn report(name: &str, mut values: Vec<i128>) -> String {
     values.sort_unstable();
-    let at = |percent: usize| values.get(values.len() * percent / 100);
+    let at = |percent: usize| {
+        let rank = (values.len() * percent).div_ceil(100);
+        values.get(rank.checked_sub(1)?)
+    };
     match (at(50), at(95), at(99)) {
         (Some(p50), Some(p95), Some(p99)) => format!(
             "{name}: n={} p50={p50} p95={p95} p99={p99} us",

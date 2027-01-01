@@ -9,7 +9,7 @@ use super::TextContent;
 
 pub(super) struct SourceState {
     request: RequestNameRelated,
-    pub(super) spoken_text: TextContent,
+    pub(super) text: TextContent,
     pub(super) pending: bool,
     /// The object of the text, while the question about it has no room.
     waiting: Option<ObjectAddress>,
@@ -20,7 +20,7 @@ impl SourceState {
     pub(super) fn new() -> Self {
         Self {
             request: RequestNameRelated::default(),
-            spoken_text: TextContent::new(),
+            text: TextContent::new(),
             pending: false,
             waiting: None,
             place: None,
@@ -53,13 +53,13 @@ impl SourceState {
         destination: &ObjectAddress,
     ) -> bool {
         let source = destination.as_reference();
-        service.known_name_related(&mut self.request, source, &mut self.spoken_text)
+        service.known_name_related(&mut self.request, source, &mut self.text)
     }
 
     // Leave a text whose object may be private by now.
     pub(super) fn leave_private(&mut self, service: &Service) {
-        if !self.spoken_text.is_empty() && !service.is_related_public(&self.request) {
-            self.spoken_text.clear();
+        if !self.text.is_empty() && !service.is_related_public(&self.request) {
+            self.text.clear();
         }
     }
 
@@ -71,13 +71,13 @@ impl SourceState {
             self.ask(service, &destination);
             return;
         }
-        match service.advance_name_related(&mut self.request, &mut self.spoken_text) {
+        match service.advance_name_related(&mut self.request, &mut self.text) {
             // the role came, and there was no room to ask for the name
             Err(refusal) if refusal.lacks_room() => self.waiting = self.place,
             Ok(Reply::Pending) => {}
             Ok(Reply::Ready(())) => self.pending = false,
             Ok(Reply::Unavailable) | Err(_) => {
-                self.spoken_text.clear();
+                self.text.clear();
                 self.cancel(service);
             }
         }
@@ -91,8 +91,8 @@ impl SourceState {
         }
     }
 
-    pub(super) fn spoken_text(&self) -> Option<&str> {
-        let spoken_text = self.spoken_text.as_str().trim();
-        (!spoken_text.is_empty()).then_some(spoken_text)
+    pub(super) fn text(&self) -> Option<&str> {
+        let text = self.text.as_str().trim();
+        (!text.is_empty()).then_some(text)
     }
 }

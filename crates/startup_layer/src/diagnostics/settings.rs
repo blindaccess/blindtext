@@ -69,6 +69,7 @@ fn print_output(
 /// one line per key with its current value and the stage at which it is read. tells whether every
 /// one could be read.
 fn print_values(
+    output: &mut impl Write,
     adapters: &Adapters<impl ExecutorOrder>,
     value_format: Format,
     stage: &str,
@@ -77,16 +78,16 @@ fn print_values(
     for keycode in KEYS {
         let read = adapters.settings.read_from(keycode);
         is_whole &= read.is_ok();
-        let input_value = read.map_or_else(|_| Data::from(texts::WITHOUT_VALUE), Data::from);
+        let value = read.map_or_else(|_| Data::from(texts::WITHOUT_VALUE), Data::from);
         print_output(
-            &mut io::stdout(),
+            output,
             value_format,
             texts::TYPE_SETTING,
             &[
                 ("etapa", stage.into()),
                 ("esquema", keycode.schema().into()),
                 ("clave", keycode.keycode().into()),
-                ("valor", input_value),
+                ("valor", value),
             ],
         )?;
     }
@@ -98,27 +99,28 @@ fn print_values(
 ///
 /// # Errors
 /// The first of a write that was refused, the work and the way back.
-pub fn with_settings(
+pub fn with_settings<W: Write>(
+    output: &mut W,
     adapters: &Adapters<impl ExecutorOrder>,
     (command_request, preserves): (RequestSettings, bool),
     value_format: Format,
-    work: impl FnOnce(&BackupSettings) -> Outcome,
+    work: impl FnOnce(&mut W, &BackupSettings) -> Outcome,
 ) -> Outcome {
     let reserve = match adapters.use_case().prepare(command_request) {
         Ok(reserve) => reserve,
         Err(failed) => {
-            let told = print_restored(&mut io::stdout(), &failed.restored, value_format);
+            let told = print_restored(output, &failed.restored, value_format);
             return Err(told.err().map_or_else(|| failed.error.into(), Into::into));
         }
     };
-    let outcome = print_changes(&mut io::stdout(), &reserve, value_format)
+    let outcome = print_changes(output, &reserve, value_format)
         .map_err(Into::into)
-        .and_then(|()| work(&reserve));
+        .and_then(|()| work(output, &reserve));
     if preserves {
         return outcome;
     }
     let restored = adapters.use_case().restore(&reserve);
-    let told = print_restored(&mut io::stdout(), &restored, value_format);
+    let told = print_restored(output, &restored, value_format);
     outcome
         .and(first_failure(&restored))
         .and(told.map_err(Into::into))
@@ -202,20 +204,56 @@ fn print_restored(
 /// # Errors
 /// a requested write failed.
 pub fn execute(options: &AccessibilitySettingsOptions) -> Outcome {
-    execute_with(&Adapters::of_environment(), options)
+    let adapters = Adapters::of_environment();
+    #[cfg(target_os = "linux")]
+    {
+        // blocked before any change, so that an interruption ends the rest and the keys go back
+        let changes = options.toolkit || options.screen_reader;
+        let signals = (changes && !options.preserve_state)
+            .then(ffi_linux::SignalsTermination::install_project)
+            .transpose()?;
+        let is_interrupted = || match &signals {
+            Some(signals) => signals.receive().map(|signal| signal.is_some()),
+            None => Ok(false),
+        };
+        let rest = |time| rest_until(time, is_interrupted);
+        execute_with(&mut io::stdout(), &adapters, options, rest)
+    }
+    #[cfg(not(target_os = "linux"))]
+    execute_with(&mut io::stdout(), &adapters, options, |time| {
+        thread::sleep(time);
+        Ok(())
+    })
+}
+
+// Rest for a time, or until somebody asks for the end.
+#[cfg(target_os = "linux")]
+fn rest_until(time: Duration, is_interrupted: impl Fn() -> io::Result<bool>) -> io::Result<()> {
+    const LOOK: Duration = Duration::from_millis(50);
+    let start = std::time::Instant::now();
+    while !is_interrupted()? {
+        let left = time.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        thread::sleep(left.min(LOOK));
+    }
+    Ok(())
 }
 
 // Read, write what was asked, and read again. A step that could not be read is not a success.
 fn execute_with(
+    output: &mut impl Write,
     adapters: &Adapters<impl ExecutorOrder>,
     options: &AccessibilitySettingsOptions,
+    rest: impl FnOnce(Duration) -> io::Result<()>,
 ) -> Outcome {
     let value_format = if options.json {
         Format::Json
     } else {
         Format::TextContent
     };
-    let mut is_whole = print_values(adapters, value_format, "antes")?;
+    let mut is_whole = print_values(output, adapters, value_format, "antes")?;
     let command_request = RequestSettings {
         toolkit: options.toolkit,
         screen_reader: options.screen_reader,
@@ -223,17 +261,23 @@ fn execute_with(
     };
     let request = (command_request, options.preserve_state);
     let mut has_changes = false;
-    with_settings(adapters, request, value_format, |reserve| {
-        has_changes = !reserve.changes.is_empty();
-        is_whole &= could_read(reserve);
-        if has_changes {
-            is_whole &= print_values(adapters, value_format, "durante")?;
-            thread::sleep(Duration::from_secs(options.seconds));
-        }
-        Ok(())
-    })?;
+    with_settings(
+        output,
+        adapters,
+        request,
+        value_format,
+        |output, reserve| {
+            has_changes = !reserve.changes.is_empty();
+            is_whole &= could_read(reserve);
+            if has_changes {
+                is_whole &= print_values(output, adapters, value_format, "durante")?;
+                rest(Duration::from_secs(options.seconds))?;
+            }
+            Ok(())
+        },
+    )?;
     if has_changes && !options.preserve_state {
-        is_whole &= print_values(adapters, value_format, "despues")?;
+        is_whole &= print_values(output, adapters, value_format, "despues")?;
     }
     is_whole
         .then_some(())
@@ -289,7 +333,7 @@ mod tests {
                 settings: SettingsGsettings::with_executor(session),
                 orca: AutostartOrcaXdg::of_environment(),
             };
-            let outcome = execute_with(&adapters, &options);
+            let outcome = execute_with(&mut Vec::new(), &adapters, &options, |_| Ok(()));
             let error = outcome.err().map(|error| error.to_string());
             let expected = (!is_right).then(|| texts::UNREADABLE_SETTINGS.to_owned());
             assert_eq!(error, expected, "{value}");
@@ -307,6 +351,54 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    // The settings of a session that keeps what is written, and every value that it was given.
+    struct Kept {
+        value: Cell<bool>,
+        written: std::cell::RefCell<Vec<bool>>,
+    }
+
+    impl ExecutorOrder for &Kept {
+        fn execute(&self, _: &str, arguments: &[&str]) -> Result<OutputOrder, ErrorSettings> {
+            if arguments[0] == "set" {
+                self.value.set(arguments[3] == "true");
+                self.written.borrow_mut().push(self.value.get());
+            }
+            Ok(OutputOrder {
+                win: true,
+                output_result: self.value.get().to_string(),
+            })
+        }
+    }
+
+    // Whoever read the output left before the change was told: nothing is done, and the key goes back.
+    #[test]
+    fn a_closed_output_gives_the_settings_back() {
+        let kept = Kept {
+            value: Cell::new(false),
+            written: std::cell::RefCell::default(),
+        };
+        let adapters = Adapters {
+            settings: SettingsGsettings::with_executor(&kept),
+            orca: AutostartOrcaXdg::of_environment(),
+        };
+        let request = RequestSettings {
+            toolkit: true,
+            screen_reader: false,
+            even_with_orca: false,
+        };
+        let mut has_worked = false;
+        let work = |_: &mut Closed, _: &BackupSettings| {
+            has_worked = true;
+            Ok(())
+        };
+        let format = Format::TextContent;
+        let outcome = with_settings(&mut Closed, &adapters, (request, false), format, work);
+        let error = outcome.unwrap_err().downcast::<io::Error>().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert!(!has_worked && !kept.value.get());
+        assert_eq!(*kept.written.borrow(), [true, false]);
     }
 
     // Nothing of it may end the program, because the settings still have to go back.

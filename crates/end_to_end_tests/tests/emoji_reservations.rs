@@ -92,10 +92,8 @@ fn repeated_full_sequences_preserve_existing_format() {
 struct DestinationBounded<'a>(Cursor<&'a mut [u8]>);
 
 impl fmt::Write for DestinationBounded<'_> {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
-        self.0
-            .write_all(spoken_text.as_bytes())
-            .map_err(|_| fmt::Error)
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0.write_all(text.as_bytes()).map_err(|_| fmt::Error)
     }
 }
 

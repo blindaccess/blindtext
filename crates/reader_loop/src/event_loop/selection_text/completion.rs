@@ -40,14 +40,14 @@ impl ReaderLoop {
     // Find what changed since the last selection, and ask for the text that was added.
     pub(super) fn resolve_selection(
         &mut self,
-        current_item: SelectedRanges,
+        ranges: SelectedRanges,
         pending: Pending,
     ) -> Result<(), LoopError> {
         let hour = pending.hour;
         let selection = &mut self.announcement.selection;
         let is_inside = selection.request.is_inside();
-        let (change, previous, before) = match selection.memory.receive(current_item, is_inside) {
-            SelectionChange::InObjects => return self.resolve_objects(current_item, pending),
+        let (change, previous, before) = match selection.memory.receive(ranges, is_inside) {
+            SelectionChange::InObjects => return self.resolve_objects(ranges, pending),
             SelectionChange::Same => {
                 selection.questions.note_unchanged(pending, Instant::now());
                 return Ok(());
@@ -61,10 +61,10 @@ impl ReaderLoop {
                 before,
             } => (change, previous, before),
         };
-        selection.spoken_text.clear();
+        selection.text.clear();
         selection.request.compare_with(previous);
         if let Some(before) = before
-            && let Some(search_query) = self.text_to_ask(current_item, change)
+            && let Some(search_query) = self.text_to_ask(ranges, change)
             && self.request_selection(search_query, pending.with_change(change))
         {
             self.announcement.selection.memory.await_text(before);
@@ -77,10 +77,10 @@ impl ReaderLoop {
     // A short addition is read. A long one is only counted, but it may have objects to count.
     fn text_to_ask(
         &self,
-        current_item: SelectedRanges,
+        ranges: SelectedRanges,
         change_event: ChangeSelectionText,
     ) -> Option<QuerySelectionText> {
-        let whole = current_item.range()?;
+        let whole = ranges.range()?;
         match change_event.fragment_added {
             Some(asked) if asked.sequence_length() <= MAXIMUM_CHARACTERS => {
                 Some(QuerySelectionText::Selected { asked, whole })
@@ -98,10 +98,10 @@ impl ReaderLoop {
     // The objects of the last selection may have changed, although the range of the focus did not.
     fn resolve_objects(
         &mut self,
-        current_item: SelectedRanges,
+        ranges: SelectedRanges,
         pending: Pending,
     ) -> Result<(), LoopError> {
-        if let SelectedRanges::One(range) = current_item {
+        if let SelectedRanges::One(range) = ranges {
             let pending = pending.with_change(ChangeSelectionText::default());
             if self.request_selection(QuerySelectionText::Objects(range), pending) {
                 return Ok(());
@@ -110,7 +110,7 @@ impl ReaderLoop {
         let request = &mut self.announcement.selection.request;
         let total = request.known_total();
         request.forget();
-        let Some(notice) = SelectionNotice::of_objects(current_item, total) else {
+        let Some(notice) = SelectionNotice::of_objects(ranges, total) else {
             let questions = &mut self.announcement.selection.questions;
             questions.note_unchanged(pending, Instant::now());
             return Ok(());
@@ -137,7 +137,7 @@ impl ReaderLoop {
                     fragment_added: None,
                 };
                 if added > MAXIMUM_CHARACTERS {
-                    selection.spoken_text.clear();
+                    selection.text.clear();
                 }
                 selection.request.remember();
             }

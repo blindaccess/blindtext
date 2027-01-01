@@ -141,8 +141,8 @@ impl ReaderLoop {
         if displacement == AT_CARET {
             return service.start_text_at_caret(request, source, granularity);
         }
-        let (bus, file_path) = (source.sender, source.path);
-        service.start_text(request, bus, file_path, displacement, granularity)
+        let (bus, path) = (source.sender, source.path);
+        service.start_text(request, bus, path, displacement, granularity)
     }
 
     // The place of the received text. The application may have had to tell it first.

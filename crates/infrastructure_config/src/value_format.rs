@@ -181,32 +181,30 @@ fn value_from_ms(keycode: PreferenceKey, ms: u64) -> Result<PreferenceValue, Val
 /// [`ValueInvalid`] if the text is not a value the key accepts.
 pub fn value_from_text(
     keycode: PreferenceKey,
-    spoken_text: &str,
+    text: &str,
 ) -> Result<PreferenceValue, ValueInvalid> {
-    let spoken_text = spoken_text.trim();
+    let text = text.trim();
     match keycode {
-        PreferenceKey::Echo => echo_per_name(spoken_text)
+        PreferenceKey::Echo => echo_per_name(text)
             .map(PreferenceValue::Echo)
             .ok_or(ValueInvalid(keycode)),
         PreferenceKey::TextFormatting(_)
         | PreferenceKey::FormatToTheNavigate
-        | PreferenceKey::AdaptiveTerminalOutput => activation_per_name(keycode, spoken_text),
-        PreferenceKey::Capitals => capitals_per_name(spoken_text)
+        | PreferenceKey::AdaptiveTerminalOutput => activation_per_name(keycode, text),
+        PreferenceKey::Capitals => capitals_per_name(text)
             .map(PreferenceValue::Capitals)
             .ok_or(ValueInvalid(keycode)),
-        PreferenceKey::Web(key) => web_by_name(key, spoken_text)
+        PreferenceKey::Web(key) => web_by_name(key, text)
             .map(PreferenceValue::Web)
             .ok_or(ValueInvalid(keycode)),
-        PreferenceKey::ReaderKey => key_reader_per_name(spoken_text)
+        PreferenceKey::ReaderKey => key_reader_per_name(text)
             .map(PreferenceValue::ReaderKey)
             .ok_or(ValueInvalid(keycode)),
-        PreferenceKey::Speech(key) => voice_from_text(key, spoken_text)
+        PreferenceKey::Speech(key) => voice_from_text(key, text)
             .map(PreferenceValue::Speech)
             .ok_or(ValueInvalid(keycode)),
         PreferenceKey::PauseMaximum | PreferenceKey::PauseFinal => {
-            let ms = spoken_text
-                .parse::<u64>()
-                .map_err(|_| ValueInvalid(keycode))?;
+            let ms = text.parse::<u64>().map_err(|_| ValueInvalid(keycode))?;
             value_from_ms(keycode, ms)
         }
     }
@@ -255,8 +253,8 @@ pub(crate) fn value_from_toml(
 }
 
 /// The value as the file writes it.
-pub(crate) fn value_to_toml(input_value: PreferenceValue) -> Value {
-    match input_value {
+pub(crate) fn value_to_toml(preference: PreferenceValue) -> Value {
+    match preference {
         PreferenceValue::PauseMaximum(pause) => integer_toml(pause.ms()),
         PreferenceValue::PauseFinal(pause) => integer_toml(pause.ms()),
         PreferenceValue::Echo(operation_mode) => Value::from(name_echo(operation_mode)),
@@ -279,8 +277,8 @@ fn integer_toml(ms: u64) -> Value {
 
 /// The value as written in the terminal and in the file, without quotes.
 #[must_use]
-pub fn text_value(input_value: PreferenceValue) -> String {
-    match input_value {
+pub fn text_value(preference: PreferenceValue) -> String {
+    match preference {
         PreferenceValue::PauseMaximum(pause) => pause.ms().to_string(),
         PreferenceValue::PauseFinal(pause) => pause.ms().to_string(),
         PreferenceValue::Echo(operation_mode) => name_echo(operation_mode).to_owned(),
@@ -295,9 +293,9 @@ pub fn text_value(input_value: PreferenceValue) -> String {
 }
 
 /// The line, counted from one, where the syntax error is.
-pub(crate) fn line_of_error(spoken_text: &str, error: &TomlError) -> Option<usize> {
+pub(crate) fn line_of_error(toml: &str, error: &TomlError) -> Option<usize> {
     let startup_state = error.span()?.start;
-    let before = spoken_text.get(..startup_state)?;
+    let before = toml.get(..startup_state)?;
     Some(before.matches('\n').count() + 1)
 }
 
@@ -394,8 +392,8 @@ mod test_suite {
     #[test]
     fn terminal_text_is_validated_against_range() {
         let keycode = PreferenceKey::PauseMaximum;
-        let input_value = value_from_text(keycode, " 80 ").unwrap();
-        assert_eq!(text_value(input_value), "80");
+        let preference = value_from_text(keycode, " 80 ").unwrap();
+        assert_eq!(text_value(preference), "80");
         assert_eq!(value_from_text(keycode, "9"), Err(ValueInvalid(keycode)));
         assert_eq!(value_from_text(keycode, "2001"), Err(ValueInvalid(keycode)));
         assert_eq!(value_from_text(keycode, "-5"), Err(ValueInvalid(keycode)));

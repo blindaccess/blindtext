@@ -20,6 +20,10 @@ mod private_bus;
 mod fake_peer;
 
 #[cfg(target_os = "linux")]
+#[path = "../../infrastructure_dbus/tests/common/address.rs"]
+mod address;
+
+#[cfg(target_os = "linux")]
 mod linux {
     use std::os::unix::net::UnixListener;
     use std::thread;
@@ -41,7 +45,7 @@ mod linux {
         let _ = index_request;
         RequestBatch {
             destination: Some(BUS),
-            file_path: FILE_PATH,
+            path: FILE_PATH,
             interface: BUS,
             member: "GetId",
             call_arguments: ArgumentsBatch::NothingSelected,
@@ -53,7 +57,7 @@ mod linux {
             .invoke(
                 Call {
                     destination: Some(BUS),
-                    file_path: FILE_PATH,
+                    path: FILE_PATH,
                     interface: BUS,
                     member: "GetId",
                     signature: b"",
@@ -64,7 +68,7 @@ mod linux {
                     else {
                         return Err(ErrorSession::TypeUnexpected("GetId"));
                     };
-                    Ok(id.spoken_text()?.to_owned())
+                    Ok(id.text()?.to_owned())
                 },
             )
             .unwrap()
@@ -89,7 +93,7 @@ mod linux {
                     else {
                         panic!("GetId debe devolver un texto");
                     };
-                    ids.push(id.spoken_text().unwrap().to_owned());
+                    ids.push(id.text().unwrap().to_owned());
                 },
             )
             .unwrap();
@@ -134,10 +138,10 @@ mod linux {
     fn requests_go_out_by_windows_and_each_reply_reaches_its_index() {
         const TOTAL: usize = 40;
         let folder = tempfile::tempdir().unwrap();
-        let file_path = folder.path().join("peer.sock");
-        let server = UnixListener::bind(&file_path).unwrap();
+        let socket_path = folder.path().join("peer.sock");
+        let server = UnixListener::bind(&socket_path).unwrap();
         let application = thread::spawn(move || answer_by_windows(&server, TOTAL));
-        let address = format!("unix:path={}", file_path.display());
+        let address = super::address::unix_path_address(&socket_path);
         let options = OptionsSession::straight();
         let mut session = SessionBus::open_with(&address, TIMEOUT, options, |_| {}).unwrap();
         let names: Vec<String> = (0..TOTAL).map(|index| format!("item {index}")).collect();
@@ -145,7 +149,7 @@ mod linux {
             .iter()
             .map(|name| RequestBatch {
                 destination: None,
-                file_path: FILE_PATH,
+                path: FILE_PATH,
                 interface: BUS,
                 member: "Echo",
                 call_arguments: ArgumentsBatch::AText(name),
@@ -156,9 +160,7 @@ mod linux {
             .call_batch(&requests, TIMEOUT, |item_index, _, correspondence| {
                 let correspondence = correspondence.as_ref().unwrap();
                 if let Some(Ok(Amount::StringValue(text))) = correspondence.input_values().next() {
-                    text.spoken_text()
-                        .unwrap()
-                        .clone_into(&mut echoed[item_index]);
+                    text.text().unwrap().clone_into(&mut echoed[item_index]);
                 }
             })
             .unwrap();
@@ -175,14 +177,14 @@ mod linux {
         let requests = [
             RequestBatch {
                 destination: Some(BUS),
-                file_path: FILE_PATH,
+                path: FILE_PATH,
                 interface: BUS,
                 member: "NoExisteEsteMetodo",
                 call_arguments: ArgumentsBatch::NothingSelected,
             },
             RequestBatch {
                 destination: Some(BUS),
-                file_path: FILE_PATH,
+                path: FILE_PATH,
                 interface: BUS,
                 member: "NameHasOwner",
                 call_arguments: ArgumentsBatch::AText(BUS),

@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import math
+import re
 import sys
+import tempfile
 import unittest
+from array import array
+from contextlib import AbstractContextManager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -15,7 +20,7 @@ sys.path.insert(0, str(ACCEPTANCE / "lib"))
 
 import judge_desktop
 import judge_reading
-from heard import CLOSED, SECOND, Phrase, Session, Wrong
+from heard import CLOSED, SECOND, Phrase, Session, Wrong, expect_each
 from judge import CHECKS
 from judge_desktop import LONG_LINE
 
@@ -125,6 +130,10 @@ class JudgeTests(unittest.TestCase):
         steps = (("say-all", reading), ("notify", [notice]))
         self.passes("notification", *steps, sounds=[(0, 9), (11, 24)])
         self.fails("notification", *steps, sounds=[(0, 9), (11, 13)])
+        # the history that is gone through later is not the reading
+        history = (*steps, ("close-notification", []), ("latest", ["Copia terminada"]))
+        self.passes("notification", *history, sounds=[(0, 9), (11, 19.9)])
+        self.fails("notification", *history, sounds=[(0, 9), (11, 13), (21, 40)])
         self.fails(
             "notification",
             ("say-all", reading),
@@ -195,6 +204,7 @@ class JudgeTests(unittest.TestCase):
             ("leave", ["Complete, texto. a. b. c."]),
             ("leave", ["Complete, texto", "abc"]),
             ("leave", ["Complete, texto", "a", "b", "c"]),
+            ("leave", ["Complete, texto", "b", "c"]),
             ("secret-b", ["b"]),
             ("leave", ["Unknown"]),
         ):
@@ -203,16 +213,33 @@ class JudgeTests(unittest.TestCase):
 
     def test_the_bus_and_orca_leave_a_reader_that_speaks(self) -> None:
         window = "Notas, ventana. texto, editable"
-        bus = [("ask-antes", ["antes"]), ("ask-después", ["después"]), ("use-c", ["c", window])]
-        self.passes("lost-bus", *bus)
-        self.fails("lost-bus", bus[0], ("ask-después", []), bus[2])
-        self.fails("lost-bus", *bus[:2], ("use-c", []))
+        told = ["Los atajos del lector no están disponibles en este escritorio."]
+        bus = {
+            "ask-antes": ["antes"],
+            "bus-lost": [],
+            "use-b": told,
+            "bus-back": [],
+            "ask-después": ["después"],
+            "use-c": ["c", window],
+        }
+        self.passes("lost-bus", *bus.items())
+        # a reader that says nothing while it has no keys, or that tells it once they are back
+        for wrong in (
+            {"ask-después": []},
+            {"use-c": []},
+            {"use-b": []},
+            {"use-b": [], "bus-back": told},
+        ):
+            with self.subTest(wrong=wrong):
+                self.fails("lost-bus", *(bus | wrong).items())
         alone = ("use-b", ["b", window, CLOSED])
         self.passes("orca-leaves", ("use-a", ["a", window]), alone)
         self.fails("orca-leaves", ("use-a", ["a", window]), ("use-b", [CLOSED]))
         # what the capture has beside Orca was not heard
         beside = (("use-a", ["a"]), ("orca-left", []))
         self.passes("orca-first", *beside, alone, sounds=[(10, 12), (21, 23)])
+        # the last second of Orca counts too
+        self.fails("orca-first", *beside, alone, sounds=[(9.5, 9.9), (21, 23)])
         # silence after Orca, and a sound while it was there
         self.fails("orca-first", *beside, alone)
         self.fails("orca-first", *beside, alone, sounds=[(5, 6), (21, 23)])
@@ -302,8 +329,17 @@ class JudgeTests(unittest.TestCase):
         self.fails("voice-key-alone", *presses(*["Voz eSpeak."] * 3))
         at_once = [("press-0", [lack, "Voz eSpeak.", lack]), ("press-1", []), ("press-2", [])]
         self.fails("voice-key-alone", *at_once, ("close", [CLOSED]))
+        inventory = Path(self.enterContext(tempfile.TemporaryDirectory())) / "voices"
+        inventory.write_text("Daniela\nMateo\n", encoding="utf-8")
         real = ("Voz Daniela.", lack, "Voz Mateo.", "Voz eSpeak.", "Voz Daniela.")
+        # without the list of the folder nothing can be told
+        self.fails("voice-key", *presses(*real))
+        self.enterContext(mock.patch.dict("os.environ", VOICE_INVENTORY=str(inventory)))
         self.passes("voice-key", *presses(*real))
+        # a name that nobody installed, or one voice less
+        invented = ["Voz Inventada." if text == "Voz Mateo." else text for text in real]
+        self.fails("voice-key", *presses(*invented))
+        self.fails("voice-key", *presses(*(text for text in real if text != "Voz Mateo.")))
         # a whole turn in which no other voice works, or that does not come back to the first
         other = "A la voz Mateo le falta el idioma Spanish de RHVoice."
         broken = "A la voz Daniela le falta el archivo x.onnx."
@@ -433,6 +469,30 @@ class JudgeTests(unittest.TestCase):
         for wrong in (turns([0, 2, *[1] * 8]), turns([1] * 10, late=9), turns([1] * 9)):
             with self.assertRaises(Wrong):
                 CHECKS["late-cursor"](wrong)
+        # a reader that leaves without its farewell did not close well
+        silent = turns([1] * 10)
+        silent.phrases.pop()
+        with self.assertRaisesRegex(Wrong, "closed"):
+            CHECKS["late-cursor"](silent)
+
+    # The selection is said by itself and when it is asked for, and not twice in one of the steps.
+    def test_the_selection_of_the_draft_is_asked_for(self) -> None:
+        for text in ("Seleccionado, abc", "Seleccionado, helllo abc", "Seleccionado, hello abc"):
+            steps = [("select-draft", [text]), ("ask-selection", [text]), ("after-selection", [])]
+            self.passes("mail-asked-selection", *steps)
+            self.fails("mail-asked-selection", ("select-draft", [text] * 2), ("ask-selection", []))
+            late = [("ask-selection", []), ("after-selection", [text])]
+            self.fails("mail-asked-selection", steps[0], *late)
+
+    # Each answer belongs to its key, also when the whole list is the right one.
+    def test_an_answer_in_another_step_is_refused(self) -> None:
+        answers = {"word": "sol", "leave": None, "close": "Fin."}
+        right = session(("word", ["sol", "ruido"]), ("leave", ["Archivo"]), ("close", ["Fin."]))
+        late = session(("word", []), ("leave", ["sol"]), ("close", ["Fin."]))
+        known = ("sol", "Fin.").__contains__
+        expect_each(right, answers, known)
+        with self.assertRaisesRegex(Wrong, "word"):
+            expect_each(late, answers, known)
 
     # The cursor that comes after the answer is of another question.
     def test_a_cursor_after_the_answer_does_not_count(self) -> None:
@@ -572,6 +632,10 @@ class JudgeTests(unittest.TestCase):
         # and so are all of them after the first key, or the same one after each key
         self.fails("slow-menu", ("key-Down", names), *rest)
         self.fails("slow-menu", *((f"key-{place}", names[:1]) for place in range(4)))
+        # nor may it be silent from the fifth one on
+        whole = [(f"key-{place}", [name]) for place, name in enumerate([*names, "Programa 4"])]
+        self.passes("slow-menu", *whole)
+        self.fails("slow-menu", *whole[:4], ("key-4", []))
         # in a burst the last answer is enough
         burst = session(("start", []), ("key-end", names[3:]))
         burst.steps[1:1] = [Phrase(burst.steps[1].at - place, "key-Down") for place in (3, 2, 1)]
@@ -610,15 +674,21 @@ class JudgeTests(unittest.TestCase):
             self.fails("page-reading", ("reload", ["Documento cargado", *wrong]))
 
     def test_the_second_control_goes_on(self) -> None:
-        steps = (
-            ("start", ["La primera"]),
-            ("ffe3", []),
-            ("ffe3", ["de la nota", "La tercera termina."]),
-        )
-        self.passes("pause", *steps, sounds=[(8, 10.2), (20.1, 29)])
+        first, second, third = re.findall(r"[^.]+\.", judge_reading.NOTE)
+        left = f"de la nota{first.partition('de la nota')[2]} "
+        begin = (("start", [f"{first} ", second]), ("ffe3", []))
+        steps = (*begin, ("ffe3", [left, f"{second} ", third, CLOSED]))
+        sounds = [(8, 10.2), (20.1, 29)]
+        self.passes("pause", *steps, sounds=sounds)
         self.fails("pause", *steps, sounds=[(8, 10.2)])
         self.fails("pause", *steps, sounds=[(8, 15), (20.1, 29)])
-        self.fails("pause", *steps[:2], ("ffe3", []), sounds=[(8, 10.2), (20.1, 29)])
+        self.fails("pause", *steps, sounds=[(8, 10.2), (20.1, 21.6)])
+        # a sentence is missing, or is said in another order
+        for said in ([], [third], [second, third], [left, third], [left, second], [second, left]):
+            with self.subTest(said=said):
+                self.fails("pause", *begin, ("ffe3", said), sounds=sounds)
+        check = (ACCEPTANCE / "reader/check-pause.sh").read_text(encoding="utf-8")
+        self.assertIn(f">{judge_reading.NOTE}</textarea>", check)
 
     def test_no_part_of_a_long_sentence_is_missing(self) -> None:
         parts = [
@@ -626,20 +696,56 @@ class JudgeTests(unittest.TestCase):
             for span in (range(1, 525), range(525, 1032), range(1032, 1101))
         ]
         there = [*parts, "Última oración."]
-        self.passes("long-sentence", ("start", [*there, parts[2], parts[1], *there, CLOSED]))
-        # the reader asks in advance for what follows each part
-        last = there[3]
-        ahead = [parts[0], *parts[1:2] * 2, *parts[2:] * 2, last, last]
-        back = [parts[2], last, parts[1], parts[2]]
-        self.passes("long-sentence", ("start", [*ahead, *back, *ahead, CLOSED]))
-        self.fails("long-sentence", ("start", [*ahead, *ahead, CLOSED]))
-        self.fails("long-sentence", ("start", [CLOSED]))
-        # one part is left out on the way back
-        broken = [*there, parts[0], parts[2], "Última oración."]
-        self.fails("long-sentence", ("start", [text for text in broken if text != parts[1]]))
-        # both ways forward are whole, and the way back is not there or lacks its middle
-        self.fails("long-sentence", ("start", [*there, *there]))
-        self.fails("long-sentence", ("start", [*there, parts[2], parts[0], *there[1:]]))
+        # the reader may ask in advance for what follows each part
+        alone = {step: [there[place]] for step, place in judge_reading.LONG_JUMPS.items()}
+        ahead = {step: there[place : place + 2] for step, place in judge_reading.LONG_JUMPS.items()}
+        for right in (alone, ahead):
+            right["read"] = ["Primera oración. ", *right["read"]]
+            right |= {"again-4": ["No hay más texto."], "close": [CLOSED]}
+            self.passes("long-sentence", *right.items())
+            for step in judge_reading.LONG_JUMPS:
+                # a key without an answer, or with the one of another place
+                for wrong in ([], there[:1] * 2, [parts[0], parts[2]]):
+                    with self.subTest(step=step, wrong=len(wrong)):
+                        self.fails("long-sentence", *(right | {step: wrong}).items())
+            self.fails("long-sentence", *(right | {"again-4": []}).items())
+            self.fails("long-sentence", *(right | {"read": right["read"][1:]}).items())
+        # the sentence was not divided, so nothing was jumped
+        whole = " ".join(parts)
+        joined = {"read": ["Primera oración. ", whole], "next-1": [there[3]], "back-1": [whole]}
+        silent = {step: [] for step in alone}
+        self.fails("long-sentence", *(silent | joined | {"again-1": [there[3]]}).items())
+        # a part that lacks a word is not whole
+        cut = {
+            step: [text.replace("dato600 ", "") for text in said] for step, said in alone.items()
+        }
+        self.fails("long-sentence", *cut.items())
+
+    # An arrow that the page should have and the reader took is not made up by another one.
+    def test_each_arrow_of_the_web_modes_has_one_owner(self) -> None:
+        report = (
+            "Texto abxc. Flechas de la página 0, 1, 1, 1. Editor con {}. Con foco fijado., botón"
+        )
+        steps = {
+            "link": ["Enlace de la orilla, enlace"],
+            "browse-arrow": ["La corriente baja despacio."],
+            "editor": ["Editor de contenido, campo de texto"],
+            "editor-arrow": [],
+            "pin-browse": ["Modo navegación."],
+            "pinned-browse-arrow": ["abxc"],
+            "second-link": ["Enlace de la plaza, enlace"],
+            "pinned-link-arrow": ["Enlace de la plaza"],
+            "pin-focus": ["Modo foco."],
+            "pinned-focus-arrow": [],
+            "pinned-next-arrow": [],
+            "report": [report.format("abc"), CLOSED],
+        }
+        self.passes("web-modes", *steps.items())
+        swapped = {"editor-arrow": ["abc"], "pinned-browse-arrow": []}
+        late = {"report": [report.format("abxc"), CLOSED]}
+        for wrong in (swapped, late, {"pin-focus": []}, {"pinned-focus-arrow": ["Enlace"]}):
+            with self.subTest(wrong=wrong):
+                self.fails("web-modes", *(steps | wrong).items())
 
     def test_the_window_interrupts_the_reading(self) -> None:
         lines = [f"Oración número {name}, bastante corta." for name in NUMBERS]
@@ -702,6 +808,23 @@ class JudgeTests(unittest.TestCase):
             "web-context", ("line", [focus, "veintitrés de noventa"]), ("virtual-option", [])
         )
 
+    # The rows of the files come one by one, and not all of them with the window.
+    def test_each_arrow_says_its_file(self) -> None:
+        rows = [f"{name}, celda" for name in ("alfa", "beta", "nota.txt")]
+        names = ("first", "second", "third", "close")
+        window = f"files - Thunar, ventana. {rows[0]}"
+        right = dict(zip(names, ([window], rows[1:2], rows[2:], [CLOSED]), strict=True))
+        self.passes("thunar-rows", *right.items())
+        everything = {name: [] for name in names} | {"first": [window, *rows[1:]]}
+        for wrong in (
+            everything,
+            right | {"third": []},
+            right | {"second": rows[2:], "third": rows[1:2]},
+            right | {"third": [], "close": rows[2:]},
+        ):
+            with self.subTest(wrong=wrong):
+                self.fails("thunar-rows", *wrong.items())
+
 
 class ProgramTests(unittest.TestCase):
     def test_only_the_capitals_have_a_tone(self) -> None:
@@ -720,6 +843,23 @@ class ProgramTests(unittest.TestCase):
             (said, extra),
         ):
             self.assertTrue(judge(letters, presses, tones))
+
+    # Three times the frequency also repeats the period of the tone, and is another tone.
+    def test_a_harmonic_is_not_the_tone(self) -> None:
+        find = load("lib/tones.py").find_tones
+        rate = 48_000
+
+        def sound(hertz: int) -> array[float]:
+            quiet = [0.0] * 4_800
+            wave = [0.3 * math.sin(2 * math.pi * hertz * at / rate) for at in range(4_800)]
+            return array("f", [*quiet, *wave, *quiet])
+
+        for hertz in (500, 1_000, 1_500):
+            with self.subTest(hertz=hertz):
+                [(found, start)] = find(sound(hertz), (500, 1_000, 1_500))
+                self.assertEqual(found, hertz)
+                self.assertAlmostEqual(start, 4_800, delta=480)
+                self.assertEqual(find(sound(3 * hertz), (hertz,)), [])
 
     # Without a tone there is no evidence of it.
     def test_no_tone_is_invented(self) -> None:
@@ -804,14 +944,21 @@ class ProgramTests(unittest.TestCase):
         trace = "0\tCheck before lock\n0\tpassword field, editable\n0\tCheck after unlock\n"
 
         # Run the whole profile over a trace, without any machine.
-        def profile(said: str) -> None:
+        same = "ActiveState=active\nMainPID=41\nNRestarts=0\nInvocationID=ab\n41 blindtext\n"
+
+        def profile(said: str, *owners: str) -> None:
+            answers = iter(owners or (same, same))
             seat = check.LiveSeat.__new__(check.LiveSeat)
             seat.command = lambda _command: said
             seat.key = seat.speech_probe = lambda _value: None
-            seat.owner = lambda: None
+            seat.owner = lambda: next(answers)
             seat.check_profile("insert", "insert")
 
         profile(trace)
+        # the trace may be right and come from a reader that started again in the middle
+        for old, new in (("=41", "=42"), ("=0", "=1"), ("=ab", "=cd"), ("InvocationID=ab\n", "")):
+            with self.subTest(new=new), self.assertRaises(SystemExit):
+                profile(trace, same, same.replace(old, new))
         letters = trace.replace("0\tpassword", "1\tl\n2\ti\n0\tpassword")
         word = trace.replace("0\tpassword", "1\tLive\n0\tpassword")
         late = [f"{trace}{letters}" for letters in ("9\tl\n9\ti\n9\tv\n9\te\n", "9\te\n")]
@@ -897,16 +1044,166 @@ class SetupTests(unittest.TestCase):
     def test_only_the_units_of_this_run_are_stopped(self) -> None:
         import subprocess
 
-        names = ("stop_session", "CREATED", "SESSIONS")
+        names = ("stop_session", "has_ended", "CREATED", "SESSIONS")
         space = load_functions("reader/check-two-keyboards.py", *names)
         # both lists are written together with another one
         space |= {"subprocess": subprocess, "SESSIONS": [], "OTHER_UNIT": "other", "UNIT": "own"}
+        space["wait_for"] = lambda *_: None
         for created, stopped in (([], []), (["own"], ["own"])):
             space["CREATED"][:] = created
             with mock.patch.object(subprocess, "run") as run:
                 space["stop_session"]()
             asked = [name for call in run.call_args_list for name in call.args[0][2:]]
             self.assertEqual(asked, stopped)
+
+    # A terminal that stays closed, or a session that goes on, is told, and the other steps are
+    # still taken.
+    def test_what_is_left_of_the_keyboards_is_told(self) -> None:
+        import subprocess
+
+        check = load("reader/check-two-keyboards.py")
+        prompt = check.PROMPTS[0]
+        done: list[list[str]] = []
+
+        def system(answers: dict[str, tuple[int, str]]) -> AbstractContextManager[object]:
+            def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                done.append(command)
+                status, text = answers.get(command[1], (0, ""))
+                return subprocess.CompletedProcess(command, status, text, "")
+
+            return mock.patch.object(subprocess, "run", run)
+
+        states = (("masked-runtime\n", prompt), ("", "not known"), ("disabled\n", None))
+        for state, error in states:
+            check.OPENED[:], check.MASKED[:], check.SESSIONS[:] = [2], [prompt], []
+            with (
+                self.subTest(state=state),
+                system({"unmask": (1, ""), "is-enabled": (1, state)}),
+                mock.patch.object(check, "show_terminal") as shown,
+                mock.patch.object(check, "take_back_permissions") as taken,
+            ):
+                if error:
+                    with self.assertRaisesRegex(SystemExit, error):
+                        check.close_session()
+                else:
+                    check.close_session()
+                self.assertTrue(shown.called and taken.called)
+        # nobody takes a prompt whose state is not known, and one that was masked is not ours
+        for state, masked in (("", None), ("masked\n", []), ("enabled\n", check.PROMPTS)):
+            check.MASKED[:] = []
+            with system({"is-enabled": (1, state)}):
+                if masked is None:
+                    self.assertRaises(SystemExit, check.mask_prompts)
+                else:
+                    check.mask_prompts()
+            self.assertEqual(check.MASKED, masked or [])
+        check.CREATED[:] = [check.UNIT]
+        for answers, sessions, ended in (
+            ({"is-active": (0, "")}, [], False),
+            ({"is-active": (3, ""), "--no-legend": (0, "7 1000 x tty2\n")}, ["7"], False),
+            ({"is-active": (3, ""), "--no-legend": (0, "8 1000 x tty2\n")}, ["7"], True),
+        ):
+            check.SESSIONS[:] = sessions
+            with self.subTest(answers=answers), system(answers):
+                self.assertEqual(check.has_ended(), ended)
+
+    # Each letter has its step and its order.
+    def test_the_letters_of_both_keyboards_have_their_place(self) -> None:
+        check = load("reader/check-two-keyboards.py")
+        marks = [
+            (name, place * SECOND) for place, name in enumerate(("typing", "command", "return"))
+        ]
+        said = check.said_by_step(["-1\thello", "5\ta", f"{2 * SECOND}\td"], marks)
+        self.assertEqual(said, {"": ["hello"], "typing": ["a"], "command": [], "return": ["d"]})
+        ctrl_s = "press Control_L press s release s release Control_L"
+        right = {
+            "typing": "press a release a press Shift_L press S release S release Shift_L",
+            "command": "",
+            "both": ctrl_s,
+            "unplugged": ctrl_s,
+            "elsewhere": "",
+            "other": "xy",
+            "return": "press d release d",
+        }
+        self.assertEqual(check.judge(right, said), 0)
+        self.assertEqual(check.judge(right | {"other": "yx"}, said), 1)
+        for wrong in (
+            {"typing": [], "command": ["a"]},
+            {"typing": ["d"], "return": ["a"]},
+            {"command": ["x"]},
+        ):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(check.judge(right, said | wrong), 1)
+
+    # A notice after each key is not an answer, and the key has to reach the window whole.
+    def test_the_first_keys_of_cinnamon_are_known(self) -> None:
+        check = load("reader/check-cinnamon.py")
+        marks = [("letter a", 0), ("title", SECOND)]
+        times = (
+            Path(self.enterContext(__import__("tempfile").TemporaryDirectory())) / "speech.times"
+        )
+        right, notice = ("a", "Key window, ventana"), ("something", "something")
+        both = "press a release a"
+        for texts, typed, count in (
+            (right, both, 0),
+            (right, "", 1),
+            (right, "press a", 1),
+            (notice, both, 2),
+            (right[::-1], both, 2),
+        ):
+            with self.subTest(texts=texts, typed=typed):
+                lines = [f"{at + 5}\t{text}" for (_, at), text in zip(marks, texts, strict=True)]
+                times.write_text("\n".join(lines), encoding="utf-8")
+                self.assertEqual(len(check.wrong_answers(times, marks, typed)), count)
+
+    # A computer that was not put back is told, whatever the check said, and every step is taken.
+    def test_the_end_of_the_uninstaller_check_is_whole(self) -> None:
+        import os
+        import subprocess
+
+        source = (ACCEPTANCE / "reader/check-uninstall.sh").read_text(encoding="utf-8")
+        ending = re.search(r"^unfinished=.*?^finish\(\) \{.*?^\}", source, re.DOTALL | re.MULTILINE)
+        self.assertIsNotNone(ending)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        programs = folder / "bin"
+        programs.mkdir()
+        # nothing of the machine is touched: each program only writes that it was called
+        for name in ("cp", "rm", "rmdir", "udevadm", "loginctl", "sleep", "pkill", "userdel"):
+            program = programs / name
+            program.write_text(
+                f'#!/bin/sh\necho "{name} $*" >>"{folder}/calls"\n'
+                f'case "{name} $*" in *"$FAILS"*) exit 1 ;; esac\n'
+            )
+            program.chmod(0o755)
+        saved = folder / "saved"
+        saved.mkdir()
+        (saved / "note").touch()
+        script = (
+            f'saved="{saved}" permitted=1 permit=/permit rule=/rule rule_note=/rule-note '
+            f"account=tester place=/place\n{ending[0]}\ntrap finish EXIT\nexit $1\n"
+        )
+        for fails, check, status in (
+            ("nothing", 0, 0),
+            ("nothing", 3, 3),
+            ("cp -p", 0, 1),
+            ("userdel", 0, 1),
+            ("udevadm", 3, 1),
+        ):
+            (folder / "calls").unlink(missing_ok=True)
+            done = subprocess.run(
+                ["bash", "-c", script, "check", str(check)],
+                env=os.environ | {"PATH": f"{programs}:{os.environ['PATH']}", "FAILS": fails},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            calls = (folder / "calls").read_text().splitlines()
+            with self.subTest(fails=fails, check=check):
+                self.assertEqual(done.returncode, status, done.stderr)
+                self.assertIn("rmdir -- /place", calls)
+                self.assertIn("rm -f -- /permit", calls)
+                self.assertEqual(f"rm -rf -- {saved}" in calls, status == check)
+                self.assertEqual(str(saved) in done.stderr, status != check)
 
 
 # Take some functions of a program that needs a virtual machine to be loaded whole.

@@ -82,7 +82,7 @@ impl RequestReview {
         Self {
             accessible_object: AccessibleObject {
                 sender: accessible_object.sender.to_owned(),
-                file_path: accessible_object.path.to_owned(),
+                path: accessible_object.path.to_owned(),
             },
             step: Step::Container,
             upper_bound: Instant::now() + TIMEOUT,
@@ -138,13 +138,13 @@ impl RequestReview {
         &mut self,
         view: Container,
         range: Option<RangeText>,
-        (spoken_text, is_wide): (&TextFixed<BYTES_FRAGMENT>, bool),
+        (text, is_wide): (&TextFixed<BYTES_FRAGMENT>, bool),
     ) {
         match range {
             None => self.incomplete(),
-            Some(range) if spoken_text.trimmed() && self.scope == ReviewScope::Document => {
+            Some(range) if text.trimmed() && self.scope == ReviewScope::Document => {
                 self.divided_line = Some(range);
-                self.save_part(view, range, (spoken_text.as_str(), is_wide));
+                self.save_part(view, range, (text.as_str(), is_wide));
             }
             Some(range_extent) => {
                 self.divided_line = None;
@@ -153,7 +153,7 @@ impl RequestReview {
                     view,
                     FragmentReview {
                         range_extent,
-                        spoken_text: *spoken_text,
+                        text: *text,
                         strip_off,
                         is_wide,
                     },
@@ -164,7 +164,7 @@ impl RequestReview {
 
     fn next_line(&mut self, view: Container, piece: FragmentReview) {
         let end_point = piece.range_extent.end();
-        let complete_item = !piece.spoken_text.trimmed();
+        let complete_item = !piece.text.trimmed();
         let strip_off = piece.strip_off;
         self.fragments.push(piece);
         self.advance_after_line(view, end_point, strip_off, complete_item);
@@ -330,7 +330,7 @@ impl ServiceMirror {
         if !request.search_query.active_state() {
             let accessible_object = ReferenceObject {
                 sender: &request.accessible_object.sender,
-                path: &request.accessible_object.file_path,
+                path: &request.accessible_object.path,
             };
             self.send_individual(&mut request.search_query, accessible_object, method)?;
         }
@@ -347,13 +347,13 @@ impl ServiceMirror {
             self.start_text(
                 &mut request.text_line,
                 &request.accessible_object.sender,
-                &request.accessible_object.file_path,
+                &request.accessible_object.path,
                 from,
                 TextGranularity::Line,
             )?;
         }
-        let mut spoken_text = TextFixed::new();
-        match self.advance_text(&mut request.text_line, &mut spoken_text)? {
+        let mut text = TextFixed::new();
+        match self.advance_text(&mut request.text_line, &mut text)? {
             Reply::Pending => {}
             Reply::Unavailable => request.incomplete(),
             Reply::Ready(()) => {
@@ -372,7 +372,7 @@ impl ServiceMirror {
                 )
                 .filter(|_| !request.chromium || from < end_point);
                 let is_wide = request.text_line.is_wide();
-                request.save_line(view, range_extent, (&spoken_text, is_wide));
+                request.save_line(view, range_extent, (&text, is_wide));
             }
         }
         Ok(())

@@ -37,13 +37,13 @@ pub fn read_response_org_a11y_atspi_accessible_get_role(reader: &mut Reader<'_>)
 
 /// decodes the reply of `org.a11y.atspi.Accessible.GetRoleName`.
 pub fn read_response_org_a11y_atspi_accessible_get_role_name<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
 /// decodes the reply of `org.a11y.atspi.Accessible.GetLocalizedRoleName`.
 pub fn read_response_org_a11y_atspi_accessible_get_localized_role_name<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
@@ -73,25 +73,25 @@ pub fn read_response_org_a11y_atspi_accessible_get_interfaces(_reader: &mut Read
 
 /// decodes the reply of `org.a11y.atspi.Action.GetDescription`.
 pub fn read_response_org_a11y_atspi_action_get_description<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
 /// decodes the reply of `org.a11y.atspi.Action.GetName`.
 pub fn read_response_org_a11y_atspi_action_get_name<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
 /// decodes the reply of `org.a11y.atspi.Action.GetLocalizedName`.
 pub fn read_response_org_a11y_atspi_action_get_localized_name<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
 /// decodes the reply of `org.a11y.atspi.Action.GetKeyBinding`.
 pub fn read_response_org_a11y_atspi_action_get_key_binding<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
@@ -109,13 +109,13 @@ pub fn read_response_org_a11y_atspi_action_do_action(reader: &mut Reader<'_>) ->
 
 /// decodes the reply of `org.a11y.atspi.Application.GetLocale`.
 pub fn read_response_org_a11y_atspi_application_get_locale<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
 /// decodes the reply of `org.a11y.atspi.Application.GetApplicationBusAddress`.
 pub fn read_response_org_a11y_atspi_application_get_application_bus_address<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
@@ -281,13 +281,13 @@ pub fn read_response_org_a11y_atspi_device_event_listener_notify_event(reader: &
 
 /// decodes the reply of `org.a11y.atspi.Document.GetLocale`.
 pub fn read_response_org_a11y_atspi_document_get_locale<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
 /// decodes the reply of `org.a11y.atspi.Document.GetAttributeValue`.
 pub fn read_response_org_a11y_atspi_document_get_attribute_value<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
@@ -352,7 +352,7 @@ pub fn read_response_org_a11y_atspi_hyperlink_get_object(_reader: &mut Reader<'_
 
 /// decodes the reply of `org.a11y.atspi.Hyperlink.GetURI`.
 pub fn read_response_org_a11y_atspi_hyperlink_get_uri<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
@@ -500,13 +500,13 @@ pub fn read_response_org_a11y_atspi_table_get_column_at_index(reader: &mut Reade
 
 /// decodes the reply of `org.a11y.atspi.Table.GetRowDescription`.
 pub fn read_response_org_a11y_atspi_table_get_row_description<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
 /// decodes the reply of `org.a11y.atspi.Table.GetColumnDescription`.
 pub fn read_response_org_a11y_atspi_table_get_column_description<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
@@ -623,7 +623,7 @@ pub fn read_response_org_a11y_atspi_table_cell_get_row_header_cells(_reader: &mu
 
 /// decodes the reply of `org.a11y.atspi.Text.GetStringAtOffset`.
 pub fn read_response_org_a11y_atspi_text_get_string_at_offset<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -631,7 +631,7 @@ pub fn read_response_org_a11y_atspi_text_get_string_at_offset<'a>(reader: &mut R
 
 /// decodes the reply of `org.a11y.atspi.Text.GetText`.
 pub fn read_response_org_a11y_atspi_text_get_text<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 
@@ -643,7 +643,7 @@ pub fn read_response_org_a11y_atspi_text_set_caret_offset(reader: &mut Reader<'_
 
 /// decodes the reply of `org.a11y.atspi.Text.GetTextBeforeOffset`.
 pub fn read_response_org_a11y_atspi_text_get_text_before_offset<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -651,7 +651,7 @@ pub fn read_response_org_a11y_atspi_text_get_text_before_offset<'a>(reader: &mut
 
 /// decodes the reply of `org.a11y.atspi.Text.GetTextAtOffset`.
 pub fn read_response_org_a11y_atspi_text_get_text_at_offset<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -659,7 +659,7 @@ pub fn read_response_org_a11y_atspi_text_get_text_at_offset<'a>(reader: &mut Rea
 
 /// decodes the reply of `org.a11y.atspi.Text.GetTextAfterOffset`.
 pub fn read_response_org_a11y_atspi_text_get_text_after_offset<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -673,7 +673,7 @@ pub fn read_response_org_a11y_atspi_text_get_character_at_offset(reader: &mut Re
 
 /// decodes the reply of `org.a11y.atspi.Text.GetAttributeValue`.
 pub fn read_response_org_a11y_atspi_text_get_attribute_value<'a>(reader: &mut Reader<'a>) -> Result<(&'a str,), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     Ok((value_0,))
 }
 

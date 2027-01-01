@@ -297,7 +297,7 @@ mod linux {
                 self.client.consume_notice()?;
                 if let Some(resolved) = self.next_resolved()? {
                     check_event(&resolved, step, released)?;
-                    return Ok(resolved.input_event.input_event);
+                    return Ok(resolved.event.key);
                 }
                 let left = self
                     .limit
@@ -317,9 +317,9 @@ mod linux {
             };
             let processor = &mut self.processor;
             let resolved = without_reserving("teclado.virtual.procesador_reservo", || {
-                processor.execute_processing(std::hint::black_box(event.input_event))
+                processor.execute_processing(std::hint::black_box(event.key))
             })??;
-            let is_same = resolved.input_event.input_event == event.input_event;
+            let is_same = resolved.event.key == event.key;
             require(is_same, "teclado.virtual.evento_alterado")?;
             Ok(Some(resolved))
         }
@@ -331,13 +331,13 @@ mod linux {
         step: Step,
         released: bool,
     ) -> Result<(), std::io::Error> {
-        let received = resolved.input_event.input_event;
+        let received = resolved.event.key;
         let is_letter = step.released_resource.is_none();
         let is_key = received.symbol == step.symbol
             && received.released_resource == released
             && received.source_code != 0
             && received.unichar == if is_letter { step.symbol } else { 0 };
-        let is_resolved = resolved.input_event.modifiers_virtual == step.virtual_devices
+        let is_resolved = resolved.event.modifiers_virtual == step.virtual_devices
             && resolved.operation_mode == step.operation_mode
             && resolved.reader_command == step.reader_command.filter(|_| !released);
         if !is_key || !is_resolved {

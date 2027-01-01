@@ -17,16 +17,16 @@ pub enum TypeSegmentation {
 /// exactly.
 #[derive(Debug, Clone)]
 pub struct Segmenter<'a> {
-    spoken_text: &'a str,
+    text: &'a str,
     following: usize,
     value_type: TypeSegmentation,
     token: CacheToken,
 }
 
 impl<'a> Segmenter<'a> {
-    fn new(spoken_text: &'a str, value_type: TypeSegmentation) -> Self {
+    fn new(text: &'a str, value_type: TypeSegmentation) -> Self {
         Self {
-            spoken_text,
+            text,
             following: 0,
             value_type,
             token: CacheToken::blank(),
@@ -37,17 +37,17 @@ impl<'a> Segmenter<'a> {
 impl Segmenter<'_> {
     /// Whether the separator at this place ends a fragment.
     fn is_cut(&self, token: CacheToken, position: usize, character: char) -> bool {
-        !is_decimal(self.spoken_text, position, character)
-            && !is_abbreviation_continued(self.spoken_text, position, character)
+        !is_decimal(self.text, position, character)
+            && !is_abbreviation_continued(self.text, position, character)
             && !token.is_score_internal(position)
-            && is_point_final_or_following_of_space(self.spoken_text, position, character)
+            && is_point_final_or_following_of_space(self.text, position, character)
     }
 
     /// Where the separators that start at this place end.
     fn end_of_separators(&self, position: usize) -> usize {
-        let rest = &self.spoken_text[position..];
+        let rest = &self.text[position..];
         rest.find(|character| !is_separator(character, self.value_type))
-            .map_or(self.spoken_text.len(), |length| position + length)
+            .map_or(self.text.len(), |length| position + length)
     }
 }
 
@@ -56,19 +56,19 @@ impl<'a> Iterator for Segmenter<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let start = self.following;
-        if start >= self.spoken_text.len() {
+        if start >= self.text.len() {
             return None;
         }
 
         let mut token = self.token;
-        let mut end = self.spoken_text.len();
-        for (offset, character) in self.spoken_text[start..].char_indices() {
+        let mut end = self.text.len();
+        for (offset, character) in self.text[start..].char_indices() {
             if !is_separator(character, self.value_type) {
                 continue;
             }
             let position = start + offset;
             if position >= token.end_point {
-                token = CacheToken::calculate(self.spoken_text, position);
+                token = CacheToken::calculate(self.text, position);
             }
             if self.is_cut(token, position, character) {
                 end = self.end_of_separators(position);
@@ -78,7 +78,7 @@ impl<'a> Iterator for Segmenter<'a> {
 
         self.following = end;
         self.token = token;
-        Some(&self.spoken_text[start..end])
+        Some(&self.text[start..end])
     }
 }
 
@@ -99,8 +99,8 @@ impl CacheToken {
         }
     }
 
-    fn calculate(spoken_text: &str, item_position: usize) -> Self {
-        let startup_state = spoken_text[..item_position]
+    fn calculate(text: &str, item_position: usize) -> Self {
+        let startup_state = text[..item_position]
             .char_indices()
             .rev()
             .find(|(_, character)| is_end_of_token(*character))
@@ -110,7 +110,7 @@ impl CacheToken {
 
         let mut end_point = startup_state;
         let mut last_content = startup_state;
-        for (comparative_relation, character) in spoken_text[startup_state..].char_indices() {
+        for (comparative_relation, character) in text[startup_state..].char_indices() {
             if is_end_of_token(character) {
                 break;
             }
@@ -120,7 +120,7 @@ impl CacheToken {
             }
         }
 
-        let token = &spoken_text[startup_state..end_point];
+        let token = &text[startup_state..end_point];
         Self {
             end_point,
             start_special: start_segment_special(token)
@@ -144,14 +144,14 @@ impl CacheToken {
 /// ends a sentence at the end of the input or before a space; that is why periods between letters
 /// in names like `main.rs` and `google.com` do not cut.
 #[must_use]
-pub fn sentences(spoken_text: &str) -> Segmenter<'_> {
-    Segmenter::new(spoken_text, TypeSegmentation::Sentences)
+pub fn sentences(text: &str) -> Segmenter<'_> {
+    Segmenter::new(text, TypeSegmentation::Sentences)
 }
 
 /// Returns an iterator over sentence boundaries and at `,`, `;` and `:`.
 #[must_use]
-pub fn clauses(spoken_text: &str) -> Segmenter<'_> {
-    Segmenter::new(spoken_text, TypeSegmentation::Clauses)
+pub fn clauses(text: &str) -> Segmenter<'_> {
+    Segmenter::new(text, TypeSegmentation::Clauses)
 }
 
 fn is_separator(character: char, value_type: TypeSegmentation) -> bool {
@@ -166,45 +166,37 @@ fn is_score(character: char) -> bool {
 }
 
 // Avoids numeric separators between ASCII digits, including decimal and time.
-fn is_decimal(spoken_text: &str, item_position: usize, character: char) -> bool {
+fn is_decimal(text: &str, item_position: usize, character: char) -> bool {
     if !matches!(character, '.' | ',' | ':') {
         return false;
     }
-    let previous = spoken_text[..item_position].chars().next_back();
-    let following = spoken_text[item_position + character.len_utf8()..]
-        .chars()
-        .next();
-    previous.is_some_and(|input_value| input_value.is_ascii_digit())
-        && following.is_some_and(|input_value| input_value.is_ascii_digit())
+    let previous = text[..item_position].chars().next_back();
+    let following = text[item_position + character.len_utf8()..].chars().next();
+    previous.is_some_and(|neighbor| neighbor.is_ascii_digit())
+        && following.is_some_and(|neighbor| neighbor.is_ascii_digit())
 }
 
 // A period between letters does not end a sentence.
-fn is_point_final_or_following_of_space(
-    spoken_text: &str,
-    item_position: usize,
-    character: char,
-) -> bool {
+fn is_point_final_or_following_of_space(text: &str, item_position: usize, character: char) -> bool {
     if character != '.' {
         return true;
     }
-    spoken_text[item_position + character.len_utf8()..]
+    text[item_position + character.len_utf8()..]
         .chars()
         .next()
         .is_none_or(char::is_whitespace)
 }
 
-fn is_abbreviation_continued(spoken_text: &str, item_position: usize, character: char) -> bool {
+fn is_abbreviation_continued(text: &str, item_position: usize, character: char) -> bool {
     if character != '.' {
         return false;
     }
-    let startup_state = spoken_text[..item_position]
+    let startup_state = text[..item_position]
         .char_indices()
         .rev()
-        .find(|(_, input_value)| !input_value.is_alphabetic())
-        .map_or(0, |(item_index, input_value)| {
-            item_index + input_value.len_utf8()
-        });
-    let lexical_item = &spoken_text[startup_state..item_position];
+        .find(|(_, letter)| !letter.is_alphabetic())
+        .map_or(0, |(item_index, letter)| item_index + letter.len_utf8());
+    let lexical_item = &text[startup_state..item_position];
     if lexical_item.is_empty() {
         return false;
     }
@@ -216,10 +208,10 @@ fn is_abbreviation_continued(spoken_text: &str, item_position: usize, character:
         return false;
     }
 
-    spoken_text[item_position + 1..]
+    text[item_position + 1..]
         .chars()
-        .find(|input_value| !input_value.is_whitespace())
-        .is_some_and(|input_value| input_value.is_lowercase() || input_value.is_ascii_digit())
+        .find(|letter| !letter.is_whitespace())
+        .is_some_and(|letter| letter.is_lowercase() || letter.is_ascii_digit())
 }
 
 fn is_title_or_abbreviation_of_name(lexical_item: &str) -> bool {
@@ -251,7 +243,7 @@ fn is_end_of_token(character: char) -> bool {
 /// `XMLParser` produces `XML` and `Parser`.
 #[derive(Debug, Clone)]
 pub struct PartitionsIdentifier<'a> {
-    spoken_text: &'a str,
+    text: &'a str,
     following: usize,
 }
 
@@ -259,50 +251,50 @@ impl<'a> Iterator for PartitionsIdentifier<'a> {
     type Item = &'a str;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.following >= self.spoken_text.len() {
+        if self.following >= self.text.len() {
             return None;
         }
 
         let startup_state = self.following;
-        let mut characters = self.spoken_text[startup_state..].char_indices().peekable();
+        let mut characters = self.text[startup_state..].char_indices().peekable();
         let (_, first_element) = characters.next()?;
         if first_element == '_' {
             self.following = startup_state + first_element.len_utf8();
-            return Some(&self.spoken_text[startup_state..self.following]);
+            return Some(&self.text[startup_state..self.following]);
         }
 
         let mut previous = first_element;
-        while let Some((comparative_relation, current_item)) = characters.next() {
+        while let Some((comparative_relation, character)) = characters.next() {
             let item_position = startup_state + comparative_relation;
-            let following = characters.peek().map(|(_, input_value)| *input_value);
-            if current_item == '_' || there_is_change_of_word(previous, current_item, following) {
+            let following = characters.peek().map(|(_, next)| *next);
+            if character == '_' || there_is_change_of_word(previous, character, following) {
                 self.following = item_position;
-                return Some(&self.spoken_text[startup_state..item_position]);
+                return Some(&self.text[startup_state..item_position]);
             }
-            previous = current_item;
+            previous = character;
         }
 
-        self.following = self.spoken_text.len();
-        Some(&self.spoken_text[startup_state..])
+        self.following = self.text.len();
+        Some(&self.text[startup_state..])
     }
 }
 
 /// Returns the partitions of an identifier without altering or copying its characters.
 #[must_use]
-pub fn partitions_identifier(spoken_text: &str) -> PartitionsIdentifier<'_> {
+pub fn partitions_identifier(identifier: &str) -> PartitionsIdentifier<'_> {
     PartitionsIdentifier {
-        spoken_text,
+        text: identifier,
         following: 0,
     }
 }
 
-fn there_is_change_of_word(previous: char, current_item: char, following: Option<char>) -> bool {
-    (previous.is_lowercase() && current_item.is_uppercase())
+fn there_is_change_of_word(previous: char, character: char, following: Option<char>) -> bool {
+    (previous.is_lowercase() && character.is_uppercase())
         || (previous.is_uppercase()
-            && current_item.is_uppercase()
+            && character.is_uppercase()
             && following.is_some_and(char::is_lowercase))
-        || (previous.is_alphabetic() && current_item.is_numeric())
-        || (previous.is_numeric() && current_item.is_alphabetic())
+        || (previous.is_alphabetic() && character.is_numeric())
+        || (previous.is_numeric() && character.is_alphabetic())
 }
 
 #[cfg(test)]
@@ -317,8 +309,8 @@ mod test_suite {
 
     #[test]
     fn splits_sentences_with_decimal_abbreviations_and_unicode_without_text_loss() {
-        let spoken_text = "Dr. Pérez midió 3.14 m. Luego, revisó etc. después. ¡Listo 🦀!";
-        let parts = sentences(spoken_text).collect::<Vec<_>>();
+        let text = "Dr. Pérez midió 3.14 m. Luego, revisó etc. después. ¡Listo 🦀!";
+        let parts = sentences(text).collect::<Vec<_>>();
         assert_eq!(
             parts,
             [
@@ -327,13 +319,13 @@ mod test_suite {
                 " ¡Listo 🦀!"
             ]
         );
-        assert_eq!(join_fragments(parts.iter().copied()), spoken_text);
+        assert_eq!(join_fragments(parts.iter().copied()), text);
     }
 
     #[test]
     fn keeps_internal_dots_in_names_and_reconstructs_unicode() {
-        let spoken_text = "abrí main.rs y os.path.join y google.com. después seguí.";
-        let parts = sentences(spoken_text).collect::<Vec<_>>();
+        let text = "abrí main.rs y os.path.join y google.com. después seguí.";
+        let parts = sentences(text).collect::<Vec<_>>();
         assert_eq!(
             parts,
             [
@@ -341,13 +333,13 @@ mod test_suite {
                 " después seguí."
             ]
         );
-        assert_eq!(join_fragments(parts.iter().copied()), spoken_text);
+        assert_eq!(join_fragments(parts.iter().copied()), text);
     }
 
     #[test]
     fn clauses_preserve_delimiters_and_reconstruct_original() {
-        let spoken_text = "Hola, Ana; ¿probaste esto? Sí: funciona. 🦀";
-        let parts = clauses(spoken_text).collect::<Vec<_>>();
+        let text = "Hola, Ana; ¿probaste esto? Sí: funciona. 🦀";
+        let parts = clauses(text).collect::<Vec<_>>();
         assert_eq!(
             parts,
             [
@@ -359,23 +351,23 @@ mod test_suite {
                 " 🦀"
             ]
         );
-        assert_eq!(join_fragments(parts.iter().copied()), spoken_text);
+        assert_eq!(join_fragments(parts.iter().copied()), text);
     }
 
     #[test]
     fn clauses_do_not_split_decimals_or_times() {
-        let spoken_text = "El valor es 3,14; la hora, 12:30.";
-        let parts = clauses(spoken_text).collect::<Vec<_>>();
+        let text = "El valor es 3,14; la hora, 12:30.";
+        let parts = clauses(text).collect::<Vec<_>>();
         assert_eq!(parts, ["El valor es 3,14;", " la hora,", " 12:30."]);
-        assert_eq!(join_fragments(parts.iter().copied()), spoken_text);
+        assert_eq!(join_fragments(parts.iter().copied()), text);
     }
 
     #[test]
     fn preserves_internal_punctuation_in_urls_emails_and_paths() {
-        let spoken_text = "https://ejemplo.org/a.b?q=2. ana.perez@example.org. /tmp/archivo.v1.txt. C:\\datos\\a.b.";
-        let parts = sentences(spoken_text).collect::<Vec<_>>();
+        let text = "https://ejemplo.org/a.b?q=2. ana.perez@example.org. /tmp/archivo.v1.txt. C:\\datos\\a.b.";
+        let parts = sentences(text).collect::<Vec<_>>();
         assert_eq!(parts.len(), 4);
-        assert_eq!(join_fragments(parts.iter().copied()), spoken_text);
+        assert_eq!(join_fragments(parts.iter().copied()), text);
         assert!(parts[0].ends_with("q=2."));
         assert!(parts[1].ends_with("example.org."));
         assert!(parts[2].ends_with("v1.txt."));
@@ -384,25 +376,25 @@ mod test_suite {
 
     #[test]
     fn clauses_split_prefixes_before_url_email_and_path() {
-        for (spoken_text, anticipated) in [
+        for (text, anticipated) in [
             ("hola,https://ejemplo.org", ["hola,", "https://ejemplo.org"]),
             ("hola,ana@example.org", ["hola,", "ana@example.org"]),
             ("hola,/tmp/archivo.v1.txt", ["hola,", "/tmp/archivo.v1.txt"]),
         ] {
-            let parts = clauses(spoken_text).collect::<Vec<_>>();
+            let parts = clauses(text).collect::<Vec<_>>();
             assert_eq!(parts, anticipated);
-            assert_eq!(join_fragments(parts.iter().copied()), spoken_text);
+            assert_eq!(join_fragments(parts.iter().copied()), text);
         }
     }
 
     #[test]
     fn long_url_token_and_path_reconstruct_with_punctuation() {
         let url = format!("https://ejemplo.org/{}.", "a.b?c=1;".repeat(512));
-        let file_path = format!("/{}.", "archivo.v2/".repeat(512));
-        for spoken_text in [url, file_path] {
-            let parts = sentences(&spoken_text).collect::<Vec<_>>();
+        let path = format!("/{}.", "archivo.v2/".repeat(512));
+        for text in [url, path] {
+            let parts = sentences(&text).collect::<Vec<_>>();
             assert_eq!(parts.len(), 1);
-            assert_eq!(join_fragments(parts.iter().copied()), spoken_text);
+            assert_eq!(join_fragments(parts.iter().copied()), text);
         }
     }
 

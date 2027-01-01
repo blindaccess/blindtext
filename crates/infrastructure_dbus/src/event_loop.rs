@@ -76,8 +76,8 @@ struct Armed {
     clock: Option<Instant>,
 }
 
-/// The loop, ready to run with [`execute`](Self::ejecutar) on the current thread, or on its own
-/// thread with [`fire`](Self::lanzar).
+/// The loop, ready to run with [`execute`](Self::execute) on the current thread, or on its own
+/// thread with [`fire`](Self::fire).
 pub struct LoopDbus {
     connection: ConnectionUnix,
     /// Receive buffer; the loop lends it to the reception when it runs.
@@ -170,7 +170,7 @@ impl LoopDbus {
     /// descriptors they carry, are discarded.
     ///
     /// # Errors
-    /// The errors of [`new`](Self::nuevo), failure to create the thread, or a system error
+    /// The errors of [`new`](Self::new), failure to create the thread, or a system error
     /// preparing its `epoll`.
     pub fn fire<F>(
         configuration: ConfigurationLoop,
@@ -208,7 +208,7 @@ impl LoopDbus {
     }
 
     /// Runs the loop on the current thread until it stops or the connection is closed. The usual
-    /// choice is [`fire`](Self::lanzar); this is for when the caller already has the thread, and
+    /// choice is [`fire`](Self::fire); this is for when the caller already has the thread, and
     /// for measuring. `signals` has the same rules as in `fire`: it must not block.
     ///
     /// On return, with success or error, all pending requests have already ended with

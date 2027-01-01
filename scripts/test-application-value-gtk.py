@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Escenario autónomo de valor AT-SPI; ejecutar en sesiones separadas para GTK 3 y 4."""
+"""Self-contained scenario of AT-SPI values. Run GTK 3 and 4 in separate sessions."""
 
 from __future__ import annotations
 
@@ -13,12 +13,12 @@ parser.add_argument("gtk", choices=("3", "4"))
 parser.add_argument(
     "--foco-simulado",
     action="store_true",
-    help="solo GTK3, para diagnóstico",
+    help="only GTK3, for diagnostics",
     dest="focus_simulated",
 )
 args = parser.parse_args()
 if args.gtk == "4" and args.focus_simulated:
-    parser.error("--foco-simulado solo es compatible con GTK3")
+    parser.error("--foco-simulado only works with GTK3")
 
 import gi
 

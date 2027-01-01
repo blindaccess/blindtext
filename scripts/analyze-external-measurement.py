@@ -1,53 +1,53 @@
 #!/usr/bin/env python3
-"""Analiza series de la medición externa de un lector contra el monitor del sumidero nulo.
+"""Analyzes series of the external measurement of a reader against the monitor of the null sink.
 
-uso: scripts/analyze-external-measurement.py [--escenario foco|eco|corte|flecha|tab] [--maximo N]
-        [--calibracion-ms MS] [--interno-blindtext ETIQUETA] [--correlacion ETIQUETA=VOZ[:MS]]
+usage: scripts/analyze-external-measurement.py [--escenario foco|eco|corte|flecha|tab] [--maximo N]
+        [--calibracion-ms MS] [--interno-blindtext LABEL] [--correlacion LABEL=VOICE[:MS]]
         [--json]
-        ETIQUETA=PREFIJO[,PREFIJO...] [ETIQUETA=PREFIJO,...]
+        LABEL=PREFIX[,PREFIX...] [LABEL=PREFIX,...]
 
-Con `--correlacion ETIQUETA=VOZ[:PLANTILLA_MS]` (repetible) esa etiqueta se mide por correlación
-cruzada normalizada con el audio crudo (`PREFIJO.pcm`, que deja el grabador con `--crudo`): se
-sintetiza con espeak-ng el texto que el lector debería decir —la letra tecleada en eco, la fila
-nueva en flecha— con esa voz de espeak-ng y se busca su posición en la ventana posterior a la
-tecla. Así se ve el arranque de la frase nueva aunque no haya silencio antes. La plantilla se
-recorta a los primeros milisegundos (45 en eco, 400 en flecha, o los que pida PLANTILLA_MS): la
-frase entera no entra en la ventana de búsqueda y las colas de la voz se apartan entre lectores.
+With `--correlacion LABEL=VOICE[:TEMPLATE_MS]` (repeatable) that label is measured by normalized
+cross-correlation with the raw audio (`PREFIX.pcm`, which the recorder leaves with `--crudo`). The
+text that the reader should say (the typed letter in eco, the new row in flecha) is synthesized with
+espeak-ng and that voice, and its place is looked for in the window after the key. That shows the
+start of the new phrase even without silence before it. The template is cut to its first
+milliseconds (45 in eco, 400 in flecha, or TEMPLATE_MS): the whole phrase does not fit in the search
+window, and the tails of the voice differ between readers.
 
-Cada PREFIJO es el de una serie (los archivos que deja scripts/measure-external-focus.sh). Según el
-escenario cambia el evento y el extremo:
+Each PREFIX is that of a series (the files that scripts/measure-external-focus.sh leaves). The
+scenario decides the event and the end:
 
-- foco: evento `object:state-changed:focused` de la aplicación de prueba (se descartan los dos
-  primeros de cada serie, que son la apertura de la ventana) a primer cuadro con señal.
-- eco: tecla de la aplicación de prueba (`PREFIJO.teclas`) al arranque del primer tramo con señal
-  posterior: una porción de audio separada de la anterior por al menos 1 ms de silencio. A 12
-  caracteres por segundo la letra anterior (0,54 s con espeak) se corta y no queda silencio, así
-  que las series se corren a 1,5 por segundo para que el arranque sea observable.
-- flecha: tecla de la aplicación de prueba al arranque del tramo de la fila nueva, con la misma
-  regla que el eco, o por correlación con `--correlacion` (la voz nueva de blindtext arranca pegada
-  al corte de la anterior y no deja silencio). La plantilla es la frase que el lector anunció según
-  su bitácora (`dicho`): la primera flecha después de enfocar la lista anuncia el ancestro («lista.
-  Elemento …») y su audio empieza con esa palabra, así que sintetizar solo la fila la ubicaría unos
-  cientos de milisegundos tarde. Para la etiqueta que pide `--interno-blindtext` las latencias
-  salen de las marcas internas del lector (`PREFIJO.interno`).
-- corte: tecla de la aplicación de prueba al final de la voz vieja: el tramo que contiene la tecla.
-  Se descarta la tecla cuando la voz sigue sonando hasta el cambio de foco (la tecla no cortó) o
-  cuando lo que termina es solo una pausa entre palabras.
+- foco: from the `object:state-changed:focused` event of the test application (the first two of each
+  series are left out, because they are the window opening) to the first frame with signal.
+- eco: from the key of the test application (`PREFIX.teclas`) to the start of the first later span
+  with signal: a piece of audio apart from the previous one by at least 1 ms of silence. At 12
+  characters a second the previous letter (0.54 s with espeak) is cut and leaves no silence, so the
+  series run at 1.5 a second, where the start can be seen.
+- flecha: from the key of the test application to the start of the span of the new row, with the
+  same rule as eco, or by correlation with `--correlacion` (the new voice of blindtext starts right
+  at the cut of the previous one and leaves no silence). The template is the phrase that the reader
+  said according to its log (`dicho`): the first arrow after focusing the list says the ancestor
+  («lista. Elemento …») and its audio starts with that word, so a template of only the row would be
+  found some hundreds of milliseconds late. For the label of `--interno-blindtext` the latencies
+  come from the internal marks of the reader (`PREFIX.interno`).
+- corte: from the key of the test application to the end of the old voice: the span that has the
+  key. The key is left out when the voice goes on until the focus changes (the key did not cut it)
+  or when what ends is only a pause between words.
 
-La hora audible de un cuadro es la de blindtext (`cuadro.rs`): hora del ciclo del monitor más el
-lugar del cuadro dentro del ciclo (`T + J/48000`). Se descarta, y se cuenta aparte, el evento que
-llega con audio en curso (algún ciclo con señal en los 40 ms anteriores). Los percentiles usan el
-rango más cercano, igual que `banco_latencia`.
+The time when a frame is heard is that of blindtext (`frame.rs`): the time of the cycle of the
+monitor plus the place of the frame in the cycle (`T + J/48000`). An event that comes while audio is
+sounding (some cycle with signal in the 40 ms before) is left out and counted apart. The percentiles
+use the nearest rank, like `latency_benchmark`.
 
-Para los escenarios `foco`, `eco` y `corte` compara además con las marcas internas de las series de
-blindtext (`.interno`): estima el desfase entre los relojes votando sobre pares de eventos y, por
-cada evento emparejado, informa la diferencia entre la latencia externa y la interna. En el
-escenario de foco esa diferencia resultó constante en un ciclo de audio (21,35 ms); con las teclas
-mandadas por el teclado virtual, la hora de la tecla es la del emisor y la diferencia bajó a 1,2 ms
-en eco y 7,7 ms en corte. `--calibracion-ms` fija la calibración a mano (por omisión, la del
-escenario de foco) y las cifras corregidas la restan a todos los sujetos; para comparar lectores,
-las cifras crudas son las de la misma herramienta. `--json` escribe un objeto con los agregados por
-etiqueta, para `gate-milestone1.py`.
+For the scenarios `foco`, `eco` and `corte` it also compares with the internal marks of the series
+of blindtext (`.interno`): it estimates the offset between the clocks by a vote on pairs of events
+and, for each paired event, tells the difference between the external and the internal latency. In
+the scenario of focus that difference was constant, one audio cycle (21.35 ms). With the keys sent
+by the virtual keyboard, the time of the key is that of the sender, and the difference went down to
+1.2 ms in eco and 7.7 ms in corte. `--calibracion-ms` sets the calibration by hand (by default, that
+of the scenario of focus) and the corrected figures take it from every subject. To compare readers,
+the raw figures are those of the same tool. `--json` writes an object with the totals of each label,
+for `gate-milestone1.py`.
 """
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ def range_extent(sequence_set: list[Any], p: int) -> float:
 
 def line_summary(object_name: str, data_ns: list[Any]) -> str:
     if not data_ns:
-        return f"{object_name}: sin datos"
+        return f"{object_name}: no data"
     ms = [x / 1e6 for x in data_ns]
     return (
         f"{object_name}: n={len(ms)} p50 {range_extent(ms, 50):.2f} p95 {range_extent(ms, 95):.2f} "
@@ -121,13 +121,15 @@ def read_events(file_path: str) -> list[Any]:
     return events
 
 
-def read_keys(file_path: str, scenario: str) -> list[Any]:
-    """las teclas del escenario, sin las de activación de la ventana (Escape, Alt y Tab).
+def read_keys(file_path: str, scenario: str, cut_key: str = "") -> list[Any]:
+    """The keys of the scenario, without the ones that activate the window (Escape, Alt and Tab).
 
-    El teclado anota `tecleo: inicio` o `orden` cuando arranca el guion que mide: todo lo anterior
-    es la activación de la ventana y no cuenta. Además se filtra por el símbolo del escenario.
+    The keyboard notes `tecleo: inicio` or `orden` when the script that measures starts: everything
+    before is the activation of the window and does not count. The symbol of the scenario filters
+    too, or `cut_key` in hexadecimal if the measurement was asked for another key.
+
     """
-    symbols = SYMBOLS.get(scenario)
+    symbols = {int(cut_key, 16)} if cut_key else SYMBOLS.get(scenario)
     line_count = Path(file_path).read_text(encoding="utf-8").splitlines()
     # Without a marker (old series) all the keys of the scenario's symbol are taken.
     there_is_marker = any(l.startswith(("tecleo: inicio", "orden ")) for l in line_count)
@@ -149,7 +151,7 @@ def read_keys(file_path: str, scenario: str) -> list[Any]:
 
 
 def read_segments(file_path: str) -> list[Any]:
-    """los tramos con señal que dejó el grabador: [(hora de inicio, hora de fin)]."""
+    """The spans with signal that the recorder left: [(start time, end time)]."""
     spans = []
     for text_line in Path(file_path).read_text(encoding="utf-8").splitlines():
         if text_line.startswith("tramo "):
@@ -164,8 +166,8 @@ def read_segments(file_path: str) -> list[Any]:
 
 
 def next_times(items: list[Any], everything: list[Any]) -> list[Any]:
-    """La hora de lo que sigue a cada uno: hasta ahí, lo que suena es su respuesta y de nadie
-    más."""
+    """The time of what follows each one: until then, what sounds is its own answer and nobody
+    else's."""
     times = sorted(entry["ns"] for entry in everything)
     return [next((ns for ns in times if ns > entry["ns"]), None) for entry in items]
 
@@ -173,12 +175,13 @@ def next_times(items: list[Any], everything: list[Any]) -> list[Any]:
 def measure_segments(
     keycaps: list[Any], spans: list[Any], everything: list[Any] | None = None
 ) -> list[Any]:
-    """Para cada tecla: (tecla, hora del arranque del primer tramo posterior o None, False).
+    """For each key: (key, start time of the first later span or None, False).
 
-    Un tramo es una porción con señal separada de la anterior por al menos 5 ms de silencio, así que
-    su arranque es el comienzo audible de la frase nueva aunque la anterior se haya cortado en el
-    medio de un ciclo. El «audio previo» no descarta nada: el arranque buscado es posterior a la
-    tecla.
+    A span is a piece with signal apart from the previous one by at least 5 ms of silence, so its
+    start is where the new phrase begins to be heard, even if the previous one was cut in the middle
+    of a cycle. The «previous audio» leaves nothing out: the start that is looked for comes after
+    the key.
+
     """
     results = []
     for key_button, following in zip(keycaps, next_times(keycaps, everything or keycaps)):
@@ -211,15 +214,15 @@ def read_blocks(file_path: str) -> tuple[Any, Any]:
 
 
 def was_sounding(t: int, blocks: list[Any]) -> bool:
-    """si algo sonaba al llegar el evento. No alcanza con que el bloque empiece antes: su primera
-    muestra con señal puede ser ya la respuesta."""
+    """Tells if something was sounding when the event came. A block that starts before is not
+    enough: its first sample with signal may already be the answer."""
     return any(first < t and last >= t - WINDOW_PREVIOUS_NS for _, first, last in blocks)
 
 
 def measure_first(
     events: list[Any], blocks: list[Any], everything: list[Any] | None = None
 ) -> list[Any]:
-    """Para cada evento: (evento, hora del primer cuadro con señal o None, con_audio_previo)."""
+    """For each event: (event, time of the first frame with signal or None, had_previous_audio)."""
     results = []
     startup_state = 0
     for e, following in zip(events, next_times(events, everything or events)):
@@ -237,13 +240,14 @@ def measure_first(
 
 
 def measure_cutoff(keycaps: list[Any], blocks: list[Any], focuses: list[Any]) -> list[Any]:
-    """Para cada tecla: (tecla, hora de la última muestra de la voz vieja o None, con_audio_previo).
+    """For each key: (key, time of the last sample of the old voice or None, had_previous_audio).
 
-    La voz vieja es la frase que sonaba al llegar la tecla; la frase siguiente empieza con el
-    cambio de foco. Si entre la última muestra audible y ese cambio de foco queda una pausa de al
-    menos SILENCIO_CORTE_NS, la voz se cortó ahí; si el audio sigue hasta la frase siguiente, la
-    tecla no la cortó y la tecla se descarta. Las pausas entre palabras no cuentan: siempre vuelve
-    a sonar antes del cambio de foco.
+    The old voice is the phrase that sounded when the key came. The next phrase starts with the
+    change of focus. If a pause of at least SILENCE_CUTOFF_NS is left between the last audible
+    sample and that change, the voice was cut there. If the audio goes on until the next phrase, the
+    key did not cut it and is left out. The pauses between words do not count: it always sounds
+    again before the change.
+
     """
     results = []
     for key_button in keycaps:
@@ -264,12 +268,13 @@ def measure_cutoff(keycaps: list[Any], blocks: list[Any], focuses: list[Any]) ->
 def measure_cutoff_segments(
     keycaps: list[Any], spans: list[Any], blocks: list[Any], focuses: list[Any]
 ) -> list[Any]:
-    """Para cada tecla: (tecla, hora de la última muestra de la voz vieja o None, con_audio_previo).
+    """For each key: (key, time of the last sample of the old voice or None, had_previous_audio).
 
-    La voz vieja termina en el tramo que contiene la tecla: la tecla la corta ahí y lo que venga
-    después es la frase siguiente o el eco de la propia tecla. Se descarta cuando el audio sigue
-    sonando hasta el cambio de foco (la tecla no cortó) y cuando la pausa es solo entre palabras:
-    en los dos casos la última muestra antes del cambio de foco queda pegada a él.
+    The old voice ends in the span that has the key: the key cuts it there, and what comes later is
+    the next phrase or the echo of the key itself. It is left out when the audio goes on until the
+    change of focus (the key did not cut) and when the pause is only between words: in both cases
+    the last sample before the change of focus is right next to it.
+
     """
     results = []
     for key_button in keycaps:
@@ -300,8 +305,8 @@ def measure_cutoff_segments(
 
 
 def focus_after(key_button: int, limit: int | None, events: list[tuple[int, int]]) -> int | None:
-    """la causa del primer foco posterior a la tecla, si llegó antes que la tecla siguiente: el
-    que viene después ya es de otra."""
+    """The cause of the first focus after the key, if it came before the next key: a later one
+    belongs to another key."""
     moment, cause = next(((ns, c) for ns, c in events if ns > key_button), (None, None))
     if moment is None or (limit is not None and moment >= limit):
         return None
@@ -309,13 +314,13 @@ def focus_after(key_button: int, limit: int | None, events: list[tuple[int, int]
 
 
 def arrow_internal(name_prefix: str | Path, greatest: int | None = None) -> tuple[Any, int]:
-    """(latencias, teclas sin audio). Mide de la tecla al primer cuadro audible de la fila.
+    """(latencies, keys without audio). Measures from the key to the first audible frame of the row.
 
-    Usa las marcas internas del lector. Sirve para blindtext en el escenario de flecha: su voz
-    nueva arranca pegada al corte de la anterior, sin silencio, así que el observador externo no
-    puede ver el arranque. Cada tecla que
-    el hilo de entrada marca (tecla_llegada) se empareja con el cambio de foco que le sigue y su
-    primer cuadro audible.
+    It uses the internal marks of the reader. It is for blindtext in the scenario of the arrow: its
+    new voice starts right at the cut of the previous one, without silence, so the external observer
+    cannot see the start. Each key that the input thread marks (tecla_llegada) is paired with the
+    change of focus that follows it and its first audible frame.
+
     """
     marks = defaultdict(dict)
     for text_line in Path(f"{name_prefix}.interno").read_text(encoding="utf-8").splitlines():
@@ -341,12 +346,13 @@ def arrow_internal(name_prefix: str | Path, greatest: int | None = None) -> tupl
 
 
 def phrases_per_arrow(file_path: str) -> list[Any]:
-    """la frase que blindtext anunció en cada flecha, en el orden de las teclas.
+    """The phrase that blindtext said at each arrow, in the order of the keys.
 
-    Empareja cada tecla con la primera causa que se crea después (el mismo criterio de
-    [`leer_interno_flecha`]) y toma la frase de la bitácora (`dicho`). La frase es lo que arranca
-    después de la tecla: la primera flecha después de enfocar la lista anuncia el ancestro
-    («lista. Elemento …»), no solo la fila, y su audio empieza con esa palabra.
+    Pairs each key with the first cause made after it (the same rule as the reading of the internal
+    marks) and takes the phrase of the log (`dicho`). The phrase is what starts after the key: the
+    first arrow after focusing the list says the ancestor («lista. Elemento …») and not only the
+    row, and its audio starts with that word.
+
     """
     marks = defaultdict(dict)
     phrases = {}
@@ -380,12 +386,14 @@ def measure_correlation(
     setting: dict[str, Any] | None,
     everything: list | None = None,
 ) -> list[Any]:
-    """Para cada tecla: (tecla, hora del arranque de la frase nueva por correlación, False).
+    """For each key: (key, start time of the new phrase by correlation, False).
 
-    Sintetiza el texto esperado con la voz del lector y busca su posición en el audio crudo del
-    sumidero con correlación cruzada normalizada. Encuentra el arranque aunque no haya silencio
-    antes: la plantilla es la forma de onda de la frase, no un umbral de energía. `ajuste` trae la
-    voz de espeak-ng y, si están, los milisegundos de plantilla y las frases que dijo el lector.
+    Synthesizes the expected text with the voice of the reader and looks for its place in the raw
+    audio of the sink with normalized cross-correlation. It finds the start even without silence
+    before it: the template is the waveform of the phrase and not a threshold of energy. `setting`
+    has the voice of espeak-ng and, if given, the milliseconds of the template and the phrases that
+    the reader said.
+
     """
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from correlation import FREQUENCY_GRAPH, correlation, read_raw, synthesize, time_start
@@ -421,18 +429,18 @@ def measure_correlation(
         if setting.get("plantilla_ms"):
             template_ms = setting["plantilla_ms"]
         template = synthesize(phrase, "espeak-ng", FREQUENCY_GRAPH, template_ms, voice)
-        desde = max(0, round((t - startup_state) * FREQUENCY_GRAPH / 1_000_000_000))
-        hasta = min(
+        first = max(0, round((t - startup_state) * FREQUENCY_GRAPH / 1_000_000_000))
+        last = min(
             len(event_signal), round((t + pane - startup_state) * FREQUENCY_GRAPH / 1_000_000_000)
         )
         if following is not None:
             # An answer starts before the next key, also when that key is out of the series.
-            starts = round((following - startup_state) * FREQUENCY_GRAPH / 1_000_000_000) - desde
-            hasta = min(hasta, desde + starts + template.size - 1)
-        if template.size == 0 or hasta - desde < template.size:
+            starts = round((following - startup_state) * FREQUENCY_GRAPH / 1_000_000_000) - first
+            last = min(last, first + starts + template.size - 1)
+        if template.size == 0 or last - first < template.size:
             results.append((key_button, None, False))
             continue
-        input_values = correlation(template, event_signal[desde:hasta])
+        input_values = correlation(template, event_signal[first:last])
         if input_values.size == 0:
             results.append((key_button, None, False))
             continue
@@ -443,15 +451,14 @@ def measure_correlation(
             results.append((key_button, None, False))
             continue
         startup_layer = startup_state + round(
-            (desde + item_position) * 1_000_000_000 / FREQUENCY_GRAPH
+            (first + item_position) * 1_000_000_000 / FREQUENCY_GRAPH
         )
         results.append((key_button, startup_layer, False))
     return results
 
 
 def read_internal(file_path: str, stages: tuple[str, str]) -> dict[str, Any]:
-    """las causas de blindtext con las dos marcas pedidas: {causa: (hora de la primera, hora del
-    fin)}."""
+    """The causes of blindtext with both marks: {cause: (time of the first, time of the end)}."""
     marks = defaultdict(dict)
     for text_line in Path(file_path).read_text(encoding="utf-8").splitlines():
         if text_line.startswith("marca: "):
@@ -466,12 +473,13 @@ def read_internal(file_path: str, stages: tuple[str, str]) -> dict[str, Any]:
 
 
 def read_internal_arrow(file_path: str) -> dict[Any, Any]:
-    """las flechas de blindtext: {n: (hora de la tecla, hora del arranque de la fila nueva)}.
+    """The arrows of blindtext: {n: (time of the key, start time of the new row)}.
 
-    La marca `tecla_llegada` de cada flecha queda en la causa del objeto que tenía el foco, y la
-    causa siguiente es la fila nueva: su `primer_cuadro_audible` es el arranque que se mide. Las
-    causas viejas también llevan una marca de tecla (la que las cortó), así que se empareja por la
-    primera causa que se crea después de la tecla, no por la causa de la marca.
+    The `tecla_llegada` mark of each arrow is in the cause of the object that had the focus, and the
+    next cause is the new row: its `primer_cuadro_audible` is the start that is measured. The old
+    causes also have a mark of a key (the one that cut them), so the pair is the first cause made
+    after the key, and not the cause of the mark.
+
     """
     marks = defaultdict(dict)
     for text_line in Path(file_path).read_text(encoding="utf-8").splitlines():
@@ -494,7 +502,7 @@ def read_internal_arrow(file_path: str) -> dict[Any, Any]:
 
 
 def internal_of_scenario(file_path: str, scenario: str) -> dict[str, Any] | None:
-    """las causas internas emparejables con el evento externo del escenario, si las hay."""
+    """The internal causes that can be paired with the external event of the scenario, if any."""
     if scenario == "flecha":
         return read_internal_arrow(file_path)
     stages = STAGES_INTERNAL.get(scenario)
@@ -502,7 +510,7 @@ def internal_of_scenario(file_path: str, scenario: str) -> dict[str, Any] | None
 
 
 def estimate_offset(external_items: list[Any], inner: list[Any]) -> tuple[Any, int]:
-    """Desfase `externo - interno` por votación en cubos de 2 ms; devuelve (desfase, votos)."""
+    """Offset `external - internal` by a vote in buckets of 2 ms. Gives back (offset, votes)."""
     votes = defaultdict(list)
     for e in external_items:
         for i in inner:
@@ -514,14 +522,19 @@ def estimate_offset(external_items: list[Any], inner: list[Any]) -> tuple[Any, i
 
 
 def compare_with_internal(
-    quantified: list[Any], internal: dict[str, Any], audio_previous_expected: bool = False
+    quantified: list[Any],
+    internal: dict[str, Any],
+    audio_previous_expected: bool = False,
+    everything: list[Any] | None = None,
 ) -> tuple[Any, Any, Any, Any] | None:
-    """Empareja eventos externos con causas internas; devuelve las diferencias de latencia y de
-    instante."""
+    """Pairs external events with internal causes. Gives back the differences of latency and of
+    time. The clocks are aligned with every event, and the differences are only of the measured
+    ones."""
     if not quantified or not internal:
         return None
     time_difference, votes = estimate_offset(
-        [e["ns"] for e, _, _ in quantified], [i[0] for i in internal.values()]
+        [e["ns"] for e in everything or [e for e, _, _ in quantified]],
+        [i[0] for i in internal.values()],
     )
     per_time = sorted(internal.values())
     dif_event, dif_latency = [], []
@@ -551,8 +564,9 @@ def analyze_one_series(
         comparison = None
         if internal_path.exists():
             comparison = compare_with_internal(
-                measure_first(events, blocks),
+                quantified,
                 read_internal(str(internal_path), STAGES_INTERNAL["foco"]),
+                everything=events,
             )
         return quantified, objects, summary, len(events), comparison
     every_key = read_keys(f"{name_prefix}.teclas", scenario)
@@ -569,7 +583,12 @@ def analyze_one_series(
             )
         else:
             quantified = measure_cutoff(keycaps, blocks, focuses)
-    elif scenario in ("eco", "flecha") and setting and pcm_path.exists():
+    elif scenario in ("eco", "flecha") and setting:
+        # another method would give figures that nobody compared with the voice that was asked for
+        if not pcm_path.exists():
+            raise SystemExit(
+                f"error: {pcm_path} is missing, and without the audio there is no correlation"
+            )
         # On an arrow the template is the phrase the reader announced, if the journal has it: the
         # first arrow says the ancestor before the row, and measuring only the row delays it.
         phrases = None
@@ -598,7 +617,7 @@ def analyze_one_series(
 
 @dataclass
 class Group:
-    """Lo que se midió de un lector: sus latencias, y lo que quedó afuera."""
+    """What was measured of a reader: its latencies, and what was left out."""
 
     latencies: list[int] = field(default_factory=list)
     per_object: dict[str, list[int]] = field(default_factory=lambda: defaultdict(list))
@@ -610,7 +629,7 @@ class Group:
 
 @dataclass(frozen=True)
 class Options:
-    """Lo que se pide de todas las series."""
+    """What is asked of every series."""
 
     scenario: str
     greatest: int
@@ -641,7 +660,7 @@ def analyze_group(
         if options.prints:
             print(
                 line_summary(f"  {Path(name_prefix).name}", lat)
-                + f" (eventos {len(quantified)}, de todos {total}; {summary})"
+                + f" (eventos {len(quantified)}, of all {total}; {summary})"
             )
         group.latencies += lat
         if options.scenario == "foco":
@@ -654,7 +673,7 @@ def analyze_group(
     return group
 
 
-# ETIQUETA=VOZ[:PLANTILLA_MS]; the default template depends on the scenario.
+# LABEL=VOICE[:TEMPLATE_MS]; the default template depends on the scenario.
 def read_correlation(text: str) -> tuple[str, dict[str, Any]]:
     accessible_label, _, remainder = text.partition("=")
     voice, _, template = remainder.partition(":")
@@ -664,7 +683,7 @@ def read_correlation(text: str) -> tuple[str, dict[str, Any]]:
     }
 
 
-# ETIQUETA=SERIE[,SERIE...]
+# LABEL=SERIES[,SERIES...]
 def read_group(text: str) -> tuple[str, list[str]]:
     accessible_label, _, listing = text.partition("=")
     return accessible_label, listing.split(",")
@@ -672,7 +691,7 @@ def read_group(text: str) -> tuple[str, list[str]]:
 
 def parse_arguments(call_arguments: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("groups", nargs="*", type=read_group, metavar="ETIQUETA=SERIES")
+    parser.add_argument("groups", nargs="*", type=read_group, metavar="LABEL=SERIES")
     parser.add_argument("--escenario", default="foco", dest="scenario")
     parser.add_argument("--maximo", type=int, default=60, dest="greatest")
     parser.add_argument("--calibracion-ms", type=float, dest="calibration_ms")
@@ -684,7 +703,7 @@ def parse_arguments(call_arguments: list[str]) -> argparse.Namespace:
     return parser.parse_intermixed_args(call_arguments)
 
 
-# La mediana de externa menos interna en las series de blindtext, si hay alguna.
+# The median of external minus internal in the series of blindtext, if there are any.
 def measure_calibration(
     groups: list[tuple[str, list[str]]], options: Options, settings: dict[str, Any]
 ) -> int | None:
@@ -699,34 +718,34 @@ def measure_calibration(
     return sorted(differences)[len(differences) // 2] if differences else None
 
 
-# Imprime el agregado de un lector, con la calibración y con lo que quedó afuera.
+# Prints the total of a reader, with the calibration and with what was left out.
 def print_group(group: Group, scenario: str, calibration: float | None) -> None:
-    print(line_summary("  agregado", group.latencies))
+    print(line_summary("  total", group.latencies))
     if calibration is not None:
         corrected = [x - calibration for x in group.latencies]
-        print(line_summary("  agregado corregido (menos la calibración)", corrected))
+        print(line_summary("  corrected total (minus the calibration)", corrected))
     if scenario == "corte":
         print(
-            f"  sin voz sonando en la tecla (descartados): {group.prior_items}; "
-            f"sin silencio después de la tecla: {group.without_audio}"
+            f"  no voice sounding at the key (left out): {group.prior_items}; "
+            f"no silence after the key: {group.without_audio}"
         )
     else:
         print(
-            f"  con audio en curso al llegar el evento (descartados): {group.prior_items}; "
-            f"sin audio después del evento: {group.without_audio}"
+            f"  with audio sounding when the event came (left out): {group.prior_items}; "
+            f"no audio after the event: {group.without_audio}"
         )
     for accessible_object, data in sorted(group.per_object.items()):
         print(line_summary(f"    {accessible_object}", data))
         if calibration is not None:
             corrected = [x - calibration for x in data]
-            print(line_summary(f"    {accessible_object} corregido", corrected))
+            print(line_summary(f"    {accessible_object} corrected", corrected))
     if group.latency_differences:
-        print("  validación con las marcas internas de blindtext (externa menos interna):")
-        print("  " + line_summary("  diferencia del instante del evento", group.event_differences))
-        print("  " + line_summary("  diferencia de la latencia", group.latency_differences))
+        print("  check with the internal marks of blindtext (external minus internal):")
+        print("  " + line_summary("  difference of the time of the event", group.event_differences))
+        print("  " + line_summary("  difference of the latency", group.latency_differences))
 
 
-# Las flechas de blindtext por sus marcas internas, porque el arranque no deja silencio externo.
+# The arrows of blindtext by its internal marks, because their start leaves no external silence.
 def internal_arrows(label: str, prefixes: list[str], options: Options) -> dict[str, Any]:
     latencies, silent = [], 0
     for name_prefix in prefixes:
@@ -734,9 +753,9 @@ def internal_arrows(label: str, prefixes: list[str], options: Options) -> dict[s
         latencies += measured
         silent += missing
     if options.prints:
-        print(f"== {label} (marcas internas: el arranque no deja silencio externo)")
-        print(line_summary("  agregado", latencies))
-        print(f"  sin audio después de la tecla: {silent}")
+        print(f"== {label} (internal marks: the start leaves no external silence)")
+        print(line_summary("  total", latencies))
+        print(f"  no audio after the key: {silent}")
     return data_json(latencies, 0, silent, None) | {"fuente": "marcas_internas"}
 
 
@@ -749,7 +768,7 @@ def main(call_arguments: list[str]) -> int:
     else:
         calibration = measure_calibration(args.groups, options, settings)
     if options.prints and calibration is not None:
-        print(f"calibración de la vía de observación: {calibration / 1e6:.2f} ms")
+        print(f"calibration of the path of the observation: {calibration / 1e6:.2f} ms")
     subjects = {}
     for label, prefixes in args.groups:
         group = analyze_group(label, prefixes, options, settings.get(label))
@@ -774,8 +793,8 @@ def main(call_arguments: list[str]) -> int:
 def data_json(
     latencies: list[Any], discarded_items: int, without_audio: int, calibration: float | None
 ) -> dict[str, Any]:
-    """los percentiles crudos y, si hay calibración, los corregidos que restan la vía de
-    observación."""
+    """The raw percentiles and, with a calibration, the corrected ones, which take away the path of
+    the observation."""
     if not latencies:
         return {"n": 0, "descartados": discarded_items, "sin_audio": without_audio}
     ms = [x / 1e6 for x in latencies]

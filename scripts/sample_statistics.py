@@ -1,14 +1,17 @@
-"""Estadísticas discretas compartidas por validadores de medición."""
+"""Discrete statistics that the checks of the measurements share."""
 
 from __future__ import annotations
 
 import math
+from typing import TypeVar
+
+Number = TypeVar("Number", int, float)
 
 
-def percentile_range_nearest(data: list[int], percentage: int) -> int:
-    """Percentil nearest-rank: rango ceil(n*p/100), indexado desde uno."""
+def percentile_range_nearest(data: list[Number], percentage: int) -> Number:
+    """Nearest-rank percentile: rank ceil(n*p/100), counted from one."""
     if not data or not 0 < percentage <= 100:
-        raise ValueError("muestras o percentil inválidos")
+        raise ValueError("invalid samples or percentile")
     in_order = sorted(data)
     item_index = math.ceil(percentage * len(in_order) / 100) - 1
     return in_order[item_index]
@@ -16,7 +19,7 @@ def percentile_range_nearest(data: list[int], percentage: int) -> int:
 
 def summary_integers(data: list[int]) -> dict[str, int | float]:
     if not data:
-        raise ValueError("faltan muestras")
+        raise ValueError("there are no samples")
     return {
         "muestras": len(data),
         "min_ns": min(data),

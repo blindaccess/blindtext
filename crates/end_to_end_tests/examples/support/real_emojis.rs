@@ -123,8 +123,8 @@ fn emit_record(output_result: &mut impl Write, registration: &RecordEmoji) -> Ou
 fn decode_sequence(points: &str) -> Outcome<String> {
     let mut sequence_chain = String::new();
     for point in points.split_whitespace() {
-        let input_value = u32::from_str_radix(point, 16)?;
-        let character = char::from_u32(input_value)
+        let number = u32::from_str_radix(point, 16)?;
+        let character = char::from_u32(number)
             .ok_or_else(|| io::Error::other("punto de código Unicode inválido"))?;
         sequence_chain.push(character);
     }
@@ -144,7 +144,7 @@ fn codes_hex(points: &str) -> Outcome<String> {
     }
     Ok(input_values
         .iter()
-        .map(|input_value| format!("{input_value:04X}"))
+        .map(|number| format!("{number:04X}"))
         .collect::<Vec<_>>()
         .join(" "))
 }

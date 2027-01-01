@@ -59,7 +59,7 @@ pub enum ErrorReinjection {
     /// This transport only supports `EV_KEY`, `SYN_REPORT`, `MSC_SCAN` and LED/REP control.
     EventNoAdmitted { value_type: u16, source_code: u16 },
     /// Code, value or keypress sequence outside the contract.
-    KeyInvalidates { source_code: u16, input_value: i32 },
+    KeyInvalidates { source_code: u16, value: i32 },
     /// Permanent error or end of evdev.
     Reading(ErrorReadingInput),
     /// The output rejected a key that was already classified.

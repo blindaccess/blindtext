@@ -3,7 +3,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-case=$(mktemp -d "${TMPDIR:-/tmp}/pruebas-instalar-daniela.XXXXXXXX")
+case=$(mktemp -d "${TMPDIR:-/tmp}/tests-install-daniela.XXXXXXXX")
 trap 'rm -rf -- "$case"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -12,8 +12,8 @@ mkdir "$case/bin" "$case/lib"
 cp -- "$root/scripts/lib/publish_directory.py" "$case/lib/"
 
 fail_operation() {
-  printf 'Fallo: %s\n' "$1" >&2
-  cat "$case/salida" >&2
+  printf 'Failure: %s\n' "$1" >&2
+  cat "$case/output" >&2
   exit 1
 }
 
@@ -41,9 +41,9 @@ case "$*" in
   "${options[*]} 6 $base/es_AR-daniela-high.onnx")
     printf 'modelo\n' >> "$CALLS_CURL"
     case "$MODE_CURL" in
-      truncado) printf 'model' ;;
-      excedido) printf 'modelo extra' ;;
-      agotado)
+      truncated) printf 'model' ;;
+      exceeded) printf 'model extra' ;;
+      timed_out)
         printf 'modelo'
         exit 28
         ;;
@@ -53,8 +53,8 @@ case "$*" in
   "${options[*]} 18 $base/es_AR-daniela-high.onnx.json")
     printf 'configuración\n' >> "$CALLS_CURL"
     case "$MODE_CURL" in
-      suma) printf '{"voz":"damiela"}\n' ;;
-      concurrencia)
+      sum) printf '{"voz":"damiela"}\n' ;;
+      concurrency)
         mkdir -- "$DESTINATION_TEST"
         printf '{"voz":"daniela"}\n'
         ;;
@@ -62,97 +62,97 @@ case "$*" in
     esac
     ;;
   *)
-    printf 'Argumentos de descarga inesperados: %s\n' "$*" >&2
+    printf 'Unexpected arguments of the download: %s\n' "$*" >&2
     exit 1
     ;;
 esac
 CURL
 chmod 700 "$case/bin/curl"
 export PATH="$case/bin:$PATH"
-export CALLS_CURL="$case/llamadas"
+export CALLS_CURL="$case/calls"
 voice=es_AR-daniela-high
 
 prepare_case() {
   export MODE_CURL="$1"
-  export XDG_DATA_HOME="$case/datos $1"
+  export XDG_DATA_HOME="$case/data $1"
   export DESTINATION_TEST="$XDG_DATA_HOME/blindtext/voces/$voice"
   : > "$CALLS_CURL"
-  : > "$case/salida"
+  : > "$case/output"
 }
 
 execute() {
-  bash "$case/instalar.sh" > "$case/salida" 2>&1
+  bash "$case/instalar.sh" > "$case/output" 2>&1
 }
 
 check_files() {
-  cmp "$case/modelo" "$DESTINATION_TEST/$voice.onnx" || fail_operation 'El modelo cambió.'
-  cmp "$case/configuracion" "$DESTINATION_TEST/$voice.onnx.json" \
-    || fail_operation 'La configuración cambió.'
+  cmp "$case/model" "$DESTINATION_TEST/$voice.onnx" || fail_operation 'The model changed.'
+  cmp "$case/configuration" "$DESTINATION_TEST/$voice.onnx.json" \
+    || fail_operation 'The configuration changed.'
 }
 
 check_cleanup() {
   local folder
   for folder in "${DESTINATION_TEST%/*}/.$voice."*; do
-    [ ! -e "$folder" ] || fail_operation "Quedó el directorio temporal $folder."
+    [ ! -e "$folder" ] || fail_operation "The temporary folder $folder was left."
   done
 }
 
-printf 'modelo' > "$case/modelo"
-printf '{"voz":"daniela"}\n' > "$case/configuracion"
+printf 'modelo' > "$case/model"
+printf '{"voz":"daniela"}\n' > "$case/configuration"
 
-prepare_case correcto
-execute || fail_operation 'El caso correcto debía instalar los dos archivos.'
+prepare_case correct
+execute || fail_operation 'The correct case had to install both files.'
 check_files
 check_cleanup
 : > "$CALLS_CURL"
 if execute; then
-  fail_operation 'Una segunda instalación debía rechazar el destino existente.'
+  fail_operation 'A second installation had to refuse the destination that exists.'
 fi
-[ ! -s "$CALLS_CURL" ] || fail_operation 'La segunda instalación intentó descargar.'
+[ ! -s "$CALLS_CURL" ] || fail_operation 'The second installation tried to download.'
 check_files
 
 test_download_failed() {
   local operation_mode="$1" correspondence="$2" quantity="$3"
   prepare_case "$operation_mode"
   if execute; then
-    fail_operation "El caso $operation_mode debía fallar."
+    fail_operation "The case $operation_mode had to fail."
   fi
-  grep -Fq "$correspondence" "$case/salida" || fail_operation "Error inesperado en $operation_mode."
+  grep -Fq "$correspondence" "$case/output" || fail_operation "Unexpected error in $operation_mode."
   [ "$(wc -l < "$CALLS_CURL")" -eq "$quantity" ] \
-    || fail_operation "Cantidad de descargas inesperada en $operation_mode."
-  [ ! -e "$DESTINATION_TEST" ] || fail_operation "Se publicó un destino en $operation_mode."
+    || fail_operation "Unexpected number of downloads in $operation_mode."
+  [ ! -e "$DESTINATION_TEST" ] || fail_operation "A destination was published in $operation_mode."
   check_cleanup
 }
 
-test_download_failed truncado "Tamaño incorrecto de $voice.onnx." 1
-test_download_failed excedido "Tamaño incorrecto de $voice.onnx." 1
-test_download_failed agotado "Falló la descarga de $voice.onnx" 1
-test_download_failed suma "SHA-256 incorrecto de $voice.onnx.json." 2
+test_download_failed truncated "Tamaño incorrecto de $voice.onnx." 1
+test_download_failed exceeded "Tamaño incorrecto de $voice.onnx." 1
+test_download_failed timed_out "Falló la descarga de $voice.onnx" 1
+test_download_failed sum "SHA-256 incorrecto de $voice.onnx.json." 2
 
-prepare_case enlace
+prepare_case link
 mkdir -p -- "${DESTINATION_TEST%/*}"
-ln -s -- "$case/ausente" "$DESTINATION_TEST"
+ln -s -- "$case/missing" "$DESTINATION_TEST"
 if execute; then
-  fail_operation 'El instalador debía preservar el enlace existente.'
+  fail_operation 'The installer had to keep the link that exists.'
 fi
-[ ! -s "$CALLS_CURL" ] || fail_operation 'El instalador intentó descargar ante un enlace previo.'
-[ "$(readlink "$DESTINATION_TEST")" = "$case/ausente" ] || fail_operation 'El enlace cambió.'
+[ ! -s "$CALLS_CURL" ] || fail_operation 'The installer tried to download with a previous link there.'
+[ "$(readlink "$DESTINATION_TEST")" = "$case/missing" ] || fail_operation 'The link changed.'
 
-prepare_case concurrencia
+prepare_case concurrency
 if execute; then
-  fail_operation 'El instalador debía preservar el directorio creado durante la descarga.'
+  fail_operation 'The installer had to keep the folder created during the download.'
 fi
-grep -Fq 'ya existe el destino' "$case/salida" || fail_operation 'Conflicto inesperado.'
-[ -d "$DESTINATION_TEST" ] || fail_operation 'El directorio previo se perdió.'
-[ -z "$(ls -A -- "$DESTINATION_TEST")" ] || fail_operation 'El directorio previo recibió archivos.'
+grep -Fq 'ya existe el destino' "$case/output" || fail_operation 'Unexpected conflict.'
+[ -d "$DESTINATION_TEST" ] || fail_operation 'The previous folder was lost.'
+[ -z "$(ls -A -- "$DESTINATION_TEST")" ] || fail_operation 'The previous folder received files.'
 check_cleanup
 
-prepare_case ruta_relativa
-export HOME="$case/casa con espacios"
-export XDG_DATA_HOME=relativa
+prepare_case relative_path
+export HOME="$case/home with spaces"
+export XDG_DATA_HOME=relative
 export DESTINATION_TEST="$HOME/.local/share/blindtext/voces/$voice"
-execute || fail_operation 'La ruta relativa debía usar el directorio de datos habitual.'
+execute || fail_operation 'The relative path had to use the usual data folder.'
 check_files
 check_cleanup
 
-printf 'Correcto. Instalación, límites, integridad, limpieza y destino existente.\n'
+printf 'Passed: installation, limits, integrity, cleanup and existing destination.\n'

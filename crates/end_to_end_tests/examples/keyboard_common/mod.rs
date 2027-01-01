@@ -24,19 +24,19 @@ pub fn validate_session_private() -> Result<PathBuf, Box<dyn Error>> {
     }
     let runtime =
         std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| failure("teclado.runtime_ausente"))?;
-    let file_path = PathBuf::from(runtime);
-    let is_runtime = file_path
+    let runtime_folder = PathBuf::from(runtime);
+    let is_runtime = runtime_folder
         .file_name()
         .is_some_and(|object_name| object_name == "runtime");
-    let parent_valid = file_path
+    let parent_valid = runtime_folder
         .parent()
         .and_then(std::path::Path::file_name)
         .and_then(|object_name| object_name.to_str())
         .is_some_and(|object_name| object_name.starts_with("blindtext-sesion-monitor-teclado."));
-    if !is_runtime || !parent_valid || !file_path.is_dir() {
+    if !is_runtime || !parent_valid || !runtime_folder.is_dir() {
         return Err(failure("teclado.runtime_no_privado").into());
     }
-    Ok(file_path)
+    Ok(runtime_folder)
 }
 
 pub fn failure(source_code: &'static str) -> std::io::Error {

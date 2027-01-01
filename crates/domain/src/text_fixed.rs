@@ -114,24 +114,23 @@ impl<const N: usize> Default for TextFixed<N> {
 }
 
 impl<const N: usize> fmt::Write for TextFixed<N> {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
         if self.closed {
             return Ok(());
         }
         let free = N.saturating_sub(self.length);
-        if spoken_text.len() <= free {
-            self.bytes[self.length..self.length + spoken_text.len()]
-                .copy_from_slice(spoken_text.as_bytes());
-            self.length += spoken_text.len();
+        if text.len() <= free {
+            self.bytes[self.length..self.length + text.len()].copy_from_slice(text.as_bytes());
+            self.length += text.len();
             return Ok(());
         }
         // Does not fit whole: it copies the longest prefix that ends at a character boundary
-        let mut end_point = free.min(spoken_text.len());
-        while !spoken_text.is_char_boundary(end_point) {
+        let mut end_point = free.min(text.len());
+        while !text.is_char_boundary(end_point) {
             end_point -= 1;
         }
         self.bytes[self.length..self.length + end_point]
-            .copy_from_slice(&spoken_text.as_bytes()[..end_point]);
+            .copy_from_slice(&text.as_bytes()[..end_point]);
         self.length += end_point;
         self.trimmed = true;
         self.closed = true;
@@ -197,20 +196,20 @@ mod test_suite {
 
     #[test]
     fn writes_text_that_exactly_fits() {
-        let mut spoken_text = TextFixed::<4>::new();
-        spoken_text.write_str("año").unwrap();
-        assert_eq!(spoken_text.as_str(), "año");
-        assert_eq!(spoken_text.len(), 4);
-        assert!(!spoken_text.trimmed());
-        assert!(!spoken_text.is_empty());
+        let mut text = TextFixed::<4>::new();
+        text.write_str("año").unwrap();
+        assert_eq!(text.as_str(), "año");
+        assert_eq!(text.len(), 4);
+        assert!(!text.trimmed());
+        assert!(!text.is_empty());
     }
 
     #[test]
     fn copies_through_last_fitting_multibyte_character() {
-        let mut spoken_text = TextFixed::<3>::new();
-        spoken_text.write_str("año").unwrap();
-        assert_eq!(spoken_text.as_str(), "añ");
-        assert!(spoken_text.trimmed());
+        let mut text = TextFixed::<3>::new();
+        text.write_str("año").unwrap();
+        assert_eq!(text.as_str(), "añ");
+        assert!(text.trimmed());
         // A two-byte character does not fit in the two bytes left
         let mut precise = TextFixed::<3>::new();
         precise.write_str("aé").unwrap();
@@ -220,25 +219,25 @@ mod test_suite {
 
     #[test]
     fn marks_trim_even_when_nothing_fits() {
-        let mut spoken_text = TextFixed::<1>::new();
-        spoken_text.write_str("ñ").unwrap();
-        assert_eq!(spoken_text.as_str(), "");
-        assert!(spoken_text.is_empty());
-        assert!(spoken_text.trimmed());
+        let mut text = TextFixed::<1>::new();
+        text.write_str("ñ").unwrap();
+        assert_eq!(text.as_str(), "");
+        assert!(text.is_empty());
+        assert!(text.trimmed());
     }
 
     #[test]
     fn multiple_writes_and_clear_reset_marker() {
-        let mut spoken_text = TextFixed::<6>::new();
-        spoken_text.write_str("ab").unwrap();
-        spoken_text.write_str("cde").unwrap();
-        spoken_text.write_str("fg").unwrap();
-        assert_eq!(spoken_text.as_str(), "abcdef");
-        assert!(spoken_text.trimmed());
-        spoken_text.clear();
-        assert!(spoken_text.is_empty());
-        assert!(!spoken_text.trimmed());
-        spoken_text.write_str("ok").unwrap();
-        assert_eq!(spoken_text.as_str(), "ok");
+        let mut text = TextFixed::<6>::new();
+        text.write_str("ab").unwrap();
+        text.write_str("cde").unwrap();
+        text.write_str("fg").unwrap();
+        assert_eq!(text.as_str(), "abcdef");
+        assert!(text.trimmed());
+        text.clear();
+        assert!(text.is_empty());
+        assert!(!text.trimmed());
+        text.write_str("ok").unwrap();
+        assert_eq!(text.as_str(), "ok");
     }
 }

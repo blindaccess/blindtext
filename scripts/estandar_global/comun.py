@@ -1,4 +1,8 @@
-"""Alcance, detector y formato del trinquete; no compila ni descarga herramientas."""
+"""Scope, detector and format of the ratchet. It builds and downloads no tools.
+
+The keys of the frozen list, which the detector and the JSON report share, are data and stay as
+they are.
+"""
 
 import hashlib
 import io
@@ -10,9 +14,9 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
-PROTOCOLO = 1
-LISTA = Path("docs/estandar/congelado.json")
-REGLAS = {
+PROTOCOL = 1
+FROZEN = Path("docs/estandar/congelado.json")
+LIMITS = {
     "lineas_archivo": 400,
     "lineas_funcion": 50,
     "metodos_publicos": 10,
@@ -22,222 +26,226 @@ REGLAS = {
     "duplicacion": 1,
     "glosario": 0,
 }
-EXCLUIR = ("crates/infrastructure_atspi/src/generated/",)
+EXCLUDED = ("crates/infrastructure_atspi/src/generated/",)
 # Code that only tests, and the catalog of texts, have no limit of length.
-PRUEBAS = re.compile(r"crates/\w+_tests/|/(tests|benches)/|/tests_\w+\.rs$|_tests\.rs$")
-CATALOGO = "crates/messages/"
-GLOSARIO = ("Manager", "Helper", "Service", "Controller", "Utils")
-CONFIGURACION = {
-    "excluir": list(EXCLUIR),
-    "glosario": list(GLOSARIO),
+TEST_CODE = re.compile(r"crates/\w+_tests/|/(tests|benches)/|/tests_\w+\.rs$|_tests\.rs$")
+CATALOG = "crates/messages/"
+GLOSSARY = ("Manager", "Helper", "Service", "Controller", "Utils")
+CONFIGURATION = {
+    "excluir": list(EXCLUDED),
+    "glosario": list(GLOSSARY),
     "duplicacion_tokens_minimos": 80,
     "version_medidas": 1,
 }
 
 
-class Salteada(Exception):
-    """Falta un recurso necesario para ejecutar la compuerta."""
+class Skipped(Exception):
+    """Something that the check needs is missing."""
 
 
-def git(raiz: Path, *argumentos: str) -> bytes:
-    proceso = subprocess.run(
-        ["git", "-C", str(raiz), *argumentos], capture_output=True, check=False
-    )
-    if proceso.returncode:
-        raise ValueError(proceso.stderr.decode(errors="replace").strip())
-    return proceso.stdout
+def git(root: Path, *arguments: str) -> bytes:
+    process = subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, check=False)
+    if process.returncode:
+        raise ValueError(process.stderr.decode(errors="replace").strip())
+    return process.stdout
 
 
-def raiz_repositorio() -> Path:
+def repository_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def seleccionar(ruta: str) -> bool:
+def is_measured(path: str) -> bool:
     return (
-        ruta.endswith(".rs")
-        and (ruta.startswith(("crates/", "scripts/estandar_global/detector/src/")))
-        and not ruta.startswith(EXCLUIR)
+        path.endswith(".rs")
+        and (path.startswith(("crates/", "scripts/estandar_global/detector/src/")))
+        and not path.startswith(EXCLUDED)
     )
 
 
-def fuente(ruta: str, codigo: str) -> dict[str, Any]:
+def source(path: str, code: str) -> dict[str, Any]:
     return {
-        "file_path": ruta,
-        "codigo": codigo,
-        "productivo": not (PRUEBAS.search(ruta) or ruta.startswith(CATALOGO)),
-        "glosario": list(GLOSARIO),
+        "file_path": path,
+        "code": code,
+        "is_productive": not (TEST_CODE.search(path) or path.startswith(CATALOG)),
+        "glosario": list(GLOSSARY),
     }
 
 
-def fuentes_head(raiz: Path) -> list[Any]:
-    contenido = git(raiz, "archive", "--format=tar", "HEAD")
-    with tarfile.open(fileobj=io.BytesIO(contenido)) as archivo:
+def head_sources(root: Path) -> list[Any]:
+    content = git(root, "archive", "--format=tar", "HEAD")
+    with tarfile.open(fileobj=io.BytesIO(content)) as file:
         return [
-            fuente(item.name, archivo.extractfile(item).read().decode("utf-8"))
-            for item in archivo.getmembers()
-            if item.isfile() and seleccionar(item.name)
+            source(item.name, file.extractfile(item).read().decode("utf-8"))
+            for item in file.getmembers()
+            if item.isfile() and is_measured(item.name)
         ]
 
 
-def fuentes_actuales(raiz: Path) -> list[Any]:
-    rutas = git(raiz, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    resultado = []
-    for ruta in sorted(set(rutas.decode().split("\0"))):
-        archivo = raiz / ruta
-        if seleccionar(ruta) and archivo.is_file():
-            resultado.append(fuente(ruta, archivo.read_text(encoding="utf-8")))
-    return resultado
+def current_sources(root: Path) -> list[Any]:
+    paths = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    result = []
+    for path in sorted(set(paths.decode().split("\0"))):
+        file = root / path
+        if is_measured(path) and file.is_file():
+            result.append(source(path, file.read_text(encoding="utf-8")))
+    return result
 
 
-def binario(raiz: Path) -> Path:
-    target = Path(os.environ.get("CARGO_TARGET_DIR", str(raiz / "target")))
+def detector_path(root: Path) -> Path:
+    target = Path(os.environ.get("CARGO_TARGET_DIR", str(root / "target")))
     if not target.is_absolute():
-        target = raiz / target
+        target = root / target
     return target / "estandar-global/debug/estandar-global-detector"
 
 
-def analizar(raiz: Path, fuentes: list[dict[str, Any]]) -> dict[str, Any]:
-    ejecutable = binario(raiz)
-    if not ejecutable.is_file():
-        raise Salteada(f"Falta {ejecutable}; compilar el detector con el comando documentado")
-    proceso = subprocess.run(
-        [str(ejecutable)], input=json.dumps(fuentes), text=True, capture_output=True, check=False
+def analyze(root: Path, sources: list[dict[str, Any]]) -> dict[str, Any]:
+    program = detector_path(root)
+    if not program.is_file():
+        raise Skipped(f"Missing: {program}. Build the detector with the documented command")
+    process = subprocess.run(
+        [str(program)], input=json.dumps(sources), text=True, capture_output=True, check=False
     )
-    if proceso.returncode:
-        raise ValueError(proceso.stderr.strip() or "El detector AST falló")
-    resultado = json.loads(proceso.stdout)
-    if resultado.get("protocolo") != PROTOCOLO:
-        raise ValueError("Versión de detector incompatible; reconstruir con --locked")
-    hallazgos = resultado["hallazgos"] + duplicaciones(resultado["funciones"])
-    return {clave(item): item for item in hallazgos}
+    if process.returncode:
+        raise ValueError(process.stderr.strip() or "The detector failed")
+    result = json.loads(process.stdout)
+    if result.get("protocolo") != PROTOCOL:
+        raise ValueError("The detector is of another version. Build it again with --locked")
+    findings = result["hallazgos"] + duplications(result["funciones"])
+    return {identity_of(item): item for item in findings}
 
 
-def duplicaciones(funciones: list[Any]) -> list[Any]:
-    grupos = {}
-    for funcion in funciones:
-        cuerpo = funcion["cuerpo"]
-        if funcion["tokens"] >= CONFIGURACION["duplicacion_tokens_minimos"]:
-            huella = hashlib.sha256(cuerpo.encode()).hexdigest()
-            grupos.setdefault(huella, []).append(funcion)
-    resultado = []
-    for huella, grupo in sorted(grupos.items()):
-        if len(grupo) > 1:
-            for funcion in grupo:
-                resultado.append(
+def duplications(functions: list[Any]) -> list[Any]:
+    groups = {}
+    for function in functions:
+        body = function["body"]
+        if function["tokens"] >= CONFIGURATION["duplicacion_tokens_minimos"]:
+            digest = hashlib.sha256(body.encode()).hexdigest()
+            groups.setdefault(digest, []).append(function)
+    result = []
+    for digest, group in sorted(groups.items()):
+        if len(group) > 1:
+            for function in group:
+                result.append(
                     {
                         "regla": "duplicacion",
-                        "archivo": funcion["archivo"],
-                        "sujeto": funcion["sujeto"] + ":" + huella,
-                        "medida": len(grupo),
+                        "archivo": function["archivo"],
+                        "sujeto": function["sujeto"] + ":" + digest,
+                        "medida": len(group),
                         "tope": 1,
-                        "linea": funcion["linea"],
+                        "linea": function["linea"],
                     }
                 )
-    return resultado
+    return result
 
 
-def clave(item: dict[Any, Any]) -> str:
+def identity_of(item: dict[Any, Any]) -> str:
     return json.dumps([item["regla"], item["archivo"], item["sujeto"]], ensure_ascii=False)
 
 
-def cargar(raiz: Path) -> dict[str, Any]:
-    archivo = raiz / LISTA
-    if not archivo.is_file():
-        raise Salteada(f"Falta {LISTA}; congelar explícitamente la deuda de HEAD primero")
-    contenido = json.loads(archivo.read_text())
-    if contenido.get("protocolo") != PROTOCOLO or contenido.get("reglas") != REGLAS:
+def load(root: Path) -> dict[str, Any]:
+    file = root / FROZEN
+    if not file.is_file():
+        raise Skipped(f"Missing: {FROZEN}. Freeze the debt of HEAD first")
+    content = json.loads(file.read_text())
+    if content.get("protocolo") != PROTOCOL or content.get("reglas") != LIMITS:
         raise ValueError(
-            "La lista tiene versión o topes incompatibles; requiere decisión explícita"
+            "The list has another version or other limits, which needs an explicit decision"
         )
-    if contenido.get("configuracion") != CONFIGURACION:
-        raise ValueError("Cambió el alcance/glosario de la lista; requiere decisión explícita")
-    entradas = contenido["entradas"]
-    if len({clave(item) for item in entradas}) != len(entradas):
-        raise ValueError("La lista congelada contiene identidades repetidas")
-    for item in entradas:
-        if item["regla"] not in REGLAS or item["medida"] <= REGLAS[item["regla"]]:
-            raise ValueError("Entrada inválida en la lista congelada")
+    if content.get("configuracion") != CONFIGURATION:
+        raise ValueError(
+            "The scope or the glossary of the list changed, which needs an explicit decision"
+        )
+    entries = content["entradas"]
+    if len({identity_of(item) for item in entries}) != len(entries):
+        raise ValueError("The frozen list has repeated identities")
+    for item in entries:
+        if item["regla"] not in LIMITS or item["medida"] <= LIMITS[item["regla"]]:
+            raise ValueError("Wrong entry in the frozen list")
         if item.get("excepcion"):
-            validar_excepcion(raiz, item)
-    validar_historial(raiz, contenido)
-    return contenido
+            validate_exception(root, item)
+    validate_history(root, content)
+    return content
 
 
-def validar_excepcion(raiz: Path, item: dict[str, Any]) -> None:
+def validate_exception(root: Path, item: dict[str, Any]) -> None:
     if len(str(item.get("motivo", "")).strip()) < 20:
-        raise ValueError("Excepción sin motivo concreto")
+        raise ValueError("An exception has no specific reason")
     decision = item.get("decision", "")
-    archivo = (raiz / decision).resolve()
-    carpeta = (raiz / "docs/decisiones").resolve()
-    if not decision.startswith("docs/decisiones/") or not archivo.is_relative_to(carpeta):
-        raise ValueError("Excepción sin decisión dentro de docs/decisiones")
-    if not archivo.is_file() or len(archivo.read_text().strip()) < 80:
-        raise ValueError("La decisión de la excepción falta o no explica sus consecuencias")
+    file = (root / decision).resolve()
+    folder = (root / "docs/decisiones").resolve()
+    if not decision.startswith("docs/decisiones/") or not file.is_relative_to(folder):
+        raise ValueError("An exception has no decision inside docs/decisiones")
+    if not file.is_file() or len(file.read_text().strip()) < 80:
+        raise ValueError(
+            "The decision of the exception is missing or does not explain its consequences"
+        )
 
 
-def validar_reduccion(contenido: dict[str, Any], anteriores: dict[str, Any]) -> None:
-    for item in contenido["entradas"]:
-        anterior = anteriores.get(clave(item))
+def validate_reduction(content: dict[str, Any], previous_entries: dict[str, Any]) -> None:
+    for item in content["entradas"]:
+        previous = previous_entries.get(identity_of(item))
         if item.get("excepcion"):
             continue
-        if anterior is None or item["medida"] > anterior["medida"]:
-            raise ValueError("La lista agrega o aumenta deuda sin excepción: " + clave(item))
+        if previous is None or item["medida"] > previous["medida"]:
+            raise ValueError(
+                "The list adds or raises debt without an exception: " + identity_of(item)
+            )
 
 
-def validar_historial(raiz: Path, contenido: dict[str, Any]) -> None:
-    ruta = str(LISTA)
-    existe = git(raiz, "ls-tree", "--name-only", "HEAD", "--", ruta).strip()
-    if existe:
-        anterior = json.loads(git(raiz, "show", "HEAD:" + ruta))
-        if contenido.get("origen_head") != anterior.get("origen_head"):
-            raise ValueError("No se puede cambiar la revisión de congelamiento original")
-        anteriores = {clave(item): item for item in anterior["entradas"]}
+def validate_history(root: Path, content: dict[str, Any]) -> None:
+    path = str(FROZEN)
+    exists = git(root, "ls-tree", "--name-only", "HEAD", "--", path).strip()
+    if exists:
+        previous = json.loads(git(root, "show", "HEAD:" + path))
+        if content.get("origen_head") != previous.get("origen_head"):
+            raise ValueError("The revision where the list was frozen cannot change")
+        previous_entries = {identity_of(item): item for item in previous["entradas"]}
     else:
-        revision = git(raiz, "rev-parse", "HEAD").decode().strip()
-        if contenido.get("origen_head") != revision:
-            raise ValueError("El congelamiento inicial debe corresponder a HEAD actual")
-        anteriores = analizar(raiz, fuentes_head(raiz))
-    validar_reduccion(contenido, anteriores)
+        revision = git(root, "rev-parse", "HEAD").decode().strip()
+        if content.get("origen_head") != revision:
+            raise ValueError("The list has to be frozen at the current HEAD")
+        previous_entries = analyze(root, head_sources(root))
+    validate_reduction(content, previous_entries)
 
 
-def guardar(raiz: Path, contenido: dict[str, Any]) -> None:
-    archivo = raiz / LISTA
-    archivo.parent.mkdir(parents=True, exist_ok=True)
-    temporal = archivo.with_suffix(".json.tmp")
-    temporal.write_text(json.dumps(contenido, ensure_ascii=False, indent=2) + "\n")
-    temporal.replace(archivo)
+def save(root: Path, content: dict[str, Any]) -> None:
+    file = root / FROZEN
+    file.parent.mkdir(parents=True, exist_ok=True)
+    draft = file.with_suffix(".json.tmp")
+    draft.write_text(json.dumps(content, ensure_ascii=False, indent=2) + "\n")
+    draft.replace(file)
 
 
-def comparar(actuales: dict[str, Any], contenido: dict[str, Any], modo: str = "todos") -> list[Any]:
-    congeladas = {clave(item): item for item in contenido["entradas"]}
+def compare(current: dict[str, Any], content: dict[str, Any], mode: str = "todos") -> list[Any]:
+    frozen_entries = {identity_of(item): item for item in content["entradas"]}
 
     def included(entry: str) -> bool:
         rule = entry["regla"]
-        return modo == "todos" or (rule == "duplicacion") == (modo == "duplicacion")
+        return mode == "todos" or (rule == "duplicacion") == (mode == "duplicacion")
 
-    problemas = []
-    for identidad, item in actuales.items():
+    problems = []
+    for identity, item in current.items():
         if not included(item):
             continue
-        anterior = congeladas.get(identidad)
-        if anterior is None:
-            problemas.append(("nuevo", item))
-        elif item["medida"] > anterior["medida"]:
-            problemas.append(("crecio", item))
-    for identidad, item in congeladas.items():
-        if included(item) and identidad not in actuales:
-            problemas.append(("obsoleto", item))
-    return problemas
+        previous = frozen_entries.get(identity)
+        if previous is None:
+            problems.append(("nuevo", item))
+        elif item["medida"] > previous["medida"]:
+            problems.append(("crecio", item))
+    for identity, item in frozen_entries.items():
+        if included(item) and identity not in current:
+            problems.append(("obsoleto", item))
+    return problems
 
 
-def imprimir(resultado: dict[str, Any], estructurado: bool) -> None:
-    if estructurado:
-        print(json.dumps(resultado, ensure_ascii=False))
+def show(result: dict[str, Any], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False))
         return
-    print(f"estándar: {resultado['estado']}; {resultado['detalle']}")
-    for problema in resultado.get("problemas", []):
-        item = problema["hallazgo"]
+    print(f"standard: {result['estado']}; {result['detalle']}")
+    for problem in result.get("problemas", []):
+        item = problem["hallazgo"]
         print(
-            f"{problema['tipo']}: {item['archivo']}:{item.get('linea', 1)}: "
-            f"{item['regla']} {item['sujeto']}; medida {item['medida']}"
+            f"{problem['tipo']}: {item['archivo']}:{item.get('linea', 1)}: "
+            f"{item['regla']} {item['sujeto']}; measure {item['medida']}"
         )

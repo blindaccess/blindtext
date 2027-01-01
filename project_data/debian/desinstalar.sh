@@ -186,7 +186,7 @@ if [ "$had_reader" -eq 0 ]; then
   say "Para encenderlo: Super+Alt+S."
 else
   if orca_active || start_orca; then
-    say "Orca está hablando de nuevo."
+    say "Orca está en marcha de nuevo. Si no lo oís, apretá Alt+F2, escribí orca --replace y apretá Enter."
   else
     say "Orca no habla. Apretá Alt+F2, escribí orca --replace y apretá Enter."
   fi

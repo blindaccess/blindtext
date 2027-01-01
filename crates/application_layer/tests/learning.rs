@@ -16,7 +16,7 @@ enum Failure {
 
 /// A voice that only keeps what it is told.
 struct DoubleSpeech {
-    spoken_text: [u8; 1024],
+    text: [u8; 1024],
     used: usize,
     beginnings: u32,
     cancellations: u32,
@@ -27,7 +27,7 @@ struct DoubleSpeech {
 impl Default for DoubleSpeech {
     fn default() -> Self {
         Self {
-            spoken_text: [0; 1024],
+            text: [0; 1024],
             used: 0,
             beginnings: 0,
             cancellations: 0,
@@ -39,23 +39,20 @@ impl Default for DoubleSpeech {
 
 impl DoubleSpeech {
     fn announcement(&self) -> &str {
-        std::str::from_utf8(&self.spoken_text[..self.used]).unwrap()
+        std::str::from_utf8(&self.text[..self.used]).unwrap()
     }
 }
 
 impl SpeechEngine for DoubleSpeech {
     type Error = Failure;
-    fn launch(&mut self, spoken_text: &str, precedence: Priority) -> Result<(), Failure> {
+    fn launch(&mut self, phrase: &str, precedence: Priority) -> Result<(), Failure> {
         self.beginnings += 1;
         if self.fail_start {
             return Err(Failure::Speech);
         }
-        let destination = self
-            .spoken_text
-            .get_mut(..spoken_text.len())
-            .ok_or(Failure::Capacity)?;
-        destination.copy_from_slice(spoken_text.as_bytes());
-        self.used = spoken_text.len();
+        let destination = self.text.get_mut(..phrase.len()).ok_or(Failure::Capacity)?;
+        destination.copy_from_slice(phrase.as_bytes());
+        self.used = phrase.len();
         self.precedence = Some(precedence);
         Ok(())
     }

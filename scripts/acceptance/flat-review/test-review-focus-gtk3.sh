@@ -43,13 +43,14 @@ window.add(box)
 
 # Record focus owner and caret as the application sees them.
 def record(name):
-    owner = "texto" if view.has_focus() else "entrada"
+    owner = "text" if view.has_focus() else "entry"
     with open(os.environ["REVIEW_FOCUS_SCREEN"], "a", encoding="utf-8") as screen:
         screen.write(f"{name} {owner} cursor {buffer.props.cursor_position}\n")
 
 
-buffer.connect("notify::cursor-position", lambda *_: record("cambio"))
-view.connect("focus-in-event", lambda *_: record("foco"))
+buffer.connect("notify::cursor-position", lambda *_: record("change"))
+view.connect("focus-in-event", lambda *_: record("focus"))
+entry.connect("focus-in-event", lambda *_: record("leave"))
 window.connect("destroy", Gtk.main_quit)
 window.show_all()
 buffer.place_cursor(buffer.get_start_iter())
@@ -98,25 +99,33 @@ timeout -k 15s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile
 # a reader that fails while it closes has said the same
 grep -Fxq 0 "$output/focus.estado"
 
-python3 - "$output" <<'PY'
+python3 - "$output" "$code/scripts/acceptance/lib" <<'PY'
 from pathlib import Path
 import sys
 
 output = Path(sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+from heard import Session, expect_each
+
 screen = (output / "focus.screen").read_text()
-speech = (output / "focus.speech").read_text()
-assert "foco texto cursor 5" in screen or "cambio texto cursor 5" in screen, screen
-assert "cambio texto cursor 6" in screen, screen
-expected = [
-    "Revisión plana activada. luna sol",
-    "sol",
-    "Foco en la revisión.",
-    "o",
-    "Revisión en el cursor. luna sol",
-    "o",
-    "Revisión plana desactivada.",
-]
-spoken = [line.partition("\t")[2] for line in speech.splitlines()]
-assert [line for line in spoken if line in expected] == expected, spoken
-print("\n".join(expected))
+# Tab left the text, and the reader brought the focus back to the word
+lines = screen.splitlines()
+left = next((place for place, line in enumerate(lines) if line.startswith("leave ")), None)
+assert left is not None, screen
+back = lines[left:]
+assert "focus text cursor 5" in back or "change text cursor 5" in back, screen
+assert "change text cursor 6" in back, screen
+expected = {
+    "open": "Revisión plana activada. luna sol",
+    "next-word": "sol",
+    "move-focus": None,
+    "focus-reviewed": "Foco en la revisión.",
+    "move-caret": "o",
+    "review-caret": "Revisión en el cursor. luna sol",
+    "current-character": "o",
+    "close": "Revisión plana desactivada.",
+}
+session = Session.load(output / "focus.speech", output / "focus")
+expect_each(session, expected, lambda text: text in expected.values())
+print("\n".join(filter(None, expected.values())))
 PY

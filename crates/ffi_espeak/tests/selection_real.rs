@@ -96,10 +96,10 @@ fn identity_current() -> (String, String) {
     // SAFETY: the preparation or exclusive engine is alive and is not mutated during the copy.
     unsafe {
         let library = Library::new("libespeak-ng.so.1").unwrap();
-        let current_item = library
+        let current = library
             .get::<unsafe extern "C" fn() -> *const SpeechC>(b"espeak_GetCurrentVoice\0")
             .unwrap();
-        let voice = current_item().as_ref().unwrap();
+        let voice = current().as_ref().unwrap();
         (
             CStr::from_ptr(voice.object_name)
                 .to_str()

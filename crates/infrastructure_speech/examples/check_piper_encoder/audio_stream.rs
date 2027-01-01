@@ -27,14 +27,14 @@ pub(super) fn inspect_state(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pace = short_segments(configuration);
     let generations = CounterGeneration::new();
-    let validity = ValidityPiper::of_order(&generations, generations.current_item());
+    let validity = ValidityPiper::of_order(&generations, generations.current());
     let (mut audio_stream, mut cancel) =
         StreamSegmentsPiper::new(message_decoder, latent, pace, Duration::ZERO, validity)?;
     accept_first_segment(&mut audio_stream, area, &generations)?;
     assert!(generations.move_ahead().is_some());
     check_stale(&mut audio_stream)?;
 
-    let validity = ValidityPiper::of_order(&generations, generations.current_item());
+    let validity = ValidityPiper::of_order(&generations, generations.current());
     let (mut new_instance, _command_new) =
         StreamSegmentsPiper::new(message_decoder, latent, pace, Duration::ZERO, validity)?;
     cancel.cancel()?;
@@ -57,7 +57,7 @@ fn accept_first_segment(
     let mut samples = 0;
     let accepted = audio_stream.emit_next(area, |pcm, mark| {
         samples = pcm.len();
-        assert_eq!(mark, generations.current_item());
+        assert_eq!(mark, generations.current());
         AcceptancePcmPiper::Queued {
             audio_pending: Duration::from_millis(30),
         }
@@ -102,7 +102,7 @@ pub(super) fn check_continuity(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pace = short_segments(configuration);
     let generations = CounterGeneration::new();
-    let validity = ValidityPiper::of_order(&generations, generations.current_item());
+    let validity = ValidityPiper::of_order(&generations, generations.current());
     let (mut audio_stream, _cancel) =
         StreamSegmentsPiper::new(message_decoder, latent, pace, Duration::ZERO, validity)?;
     let mut heard = Vec::with_capacity(complete_item.len());

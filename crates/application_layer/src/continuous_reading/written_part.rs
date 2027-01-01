@@ -70,7 +70,8 @@ mod test_suite {
         while read < numbers.trim_end().len() {
             phrase.clear();
             let part = write_part(&mut phrase, &numbers[read..], style).unwrap();
-            assert!(!phrase.trimmed());
+            assert!(!phrase.trimmed() && !part.is_empty());
+            assert!(numbers[read..].starts_with(part));
             read += part.len();
         }
     }

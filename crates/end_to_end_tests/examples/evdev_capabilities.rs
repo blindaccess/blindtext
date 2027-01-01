@@ -89,12 +89,12 @@ mod linux {
     }
     fn validate_flags(descriptor: i32) -> Outcome<()> {
         let information = std::fs::read_to_string(format!("/proc/self/fdinfo/{descriptor}"))?;
-        let input_value = information
+        let octal = information
             .lines()
             .find_map(|text_line| text_line.strip_prefix("flags:"))
             .ok_or_else(|| failure("evdev.flags_ausentes"))?
             .trim();
-        let option_flags = u64::from_str_radix(input_value, 8)?;
+        let option_flags = u64::from_str_radix(octal, 8)?;
         assert_eq!(option_flags & 3, 0, "el descriptor no es de solo lectura");
         assert_ne!(option_flags & 0o4000, 0, "falta O_NONBLOCK");
         assert_ne!(option_flags & 0o2_000_000, 0, "falta O_CLOEXEC");

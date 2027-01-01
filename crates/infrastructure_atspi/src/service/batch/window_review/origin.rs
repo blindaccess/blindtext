@@ -46,7 +46,7 @@ impl RequestWindowReview {
             |(sender, path)| {
                 let document = AccessibleObject {
                     sender: sender.to_owned(),
-                    file_path: path.to_owned(),
+                    path: path.to_owned(),
                 };
                 (self.root, document)
             },

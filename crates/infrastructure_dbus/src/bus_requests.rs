@@ -39,22 +39,22 @@ impl RequestBus<'_> {
         serial: u32,
     ) -> Result<&'a [u8], ErrorCable> {
         let (member, signature_bytes, string, option_flags) = self.call_arguments();
-        let file_path = DirectoryPath::new(PATH_BUS)?;
+        let path = DirectoryPath::new(PATH_BUS)?;
         let signature = MethodSignature::new(signature_bytes)?;
         let data_fields = DataFields::call_method(
             Some(DESTINATION_BUS),
-            file_path,
+            path,
             INTERFACE_BUS,
             member,
             signature,
         );
         let mut correspondence =
             WriterMessage::call_method(buffer_data, order, serial, &data_fields)?;
-        if let Some(input_value) = string {
-            correspondence.message_body().write_string(input_value)?;
+        if let Some(text) = string {
+            correspondence.message_body().write_string(text)?;
         }
-        if let Some(input_value) = option_flags {
-            correspondence.message_body().write_u32(input_value)?;
+        if let Some(flags) = option_flags {
+            correspondence.message_body().write_u32(flags)?;
         }
         correspondence.complete()
     }
@@ -104,7 +104,7 @@ mod test_suite {
             assert_eq!(masthead.fixed.value_type, TypeMessage::CallMethod);
             assert_eq!(masthead.fixed.serial, 17);
             assert_eq!(
-                masthead.data_fields.file_path.unwrap().bytes(),
+                masthead.data_fields.path.unwrap().bytes(),
                 b"/org/freedesktop/DBus"
             );
             assert_eq!(
@@ -124,7 +124,7 @@ mod test_suite {
             let mut message_body = correspondence.message_body();
             if let Some(argument_expected) = argument {
                 assert_eq!(
-                    message_body.read_string().unwrap().spoken_text().unwrap(),
+                    message_body.read_string().unwrap().text().unwrap(),
                     argument_expected
                 );
             }

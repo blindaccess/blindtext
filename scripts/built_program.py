@@ -13,7 +13,7 @@ from collections.abc import Iterable
 def built_program(messages: Iterable[str], name: str) -> str:
     items = [json.loads(line) for line in messages if line.startswith("{")]
     if not any(item.get("reason") == "build-finished" and item["success"] for item in items):
-        sys.exit("error: la compilación no terminó bien")
+        sys.exit("error: the build did not end well")
     paths = {
         item["executable"]
         for item in items
@@ -22,7 +22,7 @@ def built_program(messages: Iterable[str], name: str) -> str:
         and item["executable"]
     }
     if len(paths) != 1:
-        sys.exit(f"error: cargo informó {len(paths)} ejecutables con el nombre {name}")
+        sys.exit(f"error: cargo reported {len(paths)} programs with the name {name}")
     return paths.pop()
 
 

@@ -83,8 +83,8 @@ impl FormatAudio {
         ];
         // Each property has six words: key, flags, size, type, value and padding.
         let (places, _) = words[4..].as_chunks_mut::<6>();
-        for (place, (keycode, value_type, input_value)) in places.iter_mut().zip(properties) {
-            *place = [keycode, 0, SIZE_VALUE, value_type, input_value, 0];
+        for (place, (keycode, value_type, value)) in places.iter_mut().zip(properties) {
+            *place = [keycode, 0, SIZE_VALUE, value_type, value, 0];
         }
         let sequence_length = if channels == 2 {
             words[0] = SIZE_BODY + 32;
@@ -227,9 +227,9 @@ mod test_suite {
             super::analyze_format(&bytes, 48_000, 2),
             super::ResultFormat::Unlike
         );
-        for (item_index, input_value) in [(43, 44_100), (53, 2)] {
+        for (item_index, value) in [(43, 44_100), (53, 2)] {
             let mut ambiguous = bytes.clone();
-            write_u32(&mut ambiguous, item_index * 4, input_value);
+            write_u32(&mut ambiguous, item_index * 4, value);
             assert!(!matches_format(&ambiguous, 48_000));
         }
     }
@@ -242,8 +242,8 @@ mod test_suite {
             .collect()
     }
 
-    fn write_u32(bytes: &mut [u8], start: usize, input_value: u32) {
-        bytes[start..start + 4].copy_from_slice(&input_value.to_ne_bytes());
+    fn write_u32(bytes: &mut [u8], start: usize, value: u32) {
+        bytes[start..start + 4].copy_from_slice(&value.to_ne_bytes());
     }
 
     fn format_with_positions(positions: &[u32], choice: bool) -> Vec<u8> {
@@ -305,9 +305,9 @@ mod test_suite {
             let original = format_with_positions(&[super::SPA_AUDIO_CHANNEL_MONO], choice);
             let start_array = if choice { 168 } else { 152 };
             // Wrong Id size or Int type, even though all bytes exist.
-            for (offset, input_value) in [(start_array, 8), (start_array + 4, 4)] {
+            for (offset, value) in [(start_array, 8), (start_array + 4, 4)] {
                 let mut damaged = original.clone();
-                write_u32(&mut damaged, offset, input_value);
+                write_u32(&mut damaged, offset, value);
                 for channels in [1, 2] {
                     assert_eq!(
                         analyze_format(&damaged, 48_000, channels),
@@ -370,9 +370,9 @@ mod test_suite {
     #[test]
     fn rejects_invalid_headers_types_values_and_sizes() {
         let original = as_param_format(bytes_pod(&FormatAudio::new(48_000)));
-        for (offset, input_value) in [(4, 4), (8, 0), (12, 99), (24, 3), (28, 4), (32, 4)] {
+        for (offset, value) in [(4, 4), (8, 0), (12, 99), (24, 3), (28, 4), (32, 4)] {
             let mut bytes = original.clone();
-            write_u32(&mut bytes, offset, input_value);
+            write_u32(&mut bytes, offset, value);
             assert!(!matches_format(&bytes, 48_000));
         }
         assert!(matches_format(
@@ -456,7 +456,7 @@ mod test_suite {
             48_000,
             2
         ));
-        for (offset, input_value) in [
+        for (offset, value) in [
             (128, 1),
             (148, 4),
             (152, 8),
@@ -468,7 +468,7 @@ mod test_suite {
             (164, 3),
         ] {
             let mut bytes = original.clone();
-            write_u32(&mut bytes, offset, input_value);
+            write_u32(&mut bytes, offset, value);
             assert!(!matches_channels(&bytes, 48_000, 2), "offset {offset}");
         }
         let mut duplicate_record = original.clone();
@@ -493,9 +493,9 @@ mod test_suite {
         write_u32(&mut bytes, 144, 32);
         write_u32(&mut bytes, 148, SPA_TYPE_CHOICE);
         assert!(matches_channels(&bytes, 48_000, 2));
-        for (offset, input_value) in [(152, 1), (160, 12), (164, SPA_TYPE_ID), (176, 4), (180, 3)] {
+        for (offset, value) in [(152, 1), (160, 12), (164, SPA_TYPE_ID), (176, 4), (180, 3)] {
             let mut incorrect = bytes.clone();
-            write_u32(&mut incorrect, offset, input_value);
+            write_u32(&mut incorrect, offset, value);
             assert!(!matches_channels(&incorrect, 48_000, 2));
         }
         for sequence_length in 0..bytes.len() {

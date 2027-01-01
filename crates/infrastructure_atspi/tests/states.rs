@@ -13,18 +13,18 @@ use std::path::Path;
 
 /// entries of the list in the states section of the reference.
 fn states_of_the_reference() -> Vec<(u32, String)> {
-    let file_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/referencia/04-atspi-enumeraciones.md");
-    let spoken_text = fs::read_to_string(file_path).unwrap();
-    let section_body = spoken_text.split("## estados").nth(1).unwrap();
+    let contents = fs::read_to_string(reference).unwrap();
+    let section_body = contents.split("## estados").nth(1).unwrap();
     let section_body = section_body.split("\n## ").next().unwrap();
     section_body
         .lines()
         .filter_map(|text_line| {
             let remainder = text_line.strip_prefix("- ")?;
-            let (input_value, remainder) = remainder.split_once(": `")?;
+            let (number, remainder) = remainder.split_once(": `")?;
             let (object_name, _) = remainder.split_once('`')?;
-            Some((input_value.parse().unwrap(), object_name.to_string()))
+            Some((number.parse().unwrap(), object_name.to_string()))
         })
         .collect()
 }
@@ -33,10 +33,10 @@ fn states_of_the_reference() -> Vec<(u32, String)> {
 fn table_matches_reference() {
     let reference = states_of_the_reference();
     assert_eq!(reference.len(), AMOUNT_STATES + 1);
-    for (anticipated, (input_value, object_name)) in reference.iter().zip(TABLE_STATES) {
+    for (anticipated, (number, object_name)) in reference.iter().zip(TABLE_STATES) {
         assert_eq!(
             (anticipated.0, anticipated.1.as_str()),
-            (input_value, object_name)
+            (number, object_name)
         );
     }
     let alias = reference.last().unwrap();
@@ -45,9 +45,9 @@ fn table_matches_reference() {
 
 #[test]
 fn each_table_state_exists_in_domain_with_same_value() {
-    for (input_value, object_name) in TABLE_STATES {
-        let current_status = state_of_value(input_value).unwrap_or_else(|| panic!("{object_name}"));
-        assert_eq!(current_status.item_index(), input_value, "{object_name}");
+    for (number, object_name) in TABLE_STATES {
+        let current_status = state_of_value(number).unwrap_or_else(|| panic!("{object_name}"));
+        assert_eq!(current_status.item_index(), number, "{object_name}");
     }
     assert_eq!(state_of_value(u32::try_from(AMOUNT_STATES).unwrap()), None);
 }
@@ -75,8 +75,8 @@ fn list_of_integers(input_values: &[u32]) -> Vec<u8> {
     let mut buffer_data = [0_u8; 64];
     let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
     let mark = e.open_list(TypeUnique::new(b"u").unwrap()).unwrap();
-    for input_value in input_values {
-        e.write_u32(*input_value).unwrap();
+    for number in input_values {
+        e.write_u32(*number).unwrap();
     }
     e.close_list(mark).unwrap();
     e.written().to_vec()

@@ -2,13 +2,17 @@
 
 #![allow(clippy::unwrap_used)]
 
+/// Says to a copy of this program that it is the one that starts eSpeak.
 #[cfg(target_os = "linux")]
-fn main() {
+const CHILD: &str = "BLINDTEXT_ESPEAK_FAILED_START";
+
+// eSpeak starts once per process, so the start that has to fail has a process of its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_without_data_is_told() {
     use std::fs::{self, File};
     use std::process::{Command, Stdio};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-    const ARGUMENT_CHILD: &str = "--hijo-datos-ausentes";
 
     struct DirectoryTemporary(std::path::PathBuf);
     impl Drop for DirectoryTemporary {
@@ -17,7 +21,7 @@ fn main() {
         }
     }
 
-    if std::env::args().nth(1).as_deref() == Some(ARGUMENT_CHILD) {
+    if std::env::var_os(CHILD).is_some() {
         child();
         return;
     }
@@ -39,7 +43,8 @@ fn main() {
     let output_result = File::create(directory.join("stdout")).unwrap();
     let error = File::create(directory.join("stderr")).unwrap();
     let procedure = Command::new(std::env::current_exe().unwrap())
-        .arg(ARGUMENT_CHILD)
+        .args(["--exact", "a_start_without_data_is_told", "--nocapture"])
+        .env(CHILD, "1")
         .env("ESPEAK_DATA_PATH", &project_data)
         .stdout(Stdio::from(output_result))
         .stderr(Stdio::from(error))
@@ -103,8 +108,10 @@ fn child() {
     ));
 }
 
-/// On platforms without the Linux adapter nothing is tested, and it says so.
+/// On platforms without the Linux adapter nothing is tested, and whoever asks for it is told.
 #[cfg(not(target_os = "linux"))]
-fn main() {
-    println!("failed_start: skipped, it needs Linux");
+#[test]
+#[ignore = "it needs Linux"]
+fn a_start_without_data_is_told() {
+    panic!("it needs Linux");
 }

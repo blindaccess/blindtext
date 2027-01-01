@@ -80,7 +80,7 @@ mod linux {
         let mut service = service(&bus);
         let application_layer = AccessibleObject {
             sender: BUS.to_owned(),
-            file_path: FILE_PATH.to_owned(),
+            path: FILE_PATH.to_owned(),
         };
         service.incorporate(black_box(&application_layer));
         assert!(

@@ -151,7 +151,7 @@ impl StepAddition {
         };
         RequestBatch {
             destination: Some(bus),
-            file_path: PATH_ROOT.as_bytes(),
+            path: PATH_ROOT.as_bytes(),
             interface,
             member,
             call_arguments,

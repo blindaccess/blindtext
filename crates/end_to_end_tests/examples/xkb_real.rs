@@ -37,8 +37,8 @@ mod linux {
         rehearse_map_external(Path::new(&call_arguments[0]), source_code, anticipated)
     }
 
-    fn number(input_value: &OsString) -> Outcome<u32> {
-        Ok(input_value
+    fn number(argument: &OsString) -> Outcome<u32> {
+        Ok(argument
             .to_str()
             .ok_or_else(|| failure("xkb.numero"))?
             .parse()?)
@@ -116,8 +116,8 @@ mod linux {
     }
 
     fn rehearse_map_external(file_path: &Path, source_code: u32, anticipated: u32) -> Outcome<()> {
-        let spoken_text = std::fs::read(file_path)?;
-        let mapping = MapXkb::from_text(&spoken_text)?;
+        let map_text = std::fs::read(file_path)?;
+        let mapping = MapXkb::from_text(&map_text)?;
         let translator = mapping.create_state(current_status(0, 0, 0))?;
         let outcome = translator.translate(CodeXkb::new(source_code)?)?;
         assert_eq!(outcome.symbols(), [anticipated]);

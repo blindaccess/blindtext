@@ -56,27 +56,25 @@ pub(super) fn publish_received<V: CutoffImmediate, A: CutoffImmediate>(
 }
 
 pub(super) fn publish_event_physical<V: CutoffImmediate, A: CutoffImmediate>(
-    input_event: KeyEvent,
+    key: KeyEvent,
     resources: &mut Resources<V, A>,
     shared_value: &Shared,
     policy: PolicyCutoffKeyboard,
 ) -> Result<(), EndWork<V::Error, A::Error>> {
     // A held key must not cut the answer that its first press has started.
     let grabs = resources.navigation_grabs.as_mut();
-    if grabs.is_some_and(|grabs| grabs.already_answered(input_event, &shared_value.capture)) {
-        return resources.observe_hold(input_event);
+    if grabs.is_some_and(|grabs| grabs.already_answered(key, &shared_value.capture)) {
+        return resources.observe_hold(key);
     }
     let mode = resources.captured_mode();
     let cut = || EventWithCutoff {
         captured_mode: mode,
-        ..cut_per_event(input_event, policy, &resources.voice, &resources.audio)
+        ..cut_per_event(key, policy, &resources.voice, &resources.audio)
     };
     let repeater = &mut resources.repeater;
-    let plot = cut_if_new((input_event, mode), repeater, Instant::now(), cut)?;
-    shared_value
-        .capture
-        .observe(resources.passed_mode(), input_event);
-    resources.observe_hold(input_event)?;
+    let plot = cut_if_new((key, mode), repeater, Instant::now(), cut)?;
+    shared_value.capture.observe(resources.passed_mode(), key);
+    resources.observe_hold(key)?;
     match plot {
         Some(plot) => publish_frame(
             plot,
@@ -110,8 +108,8 @@ pub(super) fn publish_repetition<V: CutoffImmediate, A: CutoffImmediate>(
         return Ok(());
     };
     match repeater.reiterate(Instant::now()) {
-        Ok(Some(input_event)) if shared_value.goes_on(input_event, repeater) => {
-            let mut event = cut_per_event(input_event, policy, &resources.voice, &resources.audio);
+        Ok(Some(key)) if shared_value.goes_on(key, repeater) => {
+            let mut event = cut_per_event(key, policy, &resources.voice, &resources.audio);
             event.captured_mode = mode;
             publish_frame(
                 event,
@@ -123,9 +121,9 @@ pub(super) fn publish_repetition<V: CutoffImmediate, A: CutoffImmediate>(
         Err(error) => Err(EndWork {
             reason_code: ReasonEndInput::Repetition,
             detail: Some(DetailEndInput::Repetition(error)),
-            no_published: repeater.event_active().map(|input_event| {
-                cut_per_event(input_event, policy, &resources.voice, &resources.audio)
-            }),
+            no_published: repeater
+                .event_active()
+                .map(|key| cut_per_event(key, policy, &resources.voice, &resources.audio)),
         }),
     }
 }
@@ -141,7 +139,7 @@ pub(super) fn failure_system<V, A>(reason_code: ReasonEndInput, error: io::Error
 // Cut with a key, unless it is another press of the one that the repeater gives by itself: that one
 // would silence its answer, and leave its cause to the next key.
 pub(super) fn cut_if_new<V, A>(
-    (input_event, mode): (KeyEvent, OperatingMode),
+    (key, mode): (KeyEvent, OperatingMode),
     repeater: &mut Option<Repeater>,
     currently: Instant,
     cut: impl FnOnce() -> EventWithCutoff<V, A>,
@@ -150,9 +148,9 @@ pub(super) fn cut_if_new<V, A>(
         return Ok(Some(cut()));
     };
     let alone = mode == OperatingMode::Navigation
-        && navigation::moves_web_cursor(input_event.symbol, input_event.current_status);
+        && navigation::moves_web_cursor(key.symbol, key.current_status);
     repeater.press_alone(alone);
-    match repeater.execute_processing(input_event, currently) {
+    match repeater.execute_processing(key, currently) {
         Ok(is_new) => Ok(is_new.then(cut)),
         Err(error) => Err(EndWork {
             reason_code: ReasonEndInput::Repetition,

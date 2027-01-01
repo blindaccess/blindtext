@@ -8,6 +8,8 @@ mod summer_rule;
 /// Maximum accepted size of the zone file.
 const MAXIMUM_ZONE: u64 = 1 << 16;
 const HEADER: usize = 44;
+/// The offsets that the format allows, in seconds: a bit more than a day to each side.
+const OFFSETS: std::ops::RangeInclusive<i32> = -89_999..=93_599;
 
 /// The counts from a `TZif` header.
 struct Counts {
@@ -89,6 +91,7 @@ fn offset_of(bytes: &[u8], now: i64) -> Option<i32> {
         beyond
             .then(|| footer_offset(footer, now))
             .flatten()
+            .filter(|offset| OFFSETS.contains(offset))
             .unwrap_or(offset),
     )
 }
@@ -131,7 +134,7 @@ fn offset_in_block(data: &[u8], counts: &Counts, width: usize, now: i64) -> Opti
     }
     let start = counts.transitions * (width + 1) + type_index * 6;
     let bytes: [u8; 4] = data.get(start..start + 4)?.try_into().ok()?;
-    Some(i32::from_be_bytes(bytes))
+    Some(i32::from_be_bytes(bytes)).filter(|offset| OFFSETS.contains(offset))
 }
 
 /// The offset of the POSIX footer, which is fixed, such as `<-03>3`, or has a rule for summer.
@@ -157,11 +160,11 @@ fn after_name(rule: &str) -> Option<&str> {
 }
 
 /// Seconds of an offset `[+-]hh[:mm[:ss]]`.
-fn posix_seconds(spoken_text: &str) -> Option<i32> {
-    let (sign, digits) = match spoken_text.as_bytes().first()? {
-        b'-' => (-1, &spoken_text[1..]),
-        b'+' => (1, &spoken_text[1..]),
-        _ => (1, spoken_text),
+fn posix_seconds(offset: &str) -> Option<i32> {
+    let (sign, digits) = match offset.as_bytes().first()? {
+        b'-' => (-1, &offset[1..]),
+        b'+' => (1, &offset[1..]),
+        _ => (1, offset),
     };
     let mut parts = digits.split(':');
     let mut total = 0_i32;

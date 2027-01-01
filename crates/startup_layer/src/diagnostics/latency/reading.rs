@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead};
 
 use super::hits::{Hits, ObjectGroup};
-use super::line_fields::data_field;
+use super::line_fields::field;
 use concurrency::Mark;
 use infrastructure_audio::CutsAudio;
 use messages::speak_focus::{
@@ -47,8 +47,8 @@ pub struct Reading {
     pub losses: u64,
     /// the audio defects reported by the callback, if the input brings them.
     pub cuts: Option<CutsAudio>,
-    /// the audio thread's policy, if the input brings it.
-    pub policy_audio: Option<PolicyRead>,
+    /// the different policies of the audio thread, in the order of the runs that bring them.
+    pub policies_audio: Vec<PolicyRead>,
     /// low-priority announcements discarded due to loop overload.
     pub discarded_overload: Option<u64>,
     /// mirror hits per toolkit, if the input brings them (f06.037).
@@ -66,7 +66,7 @@ pub fn read_from(input_entry: impl BufRead) -> io::Result<Reading> {
         match type_of(&text_line).as_deref() {
             Some(TYPE_MARK) => note_mark(&mut reading, &text_line)?,
             Some(TYPE_MARKS_LOST) => {
-                let losses = input_value(&text_line, "cantidad").unwrap_or(0);
+                let losses = number_in(&text_line, "cantidad").unwrap_or(0);
                 reading.losses = reading.losses.saturating_add(losses);
             }
             Some(TYPE_AUDIO_CUTS) => note_cuts(&mut reading, &text_line),
@@ -82,7 +82,7 @@ pub fn read_from(input_entry: impl BufRead) -> io::Result<Reading> {
 /// closes a run: the next one counts its causes from one, and its discards add up.
 fn note_end(reading: &mut Reading, text_line: &str) {
     reading.causes_before = reading.last_cause;
-    if let Some(discarded) = input_value::<u64>(text_line, "descartes_sobrecarga") {
+    if let Some(discarded) = number_in::<u64>(text_line, "descartes_sobrecarga") {
         let total = reading.discarded_overload.get_or_insert(0);
         *total = total.saturating_add(discarded);
     }
@@ -95,32 +95,40 @@ fn note_policy(reading: &mut Reading, text_line: &str) {
         return;
     };
     if !metric {
-        reading.policy_audio = Some(PolicyRead::default());
+        add_policy(reading, PolicyRead::default());
         return;
     }
     let (Some(policy), Some(precedence), Some(time_real)) = (
-        data_field(text_line, "politica"),
-        input_value::<i64>(text_line, "prioridad"),
+        field(text_line, "politica"),
+        number_in::<i64>(text_line, "prioridad"),
         boolean(text_line, "tiempo_real"),
     ) else {
         return;
     };
-    reading.policy_audio = Some(PolicyRead {
+    let policy = PolicyRead {
         metric,
         policy: policy.into_owned(),
         precedence,
         time_real,
-    });
+    };
+    add_policy(reading, policy);
+}
+
+// Several runs may come together, and none of them hides what another one says.
+fn add_policy(reading: &mut Reading, policy: PolicyRead) {
+    if !reading.policies_audio.contains(&policy) {
+        reading.policies_audio.push(policy);
+    }
 }
 
 /// records an `aciertos_espejo` line; without the four fields it records nothing, so as not to
 /// invent a rate.
 fn note_hits(reading: &mut Reading, text_line: &str) {
     let (Some(toolkit), Some(origin_state), Some(focuses), Some(zero_round_trips)) = (
-        data_field(text_line, "toolkit"),
-        data_field(text_line, "origen"),
-        input_value::<u64>(text_line, "focos"),
-        input_value::<u64>(text_line, "cero_viajes"),
+        field(text_line, "toolkit"),
+        field(text_line, "origen"),
+        number_in::<u64>(text_line, "focos"),
+        number_in::<u64>(text_line, "cero_viajes"),
     ) else {
         return;
     };
@@ -135,8 +143,8 @@ fn note_hits(reading: &mut Reading, text_line: &str) {
 /// nothing, so as not to invent defects or hide them.
 fn note_cuts(reading: &mut Reading, text_line: &str) {
     let (Some(subruns), Some(late_items)) = (
-        input_value::<u64>(text_line, "subcorridas"),
-        input_value::<u64>(text_line, "tardios"),
+        number_in::<u64>(text_line, "subcorridas"),
+        number_in::<u64>(text_line, "tardios"),
     ) else {
         return;
     };
@@ -147,13 +155,13 @@ fn note_cuts(reading: &mut Reading, text_line: &str) {
 
 fn note_mark(reading: &mut Reading, text_line: &str) -> io::Result<()> {
     let (Some(stage), Some(cause), Some(nanos)) = (
-        input_value::<u8>(text_line, "etapa"),
-        input_value::<u32>(text_line, "causa"),
-        input_value::<u64>(text_line, "nanos"),
+        number_in::<u8>(text_line, "etapa"),
+        number_in::<u32>(text_line, "causa"),
+        number_in::<u64>(text_line, "nanos"),
     ) else {
         return Ok(());
     };
-    let object_name = data_field(text_line, "nombre").unwrap_or_default();
+    let object_name = field(text_line, "nombre").unwrap_or_default();
     reading.names.insert(stage, object_name.into_owned());
     if cause == 0 {
         reading.unattributed += 1;
@@ -175,7 +183,7 @@ fn note_mark(reading: &mut Reading, text_line: &str) -> io::Result<()> {
 /// the line type: what comes before the colon in text, or `"tipo"` in json.
 fn type_of(text_line: &str) -> Option<Cow<'_, str>> {
     if text_line.starts_with('{') {
-        data_field(text_line, "tipo")
+        field(text_line, "tipo")
     } else {
         text_line
             .split_once(':')
@@ -183,13 +191,13 @@ fn type_of(text_line: &str) -> Option<Cow<'_, str>> {
     }
 }
 
-fn input_value<T: std::str::FromStr>(text_line: &str, keycode: &str) -> Option<T> {
-    data_field(text_line, keycode)?.parse().ok()
+fn number_in<T: std::str::FromStr>(text_line: &str, keycode: &str) -> Option<T> {
+    field(text_line, keycode)?.parse().ok()
 }
 
 /// the boolean of a line: `si` or `no` in text, `true` or `false` in json.
 fn boolean(text_line: &str, keycode: &str) -> Option<bool> {
-    match &*data_field(text_line, keycode)? {
+    match &*field(text_line, keycode)? {
         "si" | "true" => Some(true),
         "no" | "false" => Some(false),
         _ => None,
@@ -271,8 +279,8 @@ mod test_suite {
 
     #[test]
     fn reads_audio_cutoffs_as_text_and_json() {
-        let spoken_text = "audio_cortes: subcorridas=2 tardios=1 defecto=si\n";
-        let reading = read_from(spoken_text.as_bytes()).unwrap();
+        let line = "audio_cortes: subcorridas=2 tardios=1 defecto=si\n";
+        let reading = read_from(line.as_bytes()).unwrap();
         assert_eq!(
             reading.cuts,
             Some(CutsAudio {
@@ -301,43 +309,41 @@ mod test_suite {
 
     #[test]
     fn reads_thread_policy_from_text_and_json() {
-        let spoken_text = "audio_politica: medida=si politica=fifo prioridad=20 tiempo_real=si\n";
-        let reading = read_from(spoken_text.as_bytes()).unwrap();
+        let line = "audio_politica: medida=si politica=fifo prioridad=20 tiempo_real=si\n";
+        let reading = read_from(line.as_bytes()).unwrap();
         assert_eq!(
-            reading.policy_audio,
-            Some(PolicyRead {
+            reading.policies_audio,
+            [PolicyRead {
                 metric: true,
                 policy: "fifo".to_owned(),
                 precedence: 20,
                 time_real: true,
-            })
+            }]
         );
         let json = "{\"tipo\":\"audio_politica\",\"medida\":true,\"politica\":\"other\",\"prioridad\":0,\"tiempo_real\":false}\n";
         let reading = read_from(json.as_bytes()).unwrap();
         assert_eq!(
-            reading.policy_audio,
-            Some(PolicyRead {
+            reading.policies_audio,
+            [PolicyRead {
                 metric: true,
                 policy: "other".to_owned(),
                 precedence: 0,
                 time_real: false,
-            })
+            }]
         );
     }
 
     #[test]
     fn unmeasured_policy_uses_default() {
         let reading = read_from("audio_politica: medida=no\n".as_bytes()).unwrap();
-        assert_eq!(reading.policy_audio, Some(PolicyRead::default()));
+        assert_eq!(reading.policies_audio, [PolicyRead::default()]);
     }
 
     #[test]
     fn reads_overload_discards_from_shutdown_line() {
-        let spoken_text = "hablar_foco_fin: focos=60 descartes_sobrecarga=7 dichos_perdidos=0\n";
+        let line = "hablar_foco_fin: focos=60 descartes_sobrecarga=7 dichos_perdidos=0\n";
         assert_eq!(
-            read_from(spoken_text.as_bytes())
-                .unwrap()
-                .discarded_overload,
+            read_from(line.as_bytes()).unwrap().discarded_overload,
             Some(7)
         );
         let json = "{\"tipo\":\"hablar_foco_fin\",\"focos\":60,\"descartes_sobrecarga\":3}\n";
@@ -349,10 +355,10 @@ mod test_suite {
 
     #[test]
     fn reads_mirror_hits_as_text_and_json() {
-        let spoken_text = "aciertos_espejo: toolkit=GTK origen=toolkit focos=60 cero_viajes=58\n\
+        let lines = "aciertos_espejo: toolkit=GTK origen=toolkit focos=60 cero_viajes=58\n\
             aciertos_espejo: toolkit=GTK origen=toolkit focos=10 cero_viajes=10\n\
             aciertos_espejo: toolkit=GTK focos=5 cero_viajes=5\n";
-        let reading = read_from(spoken_text.as_bytes()).unwrap();
+        let reading = read_from(lines.as_bytes()).unwrap();
         let line_count = reading
             .hits
             .line_count(crate::diagnostics::text_line::Format::TextContent);
@@ -415,6 +421,6 @@ mod test_suite {
     #[test]
     fn measured_policy_without_fields_is_ignored() {
         let reading = read_from("audio_politica: medida=si politica=fifo\n".as_bytes()).unwrap();
-        assert_eq!(reading.policy_audio, None);
+        assert_eq!(reading.policies_audio, []);
     }
 }

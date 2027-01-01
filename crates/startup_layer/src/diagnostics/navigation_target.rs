@@ -99,7 +99,7 @@ mod linux {
         let ConfirmedFocus {
             navigation_target,
             bus,
-            file_path,
+            path,
             batch,
         } = confirm_focus(service)?;
         let root = root_of_application(service.mirror(), navigation_target.id, &bus);
@@ -107,7 +107,7 @@ mod linux {
         output_result.text_line(
             texts::TYPE_FOCUS,
             &[
-                ("objeto", format!("{bus}{file_path}").into()),
+                ("objeto", format!("{bus}{path}").into()),
                 ("ventana_activa", navigation_target.window_active.into()),
                 ("candidatos", number(navigation_target.candidates)),
                 ("lote_completo", batch.complete_item.into()),
@@ -138,7 +138,7 @@ mod linux {
     struct ConfirmedFocus {
         navigation_target: ObjectFocused,
         bus: String,
-        file_path: String,
+        path: String,
         batch: ResultBatch,
     }
 
@@ -147,18 +147,18 @@ mod linux {
     fn confirm_focus(service: &mut ServiceMirror) -> Result<ConfirmedFocus, Box<dyn Error>> {
         for _ in 0..ATTEMPTS_FOCUS {
             let candidate = search_focused(service.mirror()).ok_or(texts::WITHOUT_FOCUS)?;
-            let (bus, file_path) = service
+            let (bus, path) = service
                 .mirror()
                 .reference(candidate.id)
-                .map(|(bus, file_path)| (bus.to_owned(), file_path.to_owned()))
+                .map(|(bus, path)| (bus.to_owned(), path.to_owned()))
                 .ok_or(texts::WITHOUT_FOCUS)?;
-            let batch = service.batch_focus(&bus, &file_path)?;
+            let batch = service.batch_focus(&bus, &path)?;
             let confirmed = search_focused(service.mirror());
             if let Some(navigation_target) = confirmed.filter(|found| found.id == candidate.id) {
                 return Ok(ConfirmedFocus {
                     navigation_target,
                     bus,
-                    file_path,
+                    path,
                     batch,
                 });
             }
@@ -179,14 +179,14 @@ mod linux {
             .map_or(ROOT, |(_, path)| path);
         AccessibleObject {
             sender: bus.to_owned(),
-            file_path: path.to_owned(),
+            path: path.to_owned(),
         }
     }
 
     /// the name of the application's root object, or empty text if it is not known.
     fn name_of_application(mirror: &Mirror, root: &AccessibleObject) -> Data {
         mirror
-            .id_of(&root.sender, &root.file_path)
+            .id_of(&root.sender, &root.path)
             .and_then(|id| mirror.accessible_object(id))
             .filter(|view| !view.obsolete(option_flags::OBSOLETE_NAME))
             .and_then(|view| view.object_name)
@@ -225,9 +225,9 @@ mod linux {
     }
 
     /// a text that may be missing or stale: with a value, absent, or pending a query.
-    fn fields_text(input_value: Option<&str>, obsolete: bool) -> Vec<(&'static str, Data)> {
-        match (input_value, obsolete) {
-            (Some(spoken_text), false) => vec![("valor", spoken_text.into())],
+    fn fields_text(value: Option<&str>, obsolete: bool) -> Vec<(&'static str, Data)> {
+        match (value, obsolete) {
+            (Some(text), false) => vec![("valor", text.into())],
             (_, true) => vec![("pendiente", true.into())],
             (None, false) => vec![("ausente", true.into())],
         }
@@ -302,10 +302,10 @@ mod linux {
             output_result.text_line(texts::TYPE_FOCUS_ATTRIBUTE, &[("pendiente", true.into())])?;
             return Ok(());
         }
-        for (keycode, input_value) in mirror.attributes(view.id).into_iter().flatten() {
+        for (keycode, value) in mirror.attributes(view.id).into_iter().flatten() {
             output_result.text_line(
                 texts::TYPE_FOCUS_ATTRIBUTE,
-                &[("clave", keycode.into()), ("valor", input_value.into())],
+                &[("clave", keycode.into()), ("valor", value.into())],
             )?;
         }
         Ok(())
@@ -324,7 +324,7 @@ mod linux {
             let Some(view) = mirror.accessible_object(id) else {
                 continue;
             };
-            let (bus, file_path) = mirror.reference(id).unwrap_or(("", ""));
+            let (bus, path) = mirror.reference(id).unwrap_or(("", ""));
             // a name that changed and was not asked again is not the one of now
             let is_old = view.obsolete(option_flags::OBSOLETE_NAME);
             let name = view.object_name.filter(|_| !is_old).unwrap_or("");
@@ -333,7 +333,7 @@ mod linux {
                 ("rol", text_role(view.role).into()),
                 ("nombre", name.into()),
                 ("activo", view.states.includes(State::ActiveState).into()),
-                ("objeto", format!("{bus}{file_path}").into()),
+                ("objeto", format!("{bus}{path}").into()),
             ];
             if is_old {
                 fields.push(("pendiente", true.into()));

@@ -9,38 +9,38 @@ use proptest::prelude::*;
 proptest! {
     #[test]
     fn each_cardinal_i64_produces_text_spanish_no_empty(number in any::<i64>()) {
-        let mut spoken_text = String::new();
-        write_cardinal(number, &mut spoken_text).unwrap();
+        let mut words = String::new();
+        write_cardinal(number, &mut words).unwrap();
 
-        prop_assert!(!spoken_text.is_empty());
-        prop_assert!(!spoken_text.chars().any(char::is_uppercase));
-        prop_assert!(!spoken_text.contains("  "));
+        prop_assert!(!words.is_empty());
+        prop_assert!(!words.chars().any(char::is_uppercase));
+        prop_assert!(!words.contains("  "));
     }
 
     #[test]
     fn ordinal_outside_of_range_returns_error_without_write(
         number in prop_oneof![Just(0_u16), 10_000_u16..=u16::MAX],
     ) {
-        let mut spoken_text = String::new();
+        let mut words = String::new();
         prop_assert_eq!(
-            write_ordinal(number, &mut spoken_text),
+            write_ordinal(number, &mut words),
             Err(ErrorOrdinal::OutsideOfRange(number)),
         );
-        prop_assert!(spoken_text.is_empty());
+        prop_assert!(words.is_empty());
     }
 
     #[test]
     fn each_ordinal_admitted_produces_text_no_empty(number in 1_u16..=9_999) {
-        let mut spoken_text = String::new();
-        write_ordinal(number, &mut spoken_text).unwrap();
-        prop_assert!(!spoken_text.is_empty());
+        let mut words = String::new();
+        write_ordinal(number, &mut words).unwrap();
+        prop_assert!(!words.is_empty());
     }
 }
 
 proptest! {
     #[test]
     fn normalization_of_any_utf8_ends_without_panic(
-        spoken_text in any::<String>(),
+        text in any::<String>(),
         separate in any::<bool>(),
         threshold in 0_usize..=8,
         tier in 0_u8..4,
@@ -58,6 +58,6 @@ proptest! {
             ..messages::NormalizationOptions::default()
         };
         let mut output_result = String::new();
-        prop_assert!(messages::normalize(&spoken_text, options, &mut output_result).is_ok());
+        prop_assert!(messages::normalize(&text, options, &mut output_result).is_ok());
     }
 }

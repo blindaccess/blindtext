@@ -1,16 +1,16 @@
 #!/usr/bin/python3
-"""Aplicación de prueba por toolkit para medir viajes por foco (f06.030).
+"""Test application of each toolkit to measure round trips by focus (f06.030).
 
-uso: scripts/application-toolkit.py TOOLKIT MODO SEGUNDOS
+usage: scripts/application-toolkit.py TOOLKIT MODE SECONDS
 
-TOOLKIT es gtk3, gtk4 o qt (PyQt6). MODO es:
+TOOLKIT is gtk3, gtk4 or qt (PyQt6). MODE is:
 
-- controles: ventana con 12 botones llamados «Botón 1» a «Botón 12». La aplicación no mueve el foco:
-  lo mueve la tecla Tab que manda el teclado virtual (`measure-external-focus.sh --escenario tab`).
-- lista: ventana con una lista de 40 filas («Fila 1» a «Fila 40») con el foco en la lista: la flecha
-  abajo pasa a la fila siguiente (`--escenario flecha`).
+- controles: a window with 12 buttons named «Botón 1» to «Botón 12». The application does not move
+  the focus: the Tab key of the virtual keyboard does (`measure-external-focus.sh --escenario tab`).
+- lista: a window with a list of 40 rows («Fila 1» to «Fila 40») with the focus on the list: the
+  down arrow goes to the next row (`--escenario flecha`).
 
-Termina sola a los SEGUNDOS. Los navegadores no pasan por acá: `toolkit-page.py` escribe la página.
+It ends by itself after SECONDS. The browsers do not use this: `toolkit-page.py` writes their page.
 """
 
 from __future__ import annotations

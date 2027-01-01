@@ -63,15 +63,15 @@ pub(super) fn subscribe(stream: &mut (impl Read + Write)) -> io::Result<Option<G
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::net::UnixStream;
     use std::thread;
 
+    use super::super::tests::bounded_pair;
     use super::*;
 
     // The server is in its second group at the beginning, and then somebody chooses the first one.
     #[test]
     fn the_group_is_known_from_the_beginning() {
-        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let (mut client, mut server) = bounded_pair();
         let answers = thread::spawn(move || {
             let mut questions = [0; 20 + 8 + 20 + 8];
             server.read_exact(&mut questions[..20]).unwrap();

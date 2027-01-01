@@ -11,11 +11,11 @@ fn languages_preserve_backend_priorities_and_labels() {
     let value_copy = languages(project_data.iter().copied()).unwrap();
     assert_eq!(value_copy.len(), 3);
     assert_eq!(value_copy[0].accessible_label(), "es-419");
-    assert_eq!(value_copy[0].precedence().input_value(), 5);
+    assert_eq!(value_copy[0].precedence().number(), 5);
     assert_eq!(value_copy[1].accessible_label(), "es");
-    assert_eq!(value_copy[1].precedence().input_value(), 1);
+    assert_eq!(value_copy[1].precedence().number(), 1);
     assert_eq!(value_copy[2].accessible_label(), "backend_legacy");
-    assert_eq!(value_copy[2].precedence().input_value(), 255);
+    assert_eq!(value_copy[2].precedence().number(), 255);
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn languages_enforce_count_and_byte_limits() {
 fn text_requires_utf8_content_and_nul_within_limit() {
     for project_data in [b"\0".as_slice(), b" \0"] {
         assert_eq!(
-            spoken_text(
+            read_text(
                 &mut project_data.iter().copied(),
                 FieldCatalogVoices::Name,
                 4
@@ -78,16 +78,16 @@ fn text_requires_utf8_content_and_nul_within_limit() {
     }
     let exact_values = [b'a', b'b', b'c', 0];
     assert_eq!(
-        spoken_text(&mut exact_values.into_iter(), FieldCatalogVoices::Name, 4).unwrap(),
+        read_text(&mut exact_values.into_iter(), FieldCatalogVoices::Name, 4).unwrap(),
         "abc"
     );
     assert_eq!(
-        spoken_text(&mut exact_values.into_iter(), FieldCatalogVoices::Name, 3)
+        read_text(&mut exact_values.into_iter(), FieldCatalogVoices::Name, 3)
             .unwrap_err()
             .source_code(),
         CodeErrorCatalogVoices::WithoutTermination
     );
-    let failure = spoken_text(&mut [255, 0].into_iter(), FieldCatalogVoices::Name, 4).unwrap_err();
+    let failure = read_text(&mut [255, 0].into_iter(), FieldCatalogVoices::Name, 4).unwrap_err();
     assert_eq!(failure.source_code(), CodeErrorCatalogVoices::Utf8);
     assert!(failure.source().is_some());
 }
@@ -106,9 +106,9 @@ fn duplicate_languages_preserve_order_and_priority() {
     let value_copy = languages(project_data.iter().copied()).unwrap();
     assert_eq!(value_copy.len(), 3);
     assert_eq!(value_copy[0].accessible_label(), "es");
-    assert_eq!(value_copy[0].precedence().input_value(), 5);
+    assert_eq!(value_copy[0].precedence().number(), 5);
     assert_eq!(value_copy[1].accessible_label(), "es");
-    assert_eq!(value_copy[1].precedence().input_value(), 1);
+    assert_eq!(value_copy[1].precedence().number(), 1);
     assert_eq!(value_copy[2].accessible_label(), "es-419");
-    assert_eq!(value_copy[2].precedence().input_value(), 9);
+    assert_eq!(value_copy[2].precedence().number(), 9);
 }

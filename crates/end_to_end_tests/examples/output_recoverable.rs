@@ -157,7 +157,7 @@ mod linux {
             }
             let mark = self
                 .control
-                .current_item()
+                .current()
                 .ok_or_else(|| std::io::Error::other("audio.generacion_agotada"))?;
             self.producer.prepare_generation(&mark)?;
             let samples = vec![amplitude; 16_384];

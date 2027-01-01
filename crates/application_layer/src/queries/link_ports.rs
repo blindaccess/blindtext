@@ -34,7 +34,7 @@ pub trait LinkQueries {
         item_index: IndexLink,
     ) -> Result<(), QueryRefusal>;
 
-    /// Requests only the link's object: it finishes with its path in [`RequestLink::path_anchor`].
+    /// Requests only the link's object: it finishes with its path in [`AskedLink::path_anchor`].
     ///
     /// # Errors
     /// The emitter is not registered or the query could not be sent.
@@ -88,7 +88,7 @@ pub trait AddressQueries {
         &mut self,
         request: &mut Self::Question,
         bus: &str,
-        file_path: &str,
+        path: &str,
     ) -> Result<(), QueryRefusal>;
 
     /// Collects the target without blocking; the buffer truncates at character boundaries.

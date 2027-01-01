@@ -2,12 +2,13 @@
 """Check the benches of the focus: what they measure, how they end and when they fail."""
 
 import json
+import re
 import shutil
 import sys
 import unittest
 from pathlib import Path
 
-from lib.script_tests import DESKTOP, LINUX, SLEEP, ScriptTests
+from lib.script_tests import DESKTOP, LINUX, SCRIPTS, SLEEP, ScriptTests
 
 # A reader of the diagnostics that says how many focuses it had when it is asked to end.
 READER = f"""trap 'echo "hablar_foco_fin: focos=$FOCUSES viajes=0"; exit 0' TERM
@@ -96,6 +97,24 @@ esac""",
                 self.assertEqual((self.home / "application").read_text(), "1000 48\n")
         self.bench("--segundos", 0, status=2)
 
+    # A time that goes round to zero would wait for ever, so the session does not start.
+    def test_a_time_out_of_range_starts_nothing(self) -> None:
+        self.write(self.scripts / "audio-null.sh", ': >"$HOME/started"')
+        prefix = self.folder / "pipewire"
+        (prefix / "lib/spa-0.2").mkdir(parents=True)
+        places = ("--binario", self.binary, "--salida", self.report, "--prefijo-pipewire", prefix)
+        for events, interval, status in (
+            (2, 9_223_372_036_854_771_308, 2),
+            (2, 3_600_001, 2),
+            (100_001, 1, 2),
+            (10**30, 1, 2),
+            (100_000, 3_600_000, 0),
+        ):
+            options = ("--eventos", events, "--intervalo-ms", interval)
+            with self.subTest(events=events, interval=interval):
+                self.run_script("speak-focus-tests.sh", *places, *options, status=status)
+                self.assertEqual((self.home / "started").exists(), status == 0)
+
     # What signals the keyboard does not outlive it.
     def test_the_helpers_end_with_the_bench(self) -> None:
         self.program(
@@ -115,10 +134,8 @@ exec {SLEEP} 0.01""",
 
     # An application that fails, or that brings no focus, is not a success of the reader.
     def test_the_failure_of_the_application_is_told(self) -> None:
-        self.assertIn("estado 17", self.bench("--aplicacion", "exit 17", status=1))
-        self.assertIn(
-            "llegaron 0 focos", self.bench("--aplicacion", "exit 0", status=1, FOCUSES="0")
-        )
+        self.assertIn("status 17", self.bench("--aplicacion", "exit 17", status=1))
+        self.assertIn("0 focuses came", self.bench("--aplicacion", "exit 0", status=1, FOCUSES="0"))
         self.bench("--aplicacion", "exit 0", status=0)
         # the end of its time is how a program without an end of its own finishes
         self.bench("--segundos", 1, "--aplicacion", f"exec {SLEEP} 60", status=0)
@@ -129,17 +146,17 @@ exec {SLEEP} 0.01""",
         self.bench("--segundos", 1, "--aplicacion", f"exec {application}", status=1)
         self.assert_gone(int((self.home / "application").read_text()))
         output = self.bench("--aplicacion", "exit 0", status=1, reader=STUBBORN.format("reader"))
-        self.assertIn("no terminó cuando se le pidió", output)
+        self.assertIn("did not end when it was asked to", output)
         self.assert_gone(int((self.home / "reader").read_text()))
 
     # An application may end by itself with the number of a time that is over.
     def test_a_failure_is_not_the_end_of_the_time(self) -> None:
         output = self.bench("--segundos", 20, "--aplicacion", "exit 124", status=1)
-        self.assertIn("estado 124", output)
+        self.assertIn("status 124", output)
         # nor is the end of a time that the application gave to something else
         inner = f"timeout -v 1 {SLEEP} 60"
         output = self.bench("--segundos", 20, "--aplicacion", inner, status=1)
-        self.assertIn("estado 124", output)
+        self.assertIn("status 124", output)
 
     # No output of the bench is the program that it measures.
     def test_the_program_is_never_an_output(self) -> None:
@@ -148,7 +165,7 @@ exec {SLEEP} 0.01""",
         notes.unlink()
         notes.symlink_to(self.binary)
         before = self.binary.read_bytes()
-        self.assertIn("es el binario", self.bench("--aplicacion", "exit 0", status=2))
+        self.assertIn("is the program", self.bench("--aplicacion", "exit 0", status=2))
         self.assertEqual(self.binary.read_bytes(), before)
         notes.unlink()
         # neither is the file of the samples, whatever its name
@@ -164,10 +181,32 @@ exec {SLEEP} 0.01""",
         sample.write_text("999999 1\n")
         ended = 'echo listo:\necho "hablar_foco_fin: focos=1"'
         self.bench("--aplicacion", "exit 0", status=0, reader=ended)
-        self.assertIn("cpu_serie: sin medición", notes.read_text())
+        self.assertIn("cpu_serie: no measurement", notes.read_text())
         self.link("exit 0")
         self.bench("--aplicacion", f"exec {SLEEP} 0.5", status=0)
         self.assertRegex(notes.read_text(), r"cpu_serie: ticks=\d+ segundos=\d")
+
+    # A reader that ends during the rest has no cost at rest, not even a negative one.
+    def test_a_rest_without_a_reader_is_not_measured(self) -> None:
+        notes = self.report.with_name("report.txt.notas")
+        # the clock of the kernel, whose readings are the ones of each case
+        self.program(
+            "awk",
+            'n=$(cat "$HOME/turn" 2>/dev/null); echo "$n" | cut -d" " -f1\n'
+            'echo "$n" | cut -d" " -f2- >"$HOME/turn"',
+        )
+        for readings, expected in (
+            ("7 12", "ticks=5"),
+            ("7 7", "ticks=0"),
+            ("7 x", "no measurement"),
+            ("x 7", "no measurement"),
+            ("9 7", "no measurement"),
+        ):
+            with self.subTest(readings=readings):
+                (self.home / "turn").write_text(readings + " 7 7 7 7 7 7 7 7 7\n")
+                notes.unlink(missing_ok=True)
+                self.bench("--cpu-ocioso", 1, "--aplicacion", "exit 0", status=0)
+                self.assertIn(f"cpu_ocioso: {expected}", notes.read_text())
 
 
 @LINUX
@@ -198,28 +237,43 @@ class BenchTests(ScriptTests):
 socket.socket(socket.AF_UNIX).bind(os.environ["XDG_RUNTIME_DIR"] + "/banco-a11y.sock")'
 exec {SLEEP} 60""",
         )
-        for ending, focuses, status in (
-            ("fin: eventos=1", 1, 0),
-            ("fin: eventos=1", 0, 1),
-            ("fin: eventos=0", 1, 1),
-            ("", 1, 1),
+        for ending, focuses, leaves, status in (
+            ("fin: eventos=1", 1, "", 0),
+            ("fin: eventos=1", 0, "", 1),
+            ("fin: eventos=0", 1, "", 1),
+            ("", 1, "", 1),
+            # one that left by its own time did not answer until the end, whatever it says
+            ("", 1, "fin: eventos=1 por plazo", 1),
+            ("", 1, "fin: eventos=1", 1),
         ):
             # the reader tells how many focuses it had before it ends
             told = f'echo "hablar_foco_fin: focos={focuses} viajes=0"'
-            self.write(self.binary, f"echo listo:\n{SLEEP} 0.3\n{told}")
+            # and it only ends after the application has begun to emit
+            self.write(
+                self.binary,
+                f"""echo listo:
+for _ in $(seq 100); do [ ! -e "$HOME/emitted" ] || break; {SLEEP} 0.02; done
+{SLEEP} 0.3
+{told}
+: >"$HOME/reader-ended\"""",
+            )
+            for mark in ("emitted", "reader-ended"):
+                (self.home / mark).unlink(missing_ok=True)
             shutil.rmtree(runtime, ignore_errors=True)
             runtime.mkdir()
             self.program(
                 "python3",
                 f"""case "$1" in
-  *benchmark-fake-application.py) echo listo:; trap : USR1
-    trap '{SLEEP} 1; echo "{ending}"; exit 0' TERM
+  *benchmark-fake-application.py) echo listo:; trap ': >"$HOME/emitted"
+      [ -z "{leaves}" ] || {{ echo "{leaves}"; exit 0; }}' USR1
+    trap '{SLEEP} 1; [ -e "$HOME/emitted" ] && [ -e "$HOME/reader-ended" ] || exit 1
+      echo "{ending}"; exit 0' TERM
     while :; do {SLEEP} 0.05; done ;;
 esac""",
             )
             options = ("--interno", "--eventos", 1, "--pausa-ms", 10000, "--jitter-ms", 0)
             places = ("--binario", self.binary, "--salida", self.folder / "run.txt")
-            with self.subTest(ending=ending, focuses=focuses):
+            with self.subTest(ending=ending, focuses=focuses, leaves=leaves):
                 self.run_script(
                     "synthetic-benchmark.sh",
                     *options,
@@ -227,6 +281,49 @@ esac""",
                     status=status,
                     XDG_RUNTIME_DIR=str(runtime),
                 )
+
+
+@LINUX
+class CleanupTests(ScriptTests):
+    # A runner that is gone is not signalled again, and its number may be of somebody else by then.
+    def test_only_the_runner_is_signalled(self) -> None:
+        text = (SCRIPTS / "session-cleanup-tests.sh").read_text(encoding="utf-8")
+        functions = re.findall(
+            r"^(?:end_runner|runner_goes_on|signal_runner)\(\).*?^}", text, re.MULTILINE | re.DOTALL
+        )
+        self.assertEqual(len(functions), 3)
+        body = "\n".join(functions).replace("/bin/kill", "note_signal")
+        # each look takes the next answer: the parent, the state and the group. The last one stays
+        for looks, signals in (
+            (["$$ S 5"], "TERM KILL"),
+            (["$$ S 5", "$$ Z 5"], "TERM"),
+            (["$$ S 5", ""], "TERM"),
+            (["$$ S 5", "1 S 77"], "TERM"),
+            (["1 S 77"], ""),
+            ([""], ""),
+        ):
+            answers = "\n".join(
+                f'  {number}) echo "{look}" ;;' for number, look in enumerate(looks)
+            )
+            self.write(
+                self.scripts / "cleanup.sh",
+                f"""ps() {{ look=$(cat "$HOME/look"); echo "$((look + 1))" >"$HOME/look"
+  [ "$look" -lt {len(looks)} ] || look={len(looks) - 1}
+  case "$look" in
+{answers}
+  esac; }}
+note_signal() {{ echo "$*" >>"$HOME/signals"; }}
+sleep() {{ :; }}
+{body}
+runner_pid=424242
+end_runner""",
+            )
+            (self.home / "look").write_text("0")
+            (self.home / "signals").write_text("")
+            with self.subTest(looks=looks):
+                self.run_script("cleanup.sh", status=0)
+                expected = [f"-{signal} 424242" for signal in signals.split()]
+                self.assertEqual((self.home / "signals").read_text().splitlines(), expected)
 
 
 class ProgramTests(ScriptTests):
@@ -283,7 +380,7 @@ class ProgramTests(ScriptTests):
             (runs / f"{name}.teclas").touch()
         script, limit = "summarize-toolkit-trips.py", {"BLINDTEXT_ANALYSIS_SECONDS": "2"}
         output = self.python(script, runs, status=1, **limit)
-        self.assertIn("no terminó", output)
+        self.assertIn("did not end", output)
         self.assertEqual(output.count("p50 1.00"), 1)
 
     # A run with one key, and the sound that answers it when it was heard.
@@ -300,7 +397,7 @@ class ProgramTests(ScriptTests):
     def test_a_silent_series_is_not_a_summary(self) -> None:
         self.copy("summarize-toolkit-trips.py", "analyze-external-measurement.py")
         for name, heard, status, said in (
-            ("gtk4-tab-orca", False, 1, "ninguna muestra"),
+            ("gtk4-tab-orca", False, 1, "has no samples"),
             ("gtk3-tab-orca", True, 0, "n=1 "),
         ):
             run = self.keyed_run(name, heard=heard)
@@ -382,7 +479,7 @@ class ProgramTests(ScriptTests):
                 output = self.python(
                     "test-application-gtk.py", 3, 1, status=1, ESCENARIO=scenario, **modules
                 )
-                self.assertIn("con gtk 3 solo hay", output)
+                self.assertIn("gtk 3 only has", output)
 
 
 if __name__ == "__main__":

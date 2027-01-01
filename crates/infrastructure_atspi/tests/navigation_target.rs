@@ -68,8 +68,8 @@ fn cards<'a>(
     [root, window_frame, sheet]
 }
 
-fn id(mirror: &Mirror, bus: &str, file_path: &str) -> ObjectId {
-    mirror.id_of(bus, file_path).unwrap()
+fn id(mirror: &Mirror, bus: &str, path: &str) -> ObjectId {
+    mirror.id_of(bus, path).unwrap()
 }
 
 #[test]

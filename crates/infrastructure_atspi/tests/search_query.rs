@@ -24,8 +24,8 @@ fn mirror() -> Mirror {
     mirror
 }
 
-fn finish_work(mirror: &mut Mirror, file_path: &str, parent_node: Option<(&str, &str)>) {
-    let mut editor = mirror.edit(BUS, file_path).unwrap();
+fn finish_work(mirror: &mut Mirror, path: &str, parent_node: Option<(&str, &str)>) {
+    let mut editor = mirror.edit(BUS, path).unwrap();
     editor.index_card("nombre", "descripcion", 3, parent_node);
     editor.role(43);
     editor.states(StateSet::from_bits(1 << 12));

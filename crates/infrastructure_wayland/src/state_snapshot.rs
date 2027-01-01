@@ -170,10 +170,10 @@ mod test_suite {
         };
         let mut output_modifiers = Vec::new();
         for input_entry in modifiers {
-            let Ok(Amount::U32(input_value)) = input_entry else {
+            let Ok(Amount::U32(modifier)) = input_entry else {
                 panic!("se esperaba valor u32");
             };
-            output_modifiers.push(input_value);
+            output_modifiers.push(modifier);
         }
         let Amount::List(keystrokes) = message_body.fetch_value(value_type(b"a(uu)")).unwrap()
         else {

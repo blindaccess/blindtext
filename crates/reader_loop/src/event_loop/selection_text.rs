@@ -55,7 +55,7 @@ pub(super) struct SelectionText {
     /// A selection that this batch brought.
     in_batch: Option<Instant>,
     request: RequestSelectionText,
-    spoken_text: TextFixed<CAPACITY_FRAGMENT>,
+    text: TextFixed<CAPACITY_FRAGMENT>,
 }
 
 impl SelectionText {
@@ -75,7 +75,7 @@ impl SelectionText {
             early: None,
             in_batch: None,
             request: RequestSelectionText::default(),
-            spoken_text: TextFixed::new(),
+            text: TextFixed::new(),
         }
     }
 
@@ -258,7 +258,7 @@ impl ReaderLoop {
             .desk
             .live
             .service()
-            .advance_selection_text(&mut selection.request, &mut selection.spoken_text)
+            .advance_selection_text(&mut selection.request, &mut selection.text)
             .unwrap_or(StateSelectionText::Unsuccessful);
         if matches!(current_status, StateSelectionText::InProgress) {
             return Ok(());
@@ -306,13 +306,13 @@ impl ReaderLoop {
         let hour = pending.hour;
         let selection = &mut self.announcement.selection;
         let quantity = outcome.quantity();
-        let current_item = (quantity > 0).then_some(DocumentCurrent {
+        let current = (quantity > 0).then_some(DocumentCurrent {
             accessible_object,
             selection: outcome,
         });
-        let previous = std::mem::replace(&mut selection.document_value, current_item);
-        if previous == current_item {
-            if current_item.is_none() {
+        let previous = std::mem::replace(&mut selection.document_value, current);
+        if previous == current {
+            if current.is_none() {
                 self.request_selection_in_focus(hour);
             }
             return Ok(());
@@ -354,7 +354,7 @@ impl ReaderLoop {
             SelectionNotice::Change(change_event) => write_selection_change(
                 &mut self.desk.phrase,
                 change_event,
-                self.announcement.selection.spoken_text.as_str(),
+                self.announcement.selection.text.as_str(),
                 language,
             )?,
             SelectionNotice::Fragments(quantity) => {
@@ -384,6 +384,6 @@ impl ReaderLoop {
         selection.memory.enter(None);
         selection.questions.leave();
         selection.document_value = None;
-        selection.spoken_text.clear();
+        selection.text.clear();
     }
 }

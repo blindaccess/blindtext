@@ -8,7 +8,7 @@ use messages::{
 };
 use std::fmt::{self, Write};
 
-fn spoken_text(input_entry: &str, options: NormalizationOptions<'_>) -> String {
+fn normalized(input_entry: &str, options: NormalizationOptions<'_>) -> String {
     let mut output_result = String::new();
     normalize(input_entry, options, &mut output_result).unwrap();
     output_result
@@ -17,7 +17,7 @@ fn spoken_text(input_entry: &str, options: NormalizationOptions<'_>) -> String {
 fn inspect_state(cases: &[(&str, &str)]) {
     for (input_entry, anticipated) in cases {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             *anticipated,
             "{input_entry}"
         );
@@ -154,7 +154,7 @@ fn closed_catalog_rejects_variants_and_prefixes() {
         "1,5m⁴",
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             input_entry,
             "{input_entry}"
         );
@@ -201,7 +201,7 @@ fn out_of_contract_amounts_do_not_expand_partially() {
         "-9223372036854775808,0km/h",
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             input_entry,
             "{input_entry}"
         );
@@ -251,8 +251,8 @@ fn external_punctuation_does_not_name_quotient_as_slash() {
             score: tier,
             ..Default::default()
         };
-        assert_eq!(spoken_text("(1,50m/s).", options), anticipated);
-        assert_eq!(spoken_text("(1,50 m/s).", options), anticipated);
+        assert_eq!(normalized("(1,50m/s).", options), anticipated);
+        assert_eq!(normalized("(1,50 m/s).", options), anticipated);
     }
     inspect_state(&[(
         "(21m³), 1 m²…",
@@ -267,7 +267,7 @@ fn nominal_context_does_not_change_masculine_units() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("21 m² 21m³ 21 cm² 21km³ 21 m/s 21km/h 21 casas", options),
+        normalized("21 m² 21m³ 21 cm² 21km³ 21 m/s 21km/h 21 casas", options),
         "veintiún metros cuadrados veintiún metros cúbicos veintiún centímetros cuadrados veintiún kilómetros cúbicos veintiún metros por segundo veintiún kilómetros por hora veintiuna casas"
     );
     inspect_state(&[(
@@ -308,12 +308,12 @@ fn integer_token_dictionaries_take_precedence_over_units() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("1,50 m²", options),
+        normalized("1,50 m²", options),
         "cantidad local superficie global"
     );
-    assert_eq!(spoken_text("2 m/s", options), "dos velocidad local");
-    assert_eq!(spoken_text("2 km/h,", options), "dos símbolo completo");
-    assert_eq!(spoken_text("(2 m²)", options), "(dos superficie global)");
+    assert_eq!(normalized("2 m/s", options), "dos velocidad local");
+    assert_eq!(normalized("2 km/h,", options), "dos símbolo completo");
+    assert_eq!(normalized("(2 m²)", options), "(dos superficie global)");
 }
 
 #[test]
@@ -341,8 +341,8 @@ fn local_dictionary_overrides_global_and_empty_value_omits_token() {
         dictionary_application: &application_layer,
         ..Default::default()
     };
-    assert_eq!(spoken_text("(1m³) (1m²)", options), "(21m²) ");
-    assert_eq!(spoken_text("1,50 km/h", options), "1,50 ");
+    assert_eq!(normalized("(1m³) (1m²)", options), "(21m²) ");
+    assert_eq!(normalized("1,50 km/h", options), "1,50 ");
 }
 
 #[test]
@@ -374,7 +374,7 @@ fn denominators_and_fragments_are_not_queried_partially() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("1m² 1 m³ 1cm² 1 km³ 1m/s 1 km/h", options),
+        normalized("1m² 1 m³ 1cm² 1 km³ 1m/s 1 km/h", options),
         "un metro cuadrado un metro cúbico un centímetro cuadrado un kilómetro cúbico un metro por segundo un kilómetro por hora"
     );
 }
@@ -386,7 +386,7 @@ fn digits_do_not_combine_and_dictionary_precedence_is_preserved() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("21m² 21 m³ 1,50m/s 1,00 km/h", options),
+        normalized("21m² 21 m³ 1,50m/s 1,00 km/h", options),
         "21m² dos uno m³ 1,50m/s 1,00 km/h"
     );
     let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
@@ -394,7 +394,7 @@ fn digits_do_not_combine_and_dictionary_precedence_is_preserved() {
         pronunciation: "personalizado",
     }]);
     assert_eq!(
-        spoken_text(
+        normalized(
             "21m²",
             NormalizationOptions {
                 dictionary_application: &dictionary,
@@ -416,9 +416,9 @@ fn addresses_and_explicit_content_preserve_navigation() {
             contents_value,
             ..Default::default()
         };
-        assert_eq!(spoken_text("1m² 1 m³", options), "1m² 1 m³");
-        assert_eq!(spoken_text("1m/s", options), "1m barra s");
-        assert_eq!(spoken_text("1 km/h", options), "1 km barra h");
+        assert_eq!(normalized("1m² 1 m³", options), "1m² 1 m³");
+        assert_eq!(normalized("1m/s", options), "1m barra s");
+        assert_eq!(normalized("1 km/h", options), "1 km barra h");
     }
     inspect_state(&[
         ("a/1m²", "a/1m²"),
@@ -450,12 +450,12 @@ struct DestinationControlled {
 }
 
 impl Write for DestinationControlled {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
         self.calls += 1;
         if self.calls == self.fail_in {
             return Err(fmt::Error);
         }
-        self.written.push_str(spoken_text);
+        self.written.push_str(text);
         Ok(())
     }
 }

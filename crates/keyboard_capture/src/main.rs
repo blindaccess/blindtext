@@ -10,16 +10,20 @@ mod audio_channel;
 mod protocol;
 
 fn main() -> ExitCode {
-    let Some((file_path, session)) = call_arguments(std::env::args_os()) else {
+    let Some((socket_path, session)) = call_arguments(std::env::args_os()) else {
         return ExitCode::from(2);
     };
     #[cfg(target_os = "linux")]
     {
-        ExitCode::from(linux::inspect_state(&file_path, session).err().unwrap_or(0))
+        ExitCode::from(
+            linux::inspect_state(&socket_path, session)
+                .err()
+                .unwrap_or(0),
+        )
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (file_path, session);
+        let _ = (socket_path, session);
         ExitCode::from(2)
     }
 }
@@ -32,12 +36,15 @@ fn call_arguments(
     if call_arguments.next()? != "--comprobar-canal" {
         return None;
     }
-    let file_path = call_arguments.next()?;
+    let socket_path = call_arguments.next()?;
     let session = call_arguments.next()?;
-    if file_path.is_empty() || call_arguments.next().is_some() {
+    if socket_path.is_empty() || call_arguments.next().is_some() {
         return None;
     }
-    Some((PathBuf::from(file_path), session_bytes(session.to_str()?)?))
+    Some((
+        PathBuf::from(socket_path),
+        session_bytes(session.to_str()?)?,
+    ))
 }
 
 /// Reads the sixteen bytes of a session, written with two digits each.
@@ -104,9 +111,9 @@ mod linux {
     }
 
     // Connect before lowering the descriptor ceiling.
-    pub fn inspect_state(file_path: &Path, session: [u8; 16]) -> Result<(), u8> {
+    pub fn inspect_state(socket_path: &Path, session: [u8; 16]) -> Result<(), u8> {
         let upper_bound = Instant::now() + Duration::from_secs(3);
-        let socket = connect(file_path, upper_bound)?;
+        let socket = connect(socket_path, upper_bound)?;
         let mut audio_channel = Channel::new(SocketDiagnostic(socket));
         audio_channel
             .enqueue(WireFrame::GreetingHello(session))
@@ -118,8 +125,8 @@ mod linux {
     }
 
     // Open the restricted socket and wait until the other end takes it.
-    fn connect(file_path: &Path, upper_bound: Instant) -> Result<SocketUnix, u8> {
-        let mut socket = SocketUnix::establish_connection(file_path, upper_bound)
+    fn connect(socket_path: &Path, upper_bound: Instant) -> Result<SocketUnix, u8> {
+        let mut socket = SocketUnix::establish_connection(socket_path, upper_bound)
             .and_then(restrict_channel)
             .map_err(|_| 3)?;
         while !socket.is_connected() {

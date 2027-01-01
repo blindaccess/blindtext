@@ -107,8 +107,7 @@ mod test_suite {
     fn explain(object_name: &str, mut sequence_set: Vec<u64>) {
         use concurrency::latency::percentiles::calculate;
         let p = calculate(&mut sequence_set).unwrap();
-        let hundredths =
-            |input_value: u64| format!("{},{:02} ns", input_value / 100, input_value % 100);
+        let hundredths = |value: u64| format!("{},{:02} ns", value / 100, value % 100);
         println!(
             "{object_name}: n={} tandas de {MARKS_PER_BATCH} marcas, p50 {}, p95 {}, p99 {}, maximo {}",
             sequence_set.len(),

@@ -7,7 +7,7 @@ use messages::{
     ContentKind, DictionaryEntry, NormalizationOptions, PronunciationDictionary, normalize,
 };
 
-fn spoken_text(input_entry: &str, options: NormalizationOptions<'_>) -> String {
+fn normalized(input_entry: &str, options: NormalizationOptions<'_>) -> String {
     let mut output_result = String::new();
     normalize(input_entry, options, &mut output_result).unwrap();
     output_result
@@ -38,7 +38,7 @@ fn three_exact_codes_preserve_agreement_and_cents() {
         ("EUR 0,00", "cero euros con cero céntimos"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -70,7 +70,7 @@ fn preserves_allowed_separator_between_amount_and_currency() {
         (" \tEUR 1\n", " \tun euro\n"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -95,7 +95,7 @@ fn maximum_magnitude_accepts_sign_and_cents_without_overflow() {
         ),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -126,14 +126,14 @@ fn external_punctuation_wraps_pair_without_changing_cents() {
             score: tier,
             ..Default::default()
         };
-        assert_eq!(spoken_text("(USD 1,00).", options), anticipated);
+        assert_eq!(normalized("(USD 1,00).", options), anticipated);
     }
     assert_eq!(
-        spoken_text("USD 1,", NormalizationOptions::default()),
+        normalized("USD 1,", NormalizationOptions::default()),
         "un dólar estadounidense,"
     );
     assert_eq!(
-        spoken_text("EUR 1.", NormalizationOptions::default()),
+        normalized("EUR 1.", NormalizationOptions::default()),
         "un euro."
     );
 }
@@ -168,7 +168,7 @@ fn rejections_preserve_each_token_normalization() {
         ("EUR 9223372036854775808", "EUR 9223372036854775808"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -199,7 +199,7 @@ fn dictionary_on_whole_token_or_stem_prevents_grouping() {
                 options.dictionary_global = &dictionary;
             }
             assert_eq!(
-                spoken_text("(USD 1).", options),
+                normalized("(USD 1).", options),
                 anticipated,
                 "{original}, aplicación={application_layer}"
             );
@@ -214,7 +214,7 @@ fn explicit_digits_and_addresses_do_not_group_amounts() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text("USD 21 EUR 1,50", numerals),
+        normalized("USD 21 EUR 1,50", numerals),
         "USD dos uno EUR 1,50"
     );
     for contents_value in [
@@ -226,7 +226,7 @@ fn explicit_digits_and_addresses_do_not_group_amounts() {
             contents_value,
             ..Default::default()
         };
-        assert_eq!(spoken_text("USD 21 EUR 1", options), "USD 21 EUR 1");
+        assert_eq!(normalized("USD 21 EUR 1", options), "USD 21 EUR 1");
     }
 }
 
@@ -253,7 +253,7 @@ fn cursor_advance_preserves_adjacent_tokens_and_units() {
         ("USD ", "USD "),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -280,7 +280,7 @@ fn recognizes_final_code_and_preserves_prefix_precedence() {
         ("2.00 BOB\t3", "dos bolivianos con cero centavos\ttres"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, options),
+            normalized(input_entry, options),
             anticipated,
             "{input_entry}"
         );
@@ -310,7 +310,7 @@ fn a_number_of_the_dictionary_leaves_the_currency_to_the_one_before() {
             ("2 USD 3.", "dos dólares estadounidenses tres especial."),
             ("2 USD 4", "dos cuatro dólares estadounidenses"),
         ] {
-            assert_eq!(spoken_text(text, options), expected, "{text}");
+            assert_eq!(normalized(text, options), expected, "{text}");
         }
     }
 }

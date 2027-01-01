@@ -170,9 +170,9 @@ pub(super) struct Api {
 
 // The indices of this list correspond to the assertions of the C checker.
 macro_rules! positions {
-    ($table:ty; $($data_field:ident = $item_position:literal),+ $(,)?) => {
+    ($table:ty; $($field:ident = $item_position:literal),+ $(,)?) => {
         const _: () = {
-            $(assert!(std::mem::offset_of!($table, $data_field) == $item_position * size_of::<Checkbox>());)+
+            $(assert!(std::mem::offset_of!($table, $field) == $item_position * size_of::<Checkbox>());)+
         };
     };
 }

@@ -16,7 +16,7 @@ pub(super) fn write_with_emojis(
     let mut item_position = 0;
     while let Some(object_group) = groups.next() {
         if object_group.object_name.is_none() && !object_group.protected {
-            item_position += object_group.spoken_text.len();
+            item_position += object_group.text.len();
             continue;
         }
         write_core(
@@ -25,7 +25,7 @@ pub(super) fn write_with_emojis(
             ContextNominal::Isolated,
             output_result,
         )?;
-        item_position += object_group.spoken_text.len();
+        item_position += object_group.text.len();
         if let Some(object_name) = object_group.object_name {
             let quantity = count_equal(object_group, &mut groups, &mut item_position);
             write_emoji(
@@ -35,7 +35,7 @@ pub(super) fn write_with_emojis(
                 output_result,
             )?;
         } else {
-            output_result.write_str(object_group.spoken_text)?;
+            output_result.write_str(object_group.text)?;
         }
         startup_state = item_position;
     }
@@ -64,12 +64,12 @@ fn count_equal<'a>(
     let mut quantity = 1;
     while groups
         .peek()
-        .is_some_and(|object_group| object_group.spoken_text == first_element.spoken_text)
+        .is_some_and(|object_group| object_group.text == first_element.text)
     {
         let Some(object_group) = groups.next() else {
             break;
         };
-        *item_position += object_group.spoken_text.len();
+        *item_position += object_group.text.len();
         quantity += 1;
     }
     quantity

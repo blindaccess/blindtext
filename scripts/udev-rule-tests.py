@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Simulación udev257: dos uinput propios sin eventos y reglas privadas.
-No acredita acceso efectivo. PROGRAM/IMPORT de reglas del sistema pueden ejecutar
-programas; el namespace de montajes no promete aislamiento global de sus efectos.
+"""Simulation with udev257: two uinput devices of its own, without events, and private rules.
+It does not prove real access. PROGRAM/IMPORT of the rules of the system may run programs, and the
+namespace of mounts does not promise that their effects stay inside.
 """
 
 import argparse
@@ -96,7 +96,7 @@ def metadata() -> dict[str, Any]:
         stat.S_ISCHR(current_status.st_mode)
         and os.major(current_status.st_rdev) == 10
         and os.minor(current_status.st_rdev) == 223,
-        "/dev/uinput no es 10:223",
+        "/dev/uinput is not 10:223",
     )
     return {
         "uid": current_status.st_uid,
@@ -115,10 +115,12 @@ def metadata() -> dict[str, Any]:
 def without_homonyms(object_name: str) -> None:
     require(
         re.fullmatch(r"90-[A-Za-z0-9_.-]+\.rules", object_name),
-        "nombre de regla fuera de 90-*.rules",
+        "the name of the rule is not of 90-*.rules",
     )
     existing_items = [str(d / object_name) for d in DIRECTORIES if os.path.lexists(d / object_name)]
-    require(not existing_items, "homónimo preexistente: " + ", ".join(existing_items))
+    require(
+        not existing_items, "one with the same name was already there: " + ", ".join(existing_items)
+    )
 
 
 def wait_until_ready(case: Callable[..., Any], detail: str) -> object:
@@ -138,7 +140,7 @@ def make(class_kind: str, devices: list[Any]) -> dict[str, Any]:
     current_status = os.fstat(fd)
     require(
         stat.S_ISCHR(current_status.st_mode) and current_status.st_rdev == os.makedev(10, 223),
-        "FD no es uinput 10:223",
+        "the FD is not uinput 10:223",
     )
     fcntl.ioctl(fd, 0x40045564, 1)  # UI_SET_EVBIT(EV_KEY), argumento escalar.
     for source_code in range(1, 32) if class_kind == "teclado" else [0x110]:
@@ -149,15 +151,15 @@ def make(class_kind: str, devices: list[Any]) -> dict[str, Any]:
             fcntl.ioctl(fd, 0x40045566, coordinate_axis)  # REL_X, REL_Y.
     object_name = f"blindtext-regla-{os.getpid()}-{time.monotonic_ns()}-{class_kind}"
     setup = struct.pack("=HHHH80sI", 6, 0, 0, 1, object_name.encode(), 0)
-    require(len(setup) == 92, "uinput_setup distinto de 92 bytes")
+    require(len(setup) == 92, "uinput_setup is not of 92 bytes")
     fcntl.ioctl(fd, 0x405C5503, setup)  # UI_DEV_SETUP; sin eventos input_event.
     fcntl.ioctl(fd, 0x5501)  # UI_DEV_CREATE.
     device["creado"] = True
     buffer = bytearray(64)
     fcntl.ioctl(fd, 0x8040552C, buffer, True)  # UI_GET_SYSNAME(64).
-    require(0 in buffer and buffer.index(0) < 63, "sysname truncado")
+    require(0 in buffer and buffer.index(0) < 63, "sysname is cut short")
     sysname = bytes(buffer).split(b"\0", 1)[0].decode("ascii")
-    require(re.fullmatch(r"input[0-9]+", sysname), "sysname inesperado")
+    require(re.fullmatch(r"input[0-9]+", sysname), "unexpected sysname")
     device["sysname"] = sysname
     file_path = Path("/sys/devices/virtual/input") / sysname
 
@@ -169,10 +171,10 @@ def make(class_kind: str, devices: list[Any]) -> dict[str, Any]:
             for p in file_path.iterdir()
             if re.fullmatch(r"event[0-9]+", p.name) and Path("/dev/input", p.name).exists()
         ]
-        require(len(candidates) <= 1, "más de un event por dispositivo propio")
+        require(len(candidates) <= 1, "more than one event for a device of its own")
         return candidates[0].name if candidates else None
 
-    input_event = wait_until_ready(node, "event propio no publicado en dos segundos")
+    input_event = wait_until_ready(node, "its own event was not published in two seconds")
     return {
         "clase": class_kind,
         "sysname": sysname,
@@ -184,33 +186,34 @@ def make(class_kind: str, devices: list[Any]) -> dict[str, Any]:
 
 def validate_cases(cases: list[Any]) -> list[Any]:
     require(
-        len(cases) == 2 and [c["clase"] for c in cases] == ["teclado", "raton"], "casos no propios"
+        len(cases) == 2 and [c["clase"] for c in cases] == ["teclado", "raton"],
+        "the cases are not its own",
     )
     outcome = []
     for use_case in cases:
         require(
             re.fullmatch(r"input[0-9]+", use_case["sysname"])
             and re.fullmatch(r"event[0-9]+", use_case["evento"]),
-            "identificadores inválidos",
+            "invalid identifiers",
         )
         file_path = Path("/sys/devices/virtual/input") / use_case["sysname"]
         syspath = file_path / use_case["evento"]
         require(
             file_path.joinpath("name").read_text().strip() == use_case["nombre"]
             and use_case["nombre"].startswith("blindtext-regla-"),
-            "identidad propia cambió",
+            "its own identity changed",
         )
         require(
             Path("/sys/class/input", use_case["evento"]).resolve(strict=True) == syspath
             and syspath.joinpath("dev").read_text().strip() == use_case["devnum"],
-            "devpath cambió",
+            "the devpath changed",
         )
         current_status = (Path("/dev/input") / use_case["evento"]).stat(follow_symlinks=False)
         require(
             stat.S_ISCHR(current_status.st_mode)
             and f"{os.major(current_status.st_rdev)}:{os.minor(current_status.st_rdev)}"
             == use_case["devnum"],
-            "nodo no corresponde",
+            "the node is another",
         )
         outcome.append(
             {
@@ -220,7 +223,7 @@ def validate_cases(cases: list[Any]) -> list[Any]:
             }
         )
     path_uinput = Path("/sys/dev/char/10:223").resolve(strict=True)
-    require(str(path_uinput) == "/sys/devices/virtual/misc/uinput", "devpath uinput inesperado")
+    require(str(path_uinput) == "/sys/devices/virtual/misc/uinput", "unexpected uinput devpath")
     return outcome + [{"clase": "uinput", "ruta": str(path_uinput), "nodo": "/dev/uinput"}]
 
 
@@ -231,36 +234,36 @@ def assigned_number(assignment: dict[str, str]) -> int:
     return int(gid[1] if gid else value, 10 if assignment["campo"] == "GROUP" else 8)
 
 
-# Los permisos que pidió la regla propia, que son también los últimos.
+# The permissions that its own rule asked for, which are also the last ones.
 def check_permissions(
     own_properties: list[dict[str, Any]], final_items: dict[str, Any], expected: dict[str, int]
 ) -> None:
     for data_field, anticipated in expected.items():
         own = [t for t in own_properties if t["campo"] == data_field]
-        require(own, "sin asignación propia " + data_field)
+        require(own, "without its own assignment " + data_field)
         # a later rule must not hide that the candidate asks for something else
-        for origin, assignment in (("propia", own[-1]), ("última", final_items[data_field])):
+        for origin, assignment in (("propia", own[-1]), ("last", final_items[data_field])):
             require(
                 assigned_number(assignment) == anticipated,
                 f"{origin} {data_field} no coincide: {assignment}",
             )
 
 
-# El dispositivo es el del caso, y su clase también.
+# The device is that of the case, and so is its class.
 def check_device(properties: dict[str, str], use_case: dict[str, Any]) -> None:
     require(
         properties.get("DEVPATH") == use_case["ruta"].removeprefix("/sys")
         and properties.get("DEVNAME") == use_case["nodo"],
-        "propiedades de otro dispositivo",
+        "properties of another device",
     )
     if use_case["clase"] in ("teclado", "raton"):
         require(
             (properties.get("ID_INPUT_KEYBOARD") == "1") == (use_case["clase"] == "teclado"),
-            "clasificación ID_INPUT_KEYBOARD incorrecta",
+            "wrong ID_INPUT_KEYBOARD class",
         )
 
 
-# Lee lo que contestó udevadm. `permitted` es el grupo que da la regla, si tiene que estar cargada.
+# Reads the answer of udevadm. `permitted` is the group that the rule gives, if it has to be loaded.
 def analyze(
     answers: tuple[str, str],
     use_case: dict[str, Any],
@@ -270,11 +273,11 @@ def analyze(
     stdout, stderr = answers
     properties = dict(re.findall(r"^\s*([A-Z][A-Z0-9_]*)=(.*)$", stdout, re.MULTILINE))
     loaded_items = re.findall(r"Reading rules file: (\S+)", stderr)
-    require(loaded_items, "no se registraron reglas cargadas")
+    require(loaded_items, "no loaded rules were recorded")
     homonymous = [r for r in loaded_items if Path(r).name == candidate_option.name]
     require(
         homonymous == ([] if permitted is None else [str(candidate_option)]),
-        "LOAD ausente/inesperado u homónimo",
+        "LOAD is missing, unexpected or of the same name",
     )
     check_device(properties, use_case)
     traces = [
@@ -288,7 +291,7 @@ def analyze(
         for data_field in ("GROUP", "MODE")
     }
     if use_case["clase"] == "raton":
-        require(not own_properties, "la candidata asignó permisos al ratón")
+        require(not own_properties, "the candidate gave permissions to the mouse")
     elif permitted is not None:
         mode = 0o640 if use_case["clase"] == "teclado" else 0o620
         check_permissions(own_properties, final_items, {"GROUP": permitted, "MODE": mode})
@@ -309,10 +312,13 @@ def child(data: dict[str, Any]) -> dict[str, Any]:
         require(
             ns != data["namespace"]
             and Path(f"/proc/{data['padre']}/ns/mnt").stat().st_ino == data["namespace"],
-            "namespace no es privado respecto al padre",
+            "the namespace is not private from the parent",
         )
         outcome["namespace_hijo"] = ns
-        require(RULES.is_dir() and not RULES.is_symlink(), "falta rules.d real, no se crea en host")
+        require(
+            RULES.is_dir() and not RULES.is_symlink(),
+            "the real rules.d is missing, and it is not created on the host",
+        )
         without_homonyms(data["nombre"])
         cases = validate_cases(data["casos"])
         candidate_option = RULES / data["nombre"]
@@ -332,7 +338,7 @@ def child(data: dict[str, Any]) -> dict[str, Any]:
                 output_result,
                 "mount",
             )
-            require(rc == 0, "mount tmpfs falló")
+            require(rc == 0, "the mount of the tmpfs failed")
             mounted = True
             shutil.copytree(value_copy, RULES, dirs_exist_ok=True, symlinks=True)
             assembly = [
@@ -340,7 +346,7 @@ def child(data: dict[str, Any]) -> dict[str, Any]:
                 for l in Path("/proc/self/mountinfo").read_text().splitlines()
                 if l.split()[4] == str(RULES) and " - tmpfs " in l
             ]
-            require(assembly, "rules.d no está en tmpfs privado")
+            require(assembly, "rules.d is not in the private tmpfs")
             outcome["montaje"] = assembly
             for phase in ("control", "candidata"):
                 if phase == "candidata":
@@ -350,7 +356,7 @@ def child(data: dict[str, Any]) -> dict[str, Any]:
                     rc, _, _ = reader_command(
                         ["udevadm", "verify", str(candidate_option)], output_result, "verify"
                     )
-                    require(rc == 0, "udevadm verify rechazó candidata")
+                    require(rc == 0, "udevadm verify refused the candidate")
                 for use_case in cases:
                     for action_event in ("add", "change"):
                         object_name = f"{phase}-{use_case['clase']}-{action_event}"
@@ -370,11 +376,11 @@ def child(data: dict[str, Any]) -> dict[str, Any]:
                                     data["gid"] if phase == "candidata" else None,
                                 )
                             )
-                            require(rc == 0, "udevadm test terminó con error")
+                            require(rc == 0, "udevadm test ended with an error")
                             registration["ok"] = True
                         except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
                             registration["error"] = str(error)
-            require(all(c["ok"] for c in outcome["casos"]), "una o más simulaciones fallaron")
+            require(all(c["ok"] for c in outcome["casos"]), "one or more simulations failed")
             outcome["ok"] = True
     except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
         outcome["error"] = str(error)
@@ -382,13 +388,13 @@ def child(data: dict[str, Any]) -> dict[str, Any]:
         if mounted:
             try:
                 rc, _, _ = reader_command(["umount", str(RULES)], output_result, "umount")
-                require(rc == 0, "umount falló; namespace termina al salir")
+                require(rc == 0, "the umount failed; the namespace ends on exit")
             except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
                 outcome.update(ok=False, error_desmontaje=str(error))
     return outcome
 
 
-# Quita los dispositivos propios y espera que se vayan. Da lo que no se pudo.
+# Removes its own devices and waits until they are gone. Gives what could not be done.
 def remove_devices(devices: list[dict[str, Any]]) -> list[str]:
     faults = []
     for device in reversed(devices):
@@ -409,35 +415,35 @@ def remove_devices(devices: list[dict[str, Any]]) -> list[str]:
     ):
         try:
             wait_until_ready(
-                lambda file_path=file_path: not file_path.exists(), "dispositivo propio no retirado"
+                lambda file_path=file_path: not file_path.exists(), "its own device was not removed"
             )
         except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
             faults.append(str(error))
     return faults
 
 
-# El nodo de uinput queda como estaba.
+# The uinput node stays as it was.
 def check_uinput(before: dict[str, Any], outcome: dict[str, Any]) -> None:
     try:
         outcome["uinput_despues"] = metadata()
         require(
             before == outcome["uinput_despues"],
-            "metadata uinput cambió; no se restaura automáticamente",
+            "the metadata of uinput changed; it is not restored by itself",
         )
     except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
         outcome.update(ok=False, error_metadata=str(error))
 
 
-# Lee la regla sin esperar a quien escriba una tubería, y nada más que lo que puede medir.
+# Reads the rule without waiting for the writer of a pipe, and no more than it can measure.
 def read_rule(rule_set: Path) -> bytes:
     with os.fdopen(os.open(rule_set, os.O_RDONLY | os.O_NONBLOCK), "rb") as source:
-        require(stat.S_ISREG(os.fstat(source.fileno()).st_mode), "la regla no es un archivo")
+        require(stat.S_ISREG(os.fstat(source.fileno()).st_mode), "the rule is not a file")
         contents = source.read(65537)
-    require(0 < len(contents) <= 65536, "regla vacía o demasiado grande")
+    require(0 < len(contents) <= 65536, "the rule is empty or too large")
     return contents
 
 
-# Prueba la regla en un espacio de archivos aparte, con dispositivos propios.
+# Tests the rule in a namespace of files apart, with its own devices.
 def simulate(rule_set: Path, output_result: Path, outcome: dict[str, Any], devices: list) -> None:
     object_group = grp.getgrnam("blindtext")
     outcome["grupo_existente"] = {
@@ -448,7 +454,7 @@ def simulate(rule_set: Path, output_result: Path, outcome: dict[str, Any], devic
     without_homonyms(rule_set.name)
     contents_value = read_rule(rule_set)
     rc, version, _ = reader_command(["udevadm", "--version"], output_result, "version")
-    require(rc == 0 and re.match(r"257(?:[.\s]|$)", version.strip()), "solo udev257 revisado")
+    require(rc == 0 and re.match(r"257(?:[.\s]|$)", version.strip()), "only udev257 was reviewed")
     outcome["uinput_antes"] = metadata()
     cases = [make(class_kind, devices) for class_kind in ("teclado", "raton")]
     outcome["dispositivos_propios"] = cases
@@ -467,7 +473,7 @@ def simulate(rule_set: Path, output_result: Path, outcome: dict[str, Any], devic
     order += [sys.executable, str(Path(__file__).resolve()), "--hijo"]
     rc, stdout, _ = reader_command(order, output_result, "hijo", json.dumps(data), 60)
     outcome["prueba"] = json.loads(stdout)
-    require(rc == 0 and outcome["prueba"]["ok"], "child de pruebas falló")
+    require(rc == 0 and outcome["prueba"]["ok"], "the child of the tests failed")
 
 
 def parent_node(call_arguments: argparse.Namespace) -> int:
@@ -498,9 +504,9 @@ def parent_node(call_arguments: argparse.Namespace) -> int:
             store_value(output_result / "resultado.json", outcome)
     print(json.dumps(outcome, ensure_ascii=False))
     print(
-        "Simulación completada; no acredita acceso efectivo."
+        "Simulation complete; it does not prove real access."
         if outcome["ok"]
-        else "Prueba fallida; revisar resultado.json y logs."
+        else "The test failed; see resultado.json and the logs."
     )
     return 0 if outcome["ok"] else 1
 
@@ -508,7 +514,7 @@ def parent_node(call_arguments: argparse.Namespace) -> int:
 if __name__ == "__main__":
 
     def cancel(_signal: int, _frame: FrameType | None) -> Never:
-        raise InterruptedError("prueba interrumpida")
+        raise InterruptedError("test interrupted")
 
     signal.signal(signal.SIGTERM, cancel)
     if sys.argv[1:] == ["--hijo"]:
@@ -518,6 +524,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--regla", required=True, dest="rule_set")
     parser.add_argument(
-        "--salida", required=True, help="directorio nuevo exclusivo para logs", dest="output_result"
+        "--salida", required=True, help="new folder only for the logs", dest="output_result"
     )
     sys.exit(parent_node(parser.parse_args()))

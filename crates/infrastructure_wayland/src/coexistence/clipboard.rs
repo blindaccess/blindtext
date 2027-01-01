@@ -237,8 +237,8 @@ pub(super) fn notifies_change(correspondence: &MessageText<'_>) -> bool {
     let member = data_fields.member.map(StringValue::bytes);
     data_fields.destination.is_none()
         && data_fields
-            .file_path
-            .is_some_and(|file_path| file_path.bytes() == FILE_PATH)
+            .path
+            .is_some_and(|path| path.bytes() == FILE_PATH)
         && interface == Some(INTERFACE.as_bytes())
         && member == Some(b"Update")
         && data_fields.signature_body().bytes() == b"sst"
@@ -272,7 +272,7 @@ fn write_request(
 // Distinguishes an absent service from an empty or invalid reply.
 fn read_reply(
     completed_record: &RequestFinished<'_>,
-    spoken_text: &mut TextFixed<CLIPBOARD_TEXT>,
+    clipboard: &mut TextFixed<CLIPBOARD_TEXT>,
     question: ClipboardQuestion,
     provider: ClipboardProvider,
 ) -> Reply {
@@ -291,8 +291,8 @@ fn read_reply(
     if question == ClipboardQuestion::LastCopy && !is_whole {
         return Reply::Useless;
     }
-    spoken_text.clear();
-    let _ = spoken_text.write_str(text);
+    clipboard.clear();
+    let _ = clipboard.write_str(text);
     Reply::Text
 }
 
@@ -324,5 +324,5 @@ fn extract_text<'a>(message: &MessageText<'a>, provider: ClipboardProvider) -> O
     if matches!(provider, ClipboardProvider::GPaste) {
         body.read_string().ok()?;
     }
-    body.read_string().ok()?.spoken_text().ok()
+    body.read_string().ok()?.text().ok()
 }

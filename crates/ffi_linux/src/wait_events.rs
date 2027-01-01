@@ -170,12 +170,12 @@ impl WaitEpoll {
         });
         let quantity = match call(&self.epoll, &mut self.raw_values, upper_bound.as_ref()) {
             Ok(initialized_items) => {
-                for (destination, input_event) in
+                for (destination, event) in
                     self.ready_items.iter_mut().zip(initialized_items.iter())
                 {
-                    let option_flags = input_event.flags;
+                    let option_flags = event.flags;
                     *destination = EventReady {
-                        token: input_event.data.u64(),
+                        token: event.data.u64(),
                         reading: option_flags.contains(EventFlags::IN),
                         write_operation: option_flags.contains(EventFlags::OUT),
                         shutdown_or_error: option_flags
@@ -219,7 +219,7 @@ mod test_suite {
     use rustix::io::Errno;
     use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 
-    use super::{Alarm, WaitEpoll};
+    use super::{Alarm, Timespec, WaitEpoll, system_wait};
     use crate::send_bytes;
 
     fn couple() -> rustix::io::Result<(rustix::fd::OwnedFd, rustix::fd::OwnedFd)> {
@@ -256,6 +256,31 @@ mod test_suite {
             remaining = deadline.saturating_sub(start.elapsed());
         }
         Ok(())
+    }
+
+    // The call itself waits all the time, unless a signal ends it. The one that asks again would hide it.
+    #[test]
+    fn the_system_sleeps_for_the_given_time() {
+        let mut wait_period = WaitEpoll::new().unwrap();
+        let limit = Timespec {
+            tv_sec: 0,
+            tv_nsec: 10_000_000,
+        };
+        loop {
+            let start = Instant::now();
+            match system_wait(
+                &wait_period.epoll,
+                &mut wait_period.raw_values,
+                Some(&limit),
+            ) {
+                Ok(events) => {
+                    assert!(events.is_empty());
+                    assert!(start.elapsed() >= Duration::from_millis(10));
+                    break;
+                }
+                Err(error) => assert_eq!(error, Errno::INTR),
+            }
+        }
     }
 
     // The system is asked for exactly the time given, also when a signal ends the wait.

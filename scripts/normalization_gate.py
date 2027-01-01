@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compara tres CSV de costo_normalizacion con la línea base de normalización."""
+"""Compares three CSV files of normalization_cost with the baseline of the normalization."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ Rows = Iterator[tuple[int, list[str]]]
 
 
 class DataInvalid(Exception):
-    """La corrida o la línea base incumplen el contrato."""
+    """A run or the baseline does not meet the contract."""
 
 
 def fingerprint_output(output_result: str) -> tuple[str, str]:
@@ -82,23 +82,23 @@ class Run:
     cases: tuple[Percentiles, ...]
 
 
-def integer_configuration(data: dict, data_field: str, desde: int, hasta: int) -> int:
+def integer_configuration(data: dict, data_field: str, low: int, high: int) -> int:
     input_value = data.get(data_field)
-    if type(input_value) is not int or not desde <= input_value <= hasta:
-        raise DataInvalid(f"{data_field} debe ser un entero entre {desde} y {hasta}")
+    if type(input_value) is not int or not low <= input_value <= high:
+        raise DataInvalid(f"{data_field} has to be an integer between {low} and {high}")
     return input_value
 
 
 def text_configuration(data: dict, data_field: str) -> str:
     spoken_text = data.get(data_field)
     if not isinstance(spoken_text, str) or not spoken_text.strip():
-        raise DataInvalid(f"{data_field} debe contener texto")
+        raise DataInvalid(f"{data_field} has to have text")
     return spoken_text
 
 
 def read_case(data: object, historic: bool) -> Case:
     if not isinstance(data, dict):
-        raise DataInvalid("cada caso debe ser una tabla")
+        raise DataInvalid("each case has to be a table")
     p95 = p99 = None
     if historic or "p95_ns" in data or "p99_ns" in data:
         p95 = integer_configuration(data, "p95_ns", 1, LIMIT_E4_NS)
@@ -116,7 +116,7 @@ def read_case(data: object, historic: bool) -> Case:
 def read_cases(data: dict, data_field: str, quantity: int, historic: bool) -> tuple[Case, ...]:
     rows = data.get(data_field)
     if not isinstance(rows, list) or len(rows) != quantity:
-        raise DataInvalid(f"se requieren {quantity} tablas de {data_field}")
+        raise DataInvalid(f"{quantity} tables of {data_field} are needed")
     return tuple(read_case(row_entry, historic) for row_entry in rows)
 
 
@@ -130,7 +130,7 @@ def read_line_base(file_path: Path, widened: bool = False) -> LineBase:
         if widened:
             cases += read_cases(data, "caso_ampliado", CASES_ADDITIONAL, historic=False)
         if len({use_case.object_name for use_case in cases}) != len(cases):
-            raise DataInvalid("hay nombres de caso repetidos")
+            raise DataInvalid("there are repeated names of cases")
         return LineBase(margin, cases)
     except (tomllib.TOMLDecodeError, UnicodeError, DataInvalid) as error:
         raise DataInvalid(f"{file_path}: {error}") from error
@@ -139,17 +139,17 @@ def read_line_base(file_path: Path, widened: bool = False) -> LineBase:
 def next_row(rows: Rows, value_type: str) -> tuple[int, list[str]]:
     item = next(rows, None)
     if item is None:
-        raise DataInvalid(f"faltan filas de {value_type}")
+        raise DataInvalid(f"there are missing rows of {value_type}")
     number, data_fields = item
     if len(data_fields) != len(HEADER):
-        raise DataInvalid(f"registro {number}: se esperan {len(HEADER)} columnas")
+        raise DataInvalid(f"record {number}: {len(HEADER)} columns are expected")
     return number, data_fields
 
 
 def require_row(rows: Rows, anticipated: list[str]) -> None:
     number, row_entry = next_row(rows, anticipated[0])
     if row_entry != anticipated:
-        raise DataInvalid(f"registro {number}: {anticipated[0]} o identidad de caso incorrecta")
+        raise DataInvalid(f"record {number}: {anticipated[0]} or wrong identity of the case")
 
 
 def verify_corpus(rows: Rows, cases: tuple[Case, ...]) -> tuple[tuple[str, str], ...]:
@@ -192,13 +192,13 @@ def verify_corpus(rows: Rows, cases: tuple[Case, ...]) -> tuple[tuple[str, str],
 def read_ns(rows: Rows, name_prefix: list[str], fingerprint: tuple[str, str]) -> int:
     number, row_entry = next_row(rows, name_prefix[0])
     if row_entry[:7] != name_prefix or tuple(row_entry[8:]) != fingerprint:
-        raise DataInvalid(f"registro {number}: {name_prefix[0]}, posición o huella incorrecta")
+        raise DataInvalid(f"record {number}: {name_prefix[0]}, wrong position or fingerprint")
     spoken_text = row_entry[7]
     if len(spoken_text) > 20 or not spoken_text.isascii() or not spoken_text.isdecimal():
-        raise DataInvalid(f"registro {number}: duración en ns inválida")
+        raise DataInvalid(f"record {number}: invalid duration in ns")
     duration = int(spoken_text)
     if duration > MAXIMUM_U64:
-        raise DataInvalid(f"registro {number}: duración en ns fuera de rango")
+        raise DataInvalid(f"record {number}: duration in ns out of range")
     return duration
 
 
@@ -240,7 +240,7 @@ def read_hot(rows: Rows, fingerprints: tuple[tuple[str, str], ...]) -> list[list
             samples[item_index].append(read_ns(rows, name_prefix, fingerprints[item_index]))
     extra = next(rows, None)
     if extra is not None:
-        raise DataInvalid(f"registro {extra[0]}: hay filas después de la última ronda")
+        raise DataInvalid(f"record {extra[0]}: there are rows after the last round")
     return samples
 
 
@@ -278,14 +278,14 @@ def read_run(file_path: Path, cases: tuple[Case, ...]) -> Run:
 
 def read_runs(routes: list[Path], line_base: LineBase) -> list[Run]:
     if len(routes) != PROCESSES:
-        raise DataInvalid(f"se requieren exactamente {PROCESSES} corridas")
+        raise DataInvalid(f"exactly {PROCESSES} runs are needed")
     run_instances = []
     preceding = {}
     for file_path in routes:
         run_instance = read_run(file_path, line_base.cases)
         if run_instance.signature in preceding:
             another_item = preceding[run_instance.signature]
-            raise DataInvalid(f"{file_path}: muestras calientes duplicadas de {another_item}")
+            raise DataInvalid(f"{file_path}: repeated warm samples of {another_item}")
         preceding[run_instance.signature] = file_path
         run_instances.append(run_instance)
     return run_instances
@@ -297,21 +297,21 @@ def inform_percentile(
     middle_value = statistics.median(input_values)
     upper_bound = None if base is None else base + margin
     detail = (
-        f"{object_name}: mediana {middle_value} ns, procesos "
+        f"{object_name}: median {middle_value} ns, processes "
         f"{', '.join(map(str, input_values))} ns, "
-        f"tope E4 {LIMIT_E4_NS} ns"
+        f"E4 limit {LIMIT_E4_NS} ns"
     )
     if upper_bound is None:
-        detail += ", sin referencia histórica"
+        detail += ", without a historical reference"
     else:
-        detail += f", base {base} ns, tope histórico {upper_bound} ns"
+        detail += f", base {base} ns, historical limit {upper_bound} ns"
     if middle_value > LIMIT_E4_NS:
-        return f"falla: {detail}. Supera el tope E4", False
+        return f"failure: {detail}. Over the E4 limit", False
     if upper_bound is not None and middle_value > upper_bound:
         if only_e4:
-            return f"aviso: {detail}. Supera el tope histórico provisional", True
-        return f"falla: {detail}. Supera el tope histórico", False
-    return f"bien: {detail}", True
+            return f"notice: {detail}. Over the historical limit, which is provisional", True
+        return f"failure: {detail}. Over the historical limit", False
+    return f"good: {detail}", True
 
 
 def inform_case(
@@ -333,9 +333,9 @@ def inform_case(
 def inform_run(number: int, run_instance: Run) -> str:
     control = run_instance.control
     return (
-        f"Proceso {number}, {run_instance.file_path.name}: primera llamada "
+        f"Process {number}, {run_instance.file_path.name}: first call "
         f"{run_instance.first_time_ns} ns. "
-        f"Control vacío sin restar: p50 {control.p50_ns} ns, p95 {control.p95_ns} ns, "
+        f"Empty control, not subtracted: p50 {control.p50_ns} ns, p95 {control.p95_ns} ns, "
         f"p99 {control.p99_ns} ns."
     )
 
@@ -348,12 +348,12 @@ def compare(run_instances: list[Run], base: LineBase, only_e4: bool = False) -> 
     ]
     issues = sum(not approved for _, approved in results)
     if issues:
-        print(f"Normalización: falló en {issues} percentiles.")
+        print(f"Normalization: failed in {issues} percentiles.")
     elif only_e4:
-        print("Normalización: todos los percentiles están dentro del presupuesto E4.")
+        print("Normalization: every percentile is within the E4 budget.")
     else:
-        print("Normalización: todos los percentiles están dentro de los topes.")
-    print(f"{PROCESSES} procesos, {ROUNDS} muestras calientes por frase y por proceso.")
+        print("Normalization: every percentile is within the limits.")
+    print(f"{PROCESSES} processes, {ROUNDS} warm samples for each phrase and process.")
     for number, run_instance in enumerate(run_instances, start=1):
         print(inform_run(number, run_instance))
     for detail, _ in results:
@@ -367,25 +367,25 @@ def main(call_arguments: list[str]) -> int:
     reader_command = orders.add_parser("comparar")
     reader_command.add_argument("--linea-base", type=Path, default=LINE_BASE, dest="line_base")
     reader_command.add_argument(
-        "--extended", action="store_true", help="acepta CSV de cinco frases", dest="widened"
+        "--extended", action="store_true", help="accept a CSV with five phrases", dest="widened"
     )
     reader_command.add_argument(
         "--solo-e4",
         action="store_true",
-        help="informa desvíos históricos sin fallar",
+        help="tell historical deviations without failing",
         dest="only_e4",
     )
-    reader_command.add_argument("run_instances", type=Path, nargs="+", metavar="corridas")
+    reader_command.add_argument("run_instances", type=Path, nargs="+", metavar="runs")
     options = parser.parse_args(call_arguments)
     try:
         line_base = read_line_base(options.line_base, options.widened)
         run_instances = read_runs(options.run_instances, line_base)
         return compare(run_instances, line_base, options.only_e4)
     except DataInvalid as error:
-        print(f"Normalización: datos inválidos. {error}", file=sys.stderr)
+        print(f"Normalization: invalid data. {error}", file=sys.stderr)
         return 1
     except OSError as error:
-        print(f"Normalización: falta acceso a un archivo. {error}", file=sys.stderr)
+        print(f"Normalization: a file cannot be opened. {error}", file=sys.stderr)
         return 2
 
 

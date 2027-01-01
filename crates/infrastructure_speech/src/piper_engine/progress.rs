@@ -74,21 +74,27 @@ mod test_suite {
         assert!(!progress.is_stuck(1, 0, after(201)));
     }
 
+    // The wait is in another thread, so one that never ends does not hold the tests.
     #[test]
     fn the_end_waits_no_more_than_its_limit() {
-        let start = Instant::now();
-        let clock = std::cell::Cell::new(start);
         let (hold, wait) = std::sync::mpsc::channel::<()>();
-        let stuck = std::thread::spawn(move || {
-            let _ = wait.recv();
+        let (ended, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let clock = std::cell::Cell::new(start);
+            let stuck = std::thread::spawn(move || {
+                let _ = wait.recv();
+            });
+            let nap = || {
+                clock.set(clock.get() + NAP);
+                assert!(clock.get() - start <= LONGEST_END + NAP, "waits too long");
+            };
+            join_before(stuck, || clock.get(), nap);
+            let _ = ended.send(clock.get() - start);
         });
-        let nap = || {
-            clock.set(clock.get() + NAP);
-            assert!(clock.get() - start <= LONGEST_END + NAP, "waits too long");
-        };
-        join_before(stuck, || clock.get(), nap);
-        assert!(clock.get() - start >= LONGEST_END);
+        let waited = end.recv_timeout(LONGEST_END * 5);
         drop(hold);
+        assert!(waited.is_ok_and(|waited| waited >= LONGEST_END));
     }
 
     #[test]

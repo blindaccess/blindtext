@@ -71,8 +71,8 @@ impl DeferredLoads {
 
     // Take the end of the page that has the focus. A frame that the user enters later is no page
     // that has just loaded, so the other ends of the application only wait a moment.
-    pub(super) fn take(&mut self, sender: &str, file_path: &str, now: Instant) -> bool {
-        let index = self.0.iter().position(|load| load.is_of(sender, file_path));
+    pub(super) fn take(&mut self, sender: &str, path: &str, now: Instant) -> bool {
+        let index = self.0.iter().position(|load| load.is_of(sender, path));
         let taken = index.and_then(|index| self.0.remove(index));
         self.0.retain(|load| {
             load.origin.as_reference().sender != sender

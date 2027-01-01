@@ -55,11 +55,11 @@ impl FlowQueries for ServiceMirror {
         &mut self,
         request: &mut RequestStream,
         bus: &mut TextFixed<B>,
-        file_path: &mut TextFixed<R>,
+        path: &mut TextFixed<R>,
     ) -> Result<Search, QueryRefusal> {
         let bearing = request.bearing;
         self.advance_stream_with(request, |correspondence| {
-            copy_stream(correspondence, bearing, bus, file_path)
+            copy_stream(correspondence, bearing, bus, path)
         })
     }
 
@@ -125,7 +125,7 @@ fn copy_stream<const B: usize, const R: usize>(
     correspondence: &MessageText<'_>,
     bearing: DirectionStream,
     bus: &mut TextFixed<B>,
-    file_path: &mut TextFixed<R>,
+    path: &mut TextFixed<R>,
 ) -> Search {
     match read_stream(correspondence, bearing) {
         None => Search::Unavailable,
@@ -138,9 +138,9 @@ fn copy_stream<const B: usize, const R: usize>(
                 return Search::Unavailable;
             }
             bus.clear();
-            file_path.clear();
+            path.clear();
             let _ = std::fmt::Write::write_str(bus, object_name);
-            let _ = std::fmt::Write::write_str(file_path, pathway);
+            let _ = std::fmt::Write::write_str(path, pathway);
             Search::Found
         }
     }
@@ -288,15 +288,15 @@ mod test_suite {
         let bytes = response_relations(&[(10, &[(":1.123", path)])]);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
         let mut bus = TextFixed::<B>::new();
-        let mut file_path = TextFixed::<R>::new();
+        let mut found_path = TextFixed::<R>::new();
         bus.write_str("b").unwrap();
-        file_path.write_str("p").unwrap();
+        found_path.write_str("p").unwrap();
         let bearing = DirectionStream::Forward;
-        let found = copy_stream(&correspondence, bearing, &mut bus, &mut file_path);
+        let found = copy_stream(&correspondence, bearing, &mut bus, &mut found_path);
         (
             found,
             bus.as_str().to_owned(),
-            file_path.as_str().to_owned(),
+            found_path.as_str().to_owned(),
         )
     }
 

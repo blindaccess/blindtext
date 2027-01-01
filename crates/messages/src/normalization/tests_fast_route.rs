@@ -86,14 +86,14 @@ fn corpus() -> Vec<String> {
     ];
     let mut randomness = Chance(20_261_117);
     for _ in 0..600 {
-        let mut spoken_text = String::new();
-        spoken_text.push_str(ENDPOINTS[randomness.following(ENDPOINTS.len())]);
+        let mut text = String::new();
+        text.push_str(ENDPOINTS[randomness.following(ENDPOINTS.len())]);
         for _ in 0..randomness.following(7) {
-            spoken_text.push_str(WORDS[randomness.following(WORDS.len())]);
-            spoken_text.push_str(SPACES[randomness.following(SPACES.len())]);
+            text.push_str(WORDS[randomness.following(WORDS.len())]);
+            text.push_str(SPACES[randomness.following(SPACES.len())]);
         }
-        spoken_text.push_str(ENDPOINTS[randomness.following(ENDPOINTS.len())]);
-        texts.push(spoken_text);
+        text.push_str(ENDPOINTS[randomness.following(ENDPOINTS.len())]);
+        texts.push(text);
     }
     texts
 }

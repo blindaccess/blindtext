@@ -63,13 +63,13 @@ fn reference(mirror: &Mirror, id: ObjectId) -> Option<AccessibleObject> {
     let (sender, path) = mirror.reference(id)?;
     Some(AccessibleObject {
         sender: sender.to_owned(),
-        file_path: path.to_owned(),
+        path: path.to_owned(),
     })
 }
 
 fn borrowed_value(accessible_object: &AccessibleObject) -> ReferenceObject<'_> {
     ReferenceObject {
         sender: &accessible_object.sender,
-        path: &accessible_object.file_path,
+        path: &accessible_object.path,
     }
 }

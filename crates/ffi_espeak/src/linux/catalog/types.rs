@@ -112,7 +112,7 @@ pub struct PriorityLanguageEspeak(pub(super) NonZeroU8);
 
 impl PriorityLanguageEspeak {
     #[must_use]
-    pub fn input_value(self) -> u8 {
+    pub fn number(self) -> u8 {
         self.0.get()
     }
 }
@@ -127,8 +127,8 @@ pub enum GenderSpeechEspeak {
 }
 
 impl From<u8> for GenderSpeechEspeak {
-    fn from(input_value: u8) -> Self {
-        match input_value {
+    fn from(number: u8) -> Self {
+        match number {
             0 => Self::NothingSelected,
             1 => Self::Masculine,
             2 => Self::Feminine,
@@ -145,7 +145,7 @@ pub enum AgeSpeechEspeak {
 }
 
 impl From<u8> for AgeSpeechEspeak {
-    fn from(input_value: u8) -> Self {
-        NonZeroU8::new(input_value).map_or(Self::NoSpecified, Self::Years)
+    fn from(number: u8) -> Self {
+        NonZeroU8::new(number).map_or(Self::NoSpecified, Self::Years)
     }
 }

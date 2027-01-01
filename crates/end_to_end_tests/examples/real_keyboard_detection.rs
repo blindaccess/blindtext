@@ -143,10 +143,10 @@ mod linux {
     }
 
     fn item_index(keyboard: &KeyboardVirtual) -> Outcome<u32> {
-        let file_path = PathBuf::from("/sys/devices/virtual/input").join(keyboard.sysname());
+        let device_folder = PathBuf::from("/sys/devices/virtual/input").join(keyboard.sysname());
         let upper_bound = Instant::now() + Duration::from_secs(3);
         loop {
-            for input_entry in fs::read_dir(&file_path)? {
+            for input_entry in fs::read_dir(&device_folder)? {
                 let object_name = input_entry?.file_name();
                 let Some(number) = object_name
                     .to_str()

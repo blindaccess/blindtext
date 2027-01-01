@@ -4,7 +4,7 @@ mod common;
 
 use common::generators::{
     Data, Kind, Simple, SimpleData, author, coincides, data_deep, data_record, depth,
-    fits_signature, signature_of, type_deep, value_type,
+    fits_signature, signature_of, type_deep, value_type, variant_of,
 };
 use common::{response_get_items, signal_state_changed};
 use infrastructure_dbus::{
@@ -52,7 +52,7 @@ fn inspect_state(signature: &str, project_data: &[Data]) -> Result<(), TestCaseE
                 .masthead()
                 .data_fields
                 .signature_body()
-                .spoken_text(),
+                .text(),
             signature
         );
 
@@ -129,6 +129,13 @@ fn a_type_that_does_not_fit_in_a_signature_is_not_a_variant_content() {
     let longest = Kind::Structure(vec![Kind::Simple(Simple::Byte); 253]);
     assert_eq!(longest.signature_text().len(), 255);
     assert!(fits_signature(&longest));
+    // and the variants are made only of what fits
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let mut is_made = |kind: &Kind| {
+        let types = Just(kind.clone()).boxed();
+        variant_of(types, 1).new_tree(&mut runner).is_ok()
+    };
+    assert!(is_made(&longest) && !is_made(&tree));
     let value = Data::Structure(vec![Data::Simple(SimpleData::Byte(1)); 253]);
     let variant = Data::Alternative(longest, Box::new(value));
     inspect_state("v", core::slice::from_ref(&variant)).unwrap();
@@ -151,13 +158,13 @@ proptest! {
     fn a_generated_message_that_is_corrupt_never_breaks(
         (signature, project_data) in body_to_the_random(),
         item_position in any::<prop::sample::Index>(),
-        input_value in any::<u8>(),
+        byte in any::<u8>(),
     ) {
         let mut buffer_data = vec![0_u8; 1 << 20];
         for order in COMMANDS {
             let length = assemble_message(&mut buffer_data, order, &signature, &project_data).map_err(failure)?.len();
             let mut corrupt = buffer_data[..length].to_vec();
-            corrupt[item_position.index(length)] = input_value;
+            corrupt[item_position.index(length)] = byte;
             if let Ok(correspondence) = MessageText::decode_message(&corrupt) {
                 for fetched_value in correspondence.input_values() {
                     if let Ok(fetched_value) = fetched_value {
@@ -250,11 +257,11 @@ fn write_state_changed(message_body: &mut Writer<'_>) -> Result<(), ErrorCable> 
 fn reference(
     message_body: &mut Writer<'_>,
     object_name: &str,
-    file_path: &str,
+    path: &str,
 ) -> Result<(), ErrorCable> {
     message_body.open_structure()?;
     message_body.write_string(object_name)?;
-    message_body.write_path(DirectoryPath::new(file_path.as_bytes())?)?;
+    message_body.write_path(DirectoryPath::new(path.as_bytes())?)?;
     message_body.close_structure();
     Ok(())
 }
@@ -273,8 +280,8 @@ struct Node<'a> {
 impl Node<'_> {
     fn write(&self, message_body: &mut Writer<'_>) -> Result<(), ErrorCable> {
         message_body.open_structure()?;
-        for file_path in self.routes {
-            reference(message_body, common::SENDER, file_path)?;
+        for path in self.routes {
+            reference(message_body, common::SENDER, path)?;
         }
         for number in self.index_and_children {
             message_body.write_i32(number)?;

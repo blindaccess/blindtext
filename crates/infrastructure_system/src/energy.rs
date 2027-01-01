@@ -18,8 +18,8 @@ pub fn read_source_energy() -> io::Result<SourceEnergy> {
 /// Variant with an injectable path for tests and other sysfs mounts.
 /// # Errors
 /// Propagates read errors except absence, and rejects invalid data.
-pub fn read_source_energy_in(file_path: &Path) -> io::Result<SourceEnergy> {
-    let entries = match fs::read_dir(file_path) {
+pub fn read_source_energy_in(folder: &Path) -> io::Result<SourceEnergy> {
+    let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(SourceEnergy::Unrecognized);
@@ -129,16 +129,16 @@ fn read_data(file_path: &Path) -> io::Result<Option<String>> {
             "energia.dato_excedido",
         ));
     }
-    let spoken_text = std::str::from_utf8(&bytes)
+    let contents = std::str::from_utf8(&bytes)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "energia.codificacion_invalida"))?;
-    let input_value = spoken_text.trim();
-    if input_value.is_empty() {
+    let value = contents.trim();
+    if value.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "energia.dato_vacio",
         ));
     }
-    Ok(Some(input_value.to_owned()))
+    Ok(Some(value.to_owned()))
 }
 
 #[cfg(test)]
@@ -156,25 +156,25 @@ mod test_suite {
 
     impl TreeTemporary {
         fn new() -> Self {
-            let file_path = std::env::temp_dir().join(format!(
+            let folder = std::env::temp_dir().join(format!(
                 "blindtext-energia-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            fs::create_dir(&file_path).unwrap();
-            Self(file_path)
+            fs::create_dir(&folder).unwrap();
+            Self(folder)
         }
 
         fn supply(&self, object_name: &str, value_type: &str, input_values: &[(&str, &str)]) {
             let directory = self.0.join(object_name);
             fs::create_dir(&directory).unwrap();
             fs::write(directory.join("type"), value_type).unwrap();
-            for (keycode, input_value) in input_values {
-                fs::write(directory.join(keycode), input_value).unwrap();
+            for (keycode, value) in input_values {
+                fs::write(directory.join(keycode), value).unwrap();
             }
         }
 
-        fn file_path(&self) -> &Path {
+        fn folder(&self) -> &Path {
             &self.0
         }
     }
@@ -190,7 +190,7 @@ mod test_suite {
         let tree = TreeTemporary::new();
         tree.supply("ac", "Mains", &[("online", "1\n")]);
         assert_eq!(
-            read_source_energy_in(tree.file_path()).unwrap(),
+            read_source_energy_in(tree.folder()).unwrap(),
             SourceEnergy::External
         );
     }
@@ -208,7 +208,7 @@ mod test_suite {
             ],
         );
         assert_eq!(
-            read_source_energy_in(tree.file_path()).unwrap(),
+            read_source_energy_in(tree.folder()).unwrap(),
             SourceEnergy::Unrecognized
         );
     }
@@ -225,7 +225,7 @@ mod test_suite {
                 ("status", "Discharging"),
             ],
         );
-        let peripheral = tree.file_path().join("usb");
+        let peripheral = tree.folder().join("usb");
         fs::create_dir(&peripheral).unwrap();
         fs::write(peripheral.join("scope"), "Device").unwrap();
         fs::write(peripheral.join("type"), "USB").unwrap();
@@ -233,7 +233,7 @@ mod test_suite {
         fs::create_dir(peripheral.join("online")).unwrap();
 
         assert_eq!(
-            read_source_energy_in(tree.file_path()).unwrap(),
+            read_source_energy_in(tree.folder()).unwrap(),
             SourceEnergy::Battery
         );
     }
@@ -241,13 +241,13 @@ mod test_suite {
     #[test]
     fn system_power_source_errors_propagate_without_false_online_status() {
         let tree = TreeTemporary::new();
-        let operating_system = tree.file_path().join("usb");
+        let operating_system = tree.folder().join("usb");
         fs::create_dir(&operating_system).unwrap();
         fs::write(operating_system.join("scope"), "System").unwrap();
         fs::write(operating_system.join("type"), "USB").unwrap();
         fs::create_dir(operating_system.join("online")).unwrap();
 
-        let error = read_source_energy_in(tree.file_path()).unwrap_err();
+        let error = read_source_energy_in(tree.folder()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::IsADirectory);
     }
 
@@ -260,7 +260,7 @@ mod test_suite {
             &[("present", "1\n"), ("status", "Discharging\n")],
         );
         assert_eq!(
-            read_source_energy_in(tree.file_path()).unwrap(),
+            read_source_energy_in(tree.folder()).unwrap(),
             SourceEnergy::Battery
         );
     }
@@ -269,17 +269,17 @@ mod test_suite {
     fn returns_unknown_for_missing_empty_or_offline_only_path() {
         let tree = TreeTemporary::new();
         assert_eq!(
-            read_source_energy_in(&tree.file_path().join("no-existe")).unwrap(),
+            read_source_energy_in(&tree.folder().join("no-existe")).unwrap(),
             SourceEnergy::Unrecognized
         );
         assert_eq!(
-            read_source_energy_in(tree.file_path()).unwrap(),
+            read_source_energy_in(tree.folder()).unwrap(),
             SourceEnergy::Unrecognized
         );
         tree.supply("usb", "USB", &[("online", "0")]);
         tree.supply("bat", "Battery", &[("present", "1"), ("status", "Unknown")]);
         assert_eq!(
-            read_source_energy_in(tree.file_path()).unwrap(),
+            read_source_energy_in(tree.folder()).unwrap(),
             SourceEnergy::Unrecognized
         );
     }
@@ -294,7 +294,7 @@ mod test_suite {
         );
         tree.supply("mains", "Mains", &[("online", "1")]);
         assert_eq!(
-            read_source_energy_in(tree.file_path()).unwrap(),
+            read_source_energy_in(tree.folder()).unwrap(),
             SourceEnergy::External
         );
     }
@@ -305,14 +305,14 @@ mod test_suite {
             let tree = TreeTemporary::new();
             tree.supply("fuente", value_type, &[("online", "1")]);
             assert_eq!(
-                read_source_energy_in(tree.file_path()).unwrap(),
+                read_source_energy_in(tree.folder()).unwrap(),
                 SourceEnergy::Unrecognized
             );
         }
         let tree = TreeTemporary::new();
         tree.supply("usb", "USB_PD", &[("online", "1")]);
         assert_eq!(
-            read_source_energy_in(tree.file_path()).unwrap(),
+            read_source_energy_in(tree.folder()).unwrap(),
             SourceEnergy::External
         );
     }
@@ -321,13 +321,13 @@ mod test_suite {
     fn read_limit_and_malformed_value_return_invalid_data() {
         let tree = TreeTemporary::new();
         tree.supply("usb", "USB", &[("online", "1".repeat(129).as_str())]);
-        let error = read_source_energy_in(tree.file_path()).unwrap_err();
+        let error = read_source_energy_in(tree.folder()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 
-        fs::remove_dir_all(tree.file_path()).unwrap();
+        fs::remove_dir_all(tree.folder()).unwrap();
         let tree = TreeTemporary::new();
         tree.supply("usb", "USB", &[("online", "2")]);
-        let error = read_source_energy_in(tree.file_path()).unwrap_err();
+        let error = read_source_energy_in(tree.folder()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }

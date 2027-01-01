@@ -53,8 +53,8 @@ impl Drop for GuardCallback {
             return;
         }
         let _ = INTERVAL_CALLBACK.try_with(|interval| {
-            let current_item = interval.take();
-            match current_item {
+            let taken = interval.take();
+            match taken {
                 Some((ticket, guard)) if Some(ticket) == self.ticket => {
                     drop(ManuallyDrop::into_inner(guard));
                 }

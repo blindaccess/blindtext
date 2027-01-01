@@ -8,11 +8,11 @@ use crate::language::SessionLanguage;
 // Say the paragraph and line attributes that changed, or every reported one on request.
 pub(super) fn write_paragraph(
     speech: &mut FormatSpeech<'_, impl Write>,
-    current_item: &CharacterFormat,
+    new_format: &CharacterFormat,
     previous: Option<&CharacterFormat>,
 ) -> fmt::Result {
     let language = speech.language;
-    let style = Some(current_item.paragraph.style_name.as_str()).filter(|name| !name.is_empty());
+    let style = Some(new_format.paragraph.style_name.as_str()).filter(|name| !name.is_empty());
     let previous_style = previous
         .map(|format| format.paragraph.style_name.as_str())
         .filter(|name| !name.is_empty());
@@ -21,10 +21,10 @@ pub(super) fn write_paragraph(
         style,
         previous_style,
     )?;
-    write_line_height(speech, current_item, previous)?;
+    write_line_height(speech, new_format, previous)?;
     speech.changed_text(
         language.text("Modo de escritura", "Writing mode"),
-        current_item
+        new_format
             .paragraph
             .writing_mode
             .map(|mode| name_writing_mode(mode, language)),
@@ -32,17 +32,17 @@ pub(super) fn write_paragraph(
             .and_then(|format| format.paragraph.writing_mode)
             .map(|mode| name_writing_mode(mode, language)),
     )?;
-    write_decoration_lines(speech, current_item, previous)?;
-    write_vertical_align(speech, current_item, previous)
+    write_decoration_lines(speech, new_format, previous)?;
+    write_vertical_align(speech, new_format, previous)
 }
 
 // Say the vertical alignment by keyword or by the percent the run is moved.
 fn write_vertical_align(
     speech: &mut FormatSpeech<'_, impl Write>,
-    current_item: &CharacterFormat,
+    new_format: &CharacterFormat,
     previous: Option<&CharacterFormat>,
 ) -> fmt::Result {
-    let current = current_item.composition.vertical_align;
+    let current = new_format.composition.vertical_align;
     if current == previous.and_then(|format| format.composition.vertical_align) {
         return Ok(());
     }
@@ -69,10 +69,10 @@ fn write_vertical_align(
 // Say the line height in percent or millimetres with the decimal mark of the language.
 fn write_line_height(
     speech: &mut FormatSpeech<'_, impl Write>,
-    current_item: &CharacterFormat,
+    new_format: &CharacterFormat,
     previous: Option<&CharacterFormat>,
 ) -> fmt::Result {
-    let current = current_item.paragraph.line_height;
+    let current = new_format.paragraph.line_height;
     if current == previous.and_then(|format| format.paragraph.line_height) {
         return Ok(());
     }
@@ -98,10 +98,10 @@ fn write_line_height(
 // Say each line the decoration draws, or none.
 fn write_decoration_lines(
     speech: &mut FormatSpeech<'_, impl Write>,
-    current_item: &CharacterFormat,
+    new_format: &CharacterFormat,
     previous: Option<&CharacterFormat>,
 ) -> fmt::Result {
-    let current = current_item.composition.decoration_lines;
+    let current = new_format.composition.decoration_lines;
     if current == previous.and_then(|format| format.composition.decoration_lines) {
         return Ok(());
     }

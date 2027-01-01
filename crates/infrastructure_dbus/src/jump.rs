@@ -72,8 +72,8 @@ impl<'a> Reader<'a> {
         let mut interior = self.inside()?;
         interior.line_up(Alignment::Eight)?;
         // Recursion has a limit: `inside` fails when going past 64 levels.
-        for data_field in data_fields {
-            interior.bypass(data_field)?;
+        for field in data_fields {
+            interior.bypass(field)?;
         }
         self.reach(&interior);
         Ok(())
@@ -91,11 +91,11 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::input_value::Values;
+    use crate::amount::Values;
     use crate::order::OrderBytes;
 
-    fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-        TypeUnique::new(spoken_text.as_bytes()).unwrap()
+    fn value_type(signature: &str) -> TypeUnique<'_> {
+        TypeUnique::new(signature.as_bytes()).unwrap()
     }
 
     fn compact_object(project_data: &[u8]) -> Reader<'_> {
@@ -244,7 +244,7 @@ mod test_suite {
         let variant = reader.read_variant().unwrap();
         assert_eq!(reader.remaining(), 0);
         assert_eq!(
-            variant.input_value().unwrap_err(),
+            variant.value().unwrap_err(),
             ErrorCable::BooleanInvalid { input_value: 2 }
         );
     }

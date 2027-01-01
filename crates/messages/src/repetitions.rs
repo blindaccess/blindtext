@@ -14,16 +14,16 @@ use domain::PunctuationLevel;
 ///
 /// Returns the writer's error if it cannot complete the output.
 pub fn write_repetitions(
-    spoken_text: &str,
+    text: &str,
     threshold: usize,
     tier: PunctuationLevel,
     destination: &mut impl Write,
 ) -> fmt::Result {
     if threshold < 2 {
-        return destination.write_str(spoken_text);
+        return destination.write_str(text);
     }
 
-    let mut characters = spoken_text.chars().peekable();
+    let mut characters = text.chars().peekable();
     let mut output = SpanWriter::new(destination);
     while let Some(character) = characters.next() {
         let mut quantity = 1usize;

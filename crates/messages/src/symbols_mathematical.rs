@@ -51,7 +51,22 @@ mod test_suite {
         assert_eq!(CATALOG.len(), 12);
     }
 
-    // The generated catalog is sorted, skips ASCII and does not repeat this one.
+    // Every symbol of this file has a name in the generated catalog too, and the one of this file is said.
+    #[test]
+    fn the_names_of_this_catalog_win() {
+        use crate::language::SessionLanguage::{English, Spanish};
+        let is_generated = |symbol: &char| {
+            let generated = &crate::symbols_unicode::CATALOG;
+            generated.iter().any(|(other, _, _)| other == symbol)
+        };
+        for (symbol, spanish, english) in CATALOG {
+            assert!(is_generated(&symbol), "{symbol} is only in this catalog");
+            assert_eq!(super::name(symbol, Spanish), Some(spanish));
+            assert_eq!(super::name(symbol, English), Some(english));
+        }
+    }
+
+    // The generated catalog is sorted and skips ASCII.
     #[test]
     fn unicode_catalog_is_sorted_and_names_arrows_and_currency() {
         let generated = &crate::symbols_unicode::CATALOG;

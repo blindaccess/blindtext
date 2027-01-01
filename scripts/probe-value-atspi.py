@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contrasta el dato de la señal de valor con CurrentValue en el bus AT-SPI."""
+"""Compares the data of the value signal with CurrentValue on the AT-SPI bus."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def change_event(
             flush=True,
         )
     except GLib.Error as error:
-        print(f"{hour} {sender} {file_path} error de CurrentValue: {error}", flush=True)
+        print(f"{hour} {sender} {file_path} error of CurrentValue: {error}", flush=True)
 
 
 def main() -> None:

@@ -15,26 +15,26 @@ use std::time::Instant;
 /// Returns the same admission errors as `request_phonemes`.
 pub fn request_ipa_daniela(
     engine: &mut Espeak,
-    spoken_text: &str,
+    text: &str,
     deadline: Instant,
 ) -> Result<IdPhonemes, ErrorPhonemes> {
-    engine.request_phonemes_mode(spoken_text, deadline, ModePhonemes::Daniela)
+    engine.request_phonemes_mode(text, deadline, ModePhonemes::Daniela)
 }
 
 pub(super) fn phonemize(
     engine: &mut EngineEspeak,
-    spoken_text: &CStr,
+    text: &CStr,
     destination: &mut [u8],
     keep_going: &mut dyn FnMut() -> bool,
 ) -> Result<usize, ErrorEspeak> {
     let mut area = [0; CAPACITY_PHONEMES];
     let mut converter = Adapter::new(destination);
     let outcome =
-        engine.phonemize_clauses(spoken_text, &mut area, keep_going, |clause| match converter
-            .add_to_end(clause.ipa, clause.terminator)
-        {
-            Ok(()) => ControlFlow::Continue(()),
-            Err(error) => ControlFlow::Break(error),
+        engine.phonemize_clauses(text, &mut area, keep_going, |clause| {
+            match converter.add_to_end(clause.ipa, clause.terminator) {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(error) => ControlFlow::Break(error),
+            }
         })?;
     match outcome {
         ControlFlow::Break(error) => Err(error),

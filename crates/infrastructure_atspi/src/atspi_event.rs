@@ -80,7 +80,7 @@ pub struct AtspiEvent<'a> {
     /// second datum.
     pub data2: i32,
     /// Variant holding the event value, not decoded.
-    pub input_value: Alternative<'a>,
+    pub value: Alternative<'a>,
     properties: Dictionary<'a>,
 }
 
@@ -120,8 +120,8 @@ impl<'a> AtspiEvent<'a> {
     /// `TextChanged`.
     #[must_use]
     pub fn text_of_value(&self) -> Option<&'a str> {
-        match self.input_value.input_value().ok()? {
-            Amount::StringValue(spoken_text) => spoken_text.spoken_text().ok(),
+        match self.value.value().ok()? {
+            Amount::StringValue(string) => string.text().ok(),
             _ => None,
         }
     }
@@ -129,7 +129,7 @@ impl<'a> AtspiEvent<'a> {
     /// Reads a reference to another object when the event includes it.
     #[must_use]
     pub fn reference_of_value(&self) -> Option<ReferenceObject<'a>> {
-        let (sender, path) = crate::batch::reference(self.input_value.input_value().ok()?)?;
+        let (sender, path) = crate::batch::reference(self.value.value().ok()?)?;
         Some(ReferenceObject { sender, path })
     }
 
@@ -146,15 +146,15 @@ impl<'a> AtspiEvent<'a> {
     /// The dictionary is malformed before finding it.
     pub fn property(&self, object_name: &str) -> Result<Option<Amount<'a>>, ErrorCable> {
         for input_entry in self.properties() {
-            let (keycode, input_value) = input_entry?;
+            let (keycode, value) = input_entry?;
             let Amount::StringValue(keycode) = keycode else {
                 continue;
             };
             if keycode.bytes() != object_name.as_bytes() {
                 continue;
             }
-            return Ok(match input_value {
-                Amount::Alternative(variant) => Some(variant.input_value()?),
+            return Ok(match value {
+                Amount::Alternative(variant) => Some(variant.value()?),
                 other_item => Some(other_item),
             });
         }
@@ -199,9 +199,9 @@ pub fn decode_event<'a>(correspondence: &MessageText<'a>) -> Result<AtspiEvent<'
     let class_kind = event_class(interface, value_type).ok_or(ErrorEvent::InterfaceForeign)?;
     let sender = present(data_fields.sender, "el remitente")?;
     let path = data_fields
-        .file_path
+        .path
         .ok_or(ErrorEvent::FieldMissing("la ruta"))?
-        .spoken_text();
+        .text();
     if data_fields.signature_body().bytes() != SIGNATURE_EVENT {
         return Err(ErrorEvent::SignatureInvalidates);
     }
@@ -209,10 +209,10 @@ pub fn decode_event<'a>(correspondence: &MessageText<'a>) -> Result<AtspiEvent<'
         detail,
         data1,
         data2,
-        input_value,
+        value,
         properties,
     } = Body::read_from(correspondence)?;
-    let (detail, operating_system) = separate_suffix_system(detail.spoken_text()?);
+    let (detail, operating_system) = separate_suffix_system(detail.text()?);
     Ok(AtspiEvent {
         accessible_object: ReferenceObject { sender, path },
         class_kind,
@@ -221,14 +221,14 @@ pub fn decode_event<'a>(correspondence: &MessageText<'a>) -> Result<AtspiEvent<'
         operating_system,
         data1,
         data2,
-        input_value,
+        value,
         properties,
     })
 }
 
 /// The text of a header field that an event has to carry.
 fn present<'a>(field: Option<StringValue<'a>>, name: &'static str) -> Result<&'a str, ErrorEvent> {
-    Ok(field.ok_or(ErrorEvent::FieldMissing(name))?.spoken_text()?)
+    Ok(field.ok_or(ErrorEvent::FieldMissing(name))?.text()?)
 }
 
 /// The five values of the body of an event.
@@ -236,7 +236,7 @@ struct Body<'a> {
     detail: StringValue<'a>,
     data1: i32,
     data2: i32,
-    input_value: Alternative<'a>,
+    value: Alternative<'a>,
     properties: Dictionary<'a>,
 }
 
@@ -248,7 +248,7 @@ impl<'a> Body<'a> {
             Some(Amount::StringValue(detail)),
             Some(Amount::I32(data1)),
             Some(Amount::I32(data2)),
-            Some(Amount::Alternative(input_value)),
+            Some(Amount::Alternative(value)),
             Some(Amount::Dictionary(properties)),
         ) = (next()?, next()?, next()?, next()?, next()?)
         else {
@@ -258,7 +258,7 @@ impl<'a> Body<'a> {
             detail,
             data1,
             data2,
-            input_value,
+            value,
             properties,
         })
     }
@@ -273,7 +273,7 @@ fn following<'a>(
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::tests_common::input_event;
+    use crate::tests_common::event_bytes;
 
     // Leave near matches and internal markers intact.
     #[test]
@@ -312,7 +312,7 @@ mod test_suite {
             ("Window", "TextChanged", "insert", None),
         ];
         for (class_kind, value_type, detail, anticipated) in cases {
-            let bytes = input_event(
+            let bytes = event_bytes(
                 [class_kind, value_type],
                 [":1.7", "/campo"],
                 detail,
@@ -320,9 +320,9 @@ mod test_suite {
                 None,
             );
             let correspondence = MessageText::decode_message(&bytes).unwrap();
-            let input_event = decode_event(&correspondence).unwrap();
+            let event = decode_event(&correspondence).unwrap();
             assert_eq!(
-                input_event.change_text_without_mark_of_system(),
+                event.change_text_without_mark_of_system(),
                 anticipated,
                 "{detail}"
             );

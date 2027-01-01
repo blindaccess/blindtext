@@ -100,12 +100,12 @@ mod test_suite {
 
     // Follow the focus through these objects of an application, and tell where it goes back.
     fn back_from(path: &[&str], known: &[&str], panels: &[&str]) -> Vec<String> {
-        let object = |file_path| FocusedObject {
+        let object = |step| FocusedObject {
             reference: ReferenceObject {
                 sender: ":1.7",
-                path: file_path,
+                path: step,
             },
-            is_known: known.contains(&file_path),
+            is_known: known.contains(&step),
         };
         let mut hidden = HiddenControls::default();
         for pair in path.windows(2) {

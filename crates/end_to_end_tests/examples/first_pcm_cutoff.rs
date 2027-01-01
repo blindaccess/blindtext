@@ -15,6 +15,9 @@
 //! backpressure. It prints one line per phrase (`cutoff: ...`) and a summary per phrase.
 
 #[cfg(any(target_os = "linux", test))]
+#[path = "support/measured_pause.rs"]
+mod measured_pause;
+#[cfg(any(target_os = "linux", test))]
 #[path = "support/measured_rounds.rs"]
 mod measured_rounds;
 #[cfg(target_os = "linux")]
@@ -32,6 +35,7 @@ mod measurement {
     use ffi_espeak::PreparationEspeak;
     use infrastructure_speech::{ConfigurationEspeak, Espeak};
 
+    use super::measured_pause::measured_pause;
     use super::measured_rounds::measured_rounds;
     use super::ring_capacity::ring_capacity;
 
@@ -48,14 +52,28 @@ mod measurement {
         first_pcm_us: f64,
     }
 
+    /// What was asked for on the command line.
+    struct Request {
+        rounds: usize,
+        fixed_pause: Option<Duration>,
+        ring: f64,
+    }
+
+    // Read everything before the engine starts.
+    fn read_request(mut call_arguments: impl Iterator<Item = String>) -> Result<Request, String> {
+        Ok(Request {
+            rounds: measured_rounds(call_arguments.next().as_deref())?,
+            fixed_pause: measured_pause(call_arguments.next().as_deref())?,
+            ring: ring_capacity(call_arguments.next().as_deref(), RING_AUDIO)?,
+        })
+    }
+
     pub fn execute() -> Result<(), Box<dyn Error>> {
-        let mut call_arguments = std::env::args().skip(1);
-        let rounds = measured_rounds(call_arguments.next().as_deref())?;
-        let pause_ms: u64 = call_arguments
-            .next()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(500);
-        let ring = ring_capacity(call_arguments.next().as_deref(), RING_AUDIO)?;
+        let Request {
+            rounds,
+            fixed_pause,
+            ring,
+        } = read_request(std::env::args().skip(1))?;
         let preparation = PreparationEspeak::new()?;
         let mut engine = Espeak::make(preparation, ConfigurationEspeak::default())?;
         let frequency = f64::from(engine.frequency());
@@ -77,7 +95,7 @@ mod measurement {
                 &mut engine,
                 order,
                 (frequency, ring),
-                pause_ms,
+                fixed_pause,
                 &mut randomness,
             )?;
             measured_values.push(Measurement {
@@ -96,15 +114,13 @@ mod measurement {
         engine: &mut Espeak,
         order: Instant,
         (frequency, ring): (f64, f64),
-        pause_ms: u64,
+        fixed_pause: Option<Duration>,
         randomness: &mut u64,
     ) -> Result<f64, Box<dyn Error>> {
-        let pause = if pause_ms == 0 {
+        let pause = fixed_pause.unwrap_or_else(|| {
             *randomness = following(*randomness);
             Duration::from_micros(*randomness % 1_200_000)
-        } else {
-            Duration::from_millis(pause_ms)
-        };
+        });
         let mut destination = [0.0_f32; SAMPLES_PER_CHUNK];
         let mut consumed_items = 0.0_f64;
         let mut initial = None;
@@ -127,6 +143,11 @@ mod measurement {
                 {
                     consumed_items += audio_chunk.samples as f64;
                 }
+            }
+            // nothing else comes of this phrase, so there is nothing to ask for
+            if audio_chunk.completed_record && initial.is_some() {
+                thread::sleep(pause.saturating_sub(order.elapsed()));
+                break;
             }
             thread::yield_now();
         }

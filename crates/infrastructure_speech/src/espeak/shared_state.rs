@@ -38,25 +38,25 @@ pub(super) struct OrderText {
     pub(super) operation_mode: ModeSynthesis,
     pub(super) id: u64,
     pub(super) epoch: MarkGeneration,
-    pub(super) spoken_text: TextValidated,
+    pub(super) text: TextValidated,
 }
 
 impl OrderText {
     pub(super) fn new(
         id: u64,
-        spoken_text: &str,
+        text: &str,
         epoch: MarkGeneration,
         operation_mode: ModeSynthesis,
     ) -> Result<Self, ErrorEngineSpeech> {
-        if operation_mode == ModeSynthesis::Key && spoken_text.is_empty() {
+        if operation_mode == ModeSynthesis::Key && text.is_empty() {
             return Err(ErrorEngineSpeech::NameKeyEmpty);
         }
-        let contents_value = TextValidated::new(spoken_text).map_err(error_validation_text)?;
+        let contents_value = TextValidated::new(text).map_err(error_validation_text)?;
         let order = Self {
             operation_mode,
             id,
             epoch,
-            spoken_text: contents_value,
+            text: contents_value,
         };
         Ok(order)
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regresiones offline del catálogo español y de su generación reproducible."""
+"""Tests, without network, of the Spanish catalog and of its reproducible generation."""
 
 import contextlib
 import importlib.util
@@ -48,7 +48,7 @@ def points(intervals: list[tuple[int, int]]) -> set[int]:
 
 class TestsEmojis(unittest.TestCase):
     def copy_fixture(self) -> Path:
-        temporary = tempfile.TemporaryDirectory(prefix="blindtext-emojis-prueba-")
+        temporary = tempfile.TemporaryDirectory(prefix="blindtext-emojis-test-")
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         shutil.copytree(ROOT / "recursos", root / "recursos")
@@ -65,14 +65,14 @@ class TestsEmojis(unittest.TestCase):
         data = file_path.read_bytes()
         file_path.write_bytes(data.replace(b"llave de apertura", b"clave de apertura", 1))
         self.assertEqual(len(data), file_path.stat().st_size)
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Hash inválido"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Invalid hash"):
             GENERATOR.read_sources(root)
 
     def test_detects_size_altered_and_versions_no_fixed(self) -> None:
         root = self.copy_fixture()
         file_path = root / GENERATOR.PATHS["emoji-test.txt"]
         file_path.write_bytes(file_path.read_bytes() + b"\n")
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Tamaño inválido"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Invalid size"):
             GENERATOR.read_sources(root)
         manifest = root / GENERATOR.PROVENANCE
         metadata = json.loads(manifest.read_text(encoding="utf-8"))
@@ -80,17 +80,17 @@ class TestsEmojis(unittest.TestCase):
         manifest.write_text(json.dumps(metadata), encoding="utf-8")
         with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "version_cldr"):
             GENERATOR.read_provenance(root)
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Versión Emoji"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Emoji version"):
             GENERATOR.extract_sequences("# Version: 17.0\n1F600 ; fully-qualified")
 
     def test_rejects_conflict_between_explicit_and_derived_even_with_vs16(self) -> None:
         explicit_value = xml('<annotation cp="❤" type="tts">corazón rojo</annotation>')
         derived = xml('<annotation cp="❤️" type="tts">otro nombre</annotation>')
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "conflicto"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "contradict"):
             GENERATOR.extract_names([explicit_value, derived])
 
     def test_fully_qualified_without_tts_fails_and_alias_without_tts_no_invents(self) -> None:
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Falta TTS"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "has no TTS"):
             GENERATOR.select_catalog({}, [("😀", "fully-qualified")])
         pairs, _, missing_items = GENERATOR.select_catalog({}, [("❤", "unqualified")])
         self.assertEqual(pairs, [])
@@ -111,7 +111,7 @@ class TestsEmojis(unittest.TestCase):
         self.assertEqual(
             [s for s, _ in pairs], sorted({s for s, _ in records}, key=lambda s: s.encode("utf-8"))
         )
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "estado distinto"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "another state"):
             GENERATOR.select_catalog(names, [("😀", "component"), ("😀", "fully-qualified")])
 
     def test_only_extracts_tts_without_invent_inheritance_or_absence(self) -> None:
@@ -122,7 +122,7 @@ class TestsEmojis(unittest.TestCase):
             '<annotation cp="🥳" type="tts">cara de fiesta</annotation>'
         )
         self.assertEqual(GENERATOR.extract_names([spoken_text]), {"🥳": "cara de fiesta"})
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Idioma"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "language"):
             GENERATOR.extract_names([xml("", language="en")])
 
     def test_rejects_name_empty_control_and_key_without_content(self) -> None:
@@ -134,7 +134,7 @@ class TestsEmojis(unittest.TestCase):
                 GENERATOR.incorporate_name({}, "😀", object_name)
         with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "control"):
             GENERATOR.incorporate_name({}, "\n", "control en clave")
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "sin contenido"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "no content"):
             GENERATOR.incorporate_name({}, "\ufe0f", "sin secuencia")
 
     def test_catalog_official_covers_sequences_and_names_spanish_real(self) -> None:
@@ -161,9 +161,9 @@ class TestsEmojis(unittest.TestCase):
             self.assertEqual(GENERATOR.execute(["--raiz", str(root)]), 0)
         self.assertEqual(destination.read_bytes(), original)
         self.assertEqual(destination.stat().st_mtime_ns, seal)
-        destination.write_bytes(original + b"// desactualizado\n")
+        destination.write_bytes(original + b"// out of date\n")
         changed = destination.read_bytes()
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "desactualizado"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Out of date"):
             GENERATOR.execute(["--comprobar", "--raiz", str(root)])
         self.assertEqual(destination.read_bytes(), changed)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -172,11 +172,11 @@ class TestsEmojis(unittest.TestCase):
 
     def test_rejects_corrupt_property_disorder_and_overlap(self) -> None:
         cases = [
-            ("0300 ; Extends", "Propiedad GCB"),
-            ("0300..XYZ ; Extend", "malformado"),
-            ("0301 ; Extend\n0300 ; Extend", "desordenados"),
-            ("0300 ; Extend\n0300 ; Extend", "desordenados"),
-            ("0300 ; Extend\n0300 ; SpacingMark", "solapados"),
+            ("0300 ; Extends", "GCB property"),
+            ("0300..XYZ ; Extend", "Malformed"),
+            ("0301 ; Extend\n0300 ; Extend", "not in order"),
+            ("0300 ; Extend\n0300 ; Extend", "not in order"),
+            ("0300 ; Extend\n0300 ; SpacingMark", "overlap"),
         ]
         for message_body, correspondence in cases:
             with (
@@ -187,16 +187,16 @@ class TestsEmojis(unittest.TestCase):
 
     def test_validates_limits_version_and_notice_of_properties(self) -> None:
         for range_extent in ["110000", "10FFFE..110000", "0301..0300"]:
-            with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "fuera de límite"):
+            with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "out of bounds"):
                 GENERATOR.extract_properties(gcb(f"{range_extent} ; Extend"))
         properties = GENERATOR.extract_properties(gcb("0000 ; Control\n10FFFF ; Extend"))
         self.assertEqual(properties["Extend"], [(0x10FFFF, 0x10FFFF)])
         self.assertEqual(properties["Control"], [(0, 0)])
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Versión GCB"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "GCB version"):
             GENERATOR.extract_properties(gcb("").replace("18.0.0", "17.0.0"))
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "aviso Unicode"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Unicode notice"):
             GENERATOR.extract_properties(gcb("").replace("©", "copyright"))
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Versión GCB"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "GCB version"):
             GENERATOR.extract_properties("")
 
     def test_merges_only_adjacency_without_fill_gaps(self) -> None:
@@ -204,7 +204,7 @@ class TestsEmojis(unittest.TestCase):
         merged = GENERATOR.merge_intervals(ranges)
         self.assertEqual(merged, [(0x0300, 0x0303), (0x0305, 0x0306)])
         self.assertEqual(points(merged), points(ranges))
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "solapados"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "overlap"):
             GENERATOR.merge_intervals([(0x0300, 0x0301), (0x0301, 0x0302)])
 
     def test_intervals_generated_match_with_the_properties_official(self) -> None:
@@ -236,12 +236,12 @@ class TestsEmojis(unittest.TestCase):
         file_path = root / GENERATOR.PATHS["GraphemeBreakProperty.txt"]
         original = file_path.read_bytes()
         file_path.write_bytes(original.replace(b"18.0.0", b"17.0.0", 1))
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Hash inválido"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Invalid hash"):
             GENERATOR.read_sources(root)
         manifest = root / GENERATOR.PROVENANCE
         metadata["fuentes"]["GraphemeBreakProperty.txt"]["licencia"] = "desconocida"
         manifest.write_text(json.dumps(metadata), encoding="utf-8")
-        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "Licencia GCB"):
+        with self.assertRaisesRegex(GENERATOR.ErrorCatalog, "GCB license"):
             GENERATOR.read_provenance(root)
 
     def test_check_detects_properties_altered_without_mutate_none_output(self) -> None:

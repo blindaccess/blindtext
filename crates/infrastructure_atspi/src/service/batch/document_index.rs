@@ -47,9 +47,9 @@ pub struct DocumentIndex {
 impl DocumentIndex {
     // Traverse the document from its root with the mirror's whole budget.
     fn start_discovery(&self, mirror: &Mirror) -> Option<DocumentDiscovery> {
-        let (_, file_path) = mirror.reference(self.root)?;
+        let (_, path) = mirror.reference(self.root)?;
         DocumentDiscovery::background(
-            file_path,
+            path,
             DiscoveryScope::Document,
             mirror.limits().objects_per_application,
         )

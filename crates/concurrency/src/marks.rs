@@ -163,9 +163,17 @@ mod test_suite {
     #[test]
     fn two_real_threads_preserve_all_samples_in_order() {
         const TOTAL: u32 = 200_000;
+        const FIRST: u32 = 512;
         let (mut output_writer, mut reader) = create_marks(1024).unwrap();
+        // a first batch that fits is read before the ring is filled, so the reader is there
+        let (confirm, confirmed) = std::sync::mpsc::channel();
         let threadlet = std::thread::spawn(move || {
-            for i in 0..TOTAL {
+            for i in 0..FIRST {
+                output_writer.stamp(1, i, u64::from(i));
+            }
+            let is_read = confirmed.recv_timeout(std::time::Duration::from_secs(30));
+            assert!(is_read.is_ok(), "nobody read the first batch");
+            for i in FIRST..TOTAL {
                 output_writer.stamp(1, i, u64::from(i));
             }
             output_writer.losses()
@@ -177,8 +185,13 @@ mod test_suite {
                 if let Some(prior_entry) = previous {
                     assert!(mark.cause > prior_entry);
                 }
+                assert_eq!(mark.nanos, u64::from(mark.cause));
                 previous = Some(mark.cause);
                 received_items += 1;
+                if received_items == u64::from(FIRST) {
+                    assert_eq!(mark.cause, FIRST - 1, "a mark of the first batch was lost");
+                    confirm.send(()).unwrap();
+                }
             }
         }
         let losses = threadlet.join().unwrap();

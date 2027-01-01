@@ -30,7 +30,8 @@ ln -sfn "$HOME/.local/share/blindtext/voces" "$XDG_DATA_HOME/blindtext/voces"
 if [ "$LOST_PART" = bus ]; then
     path=${DBUS_SESSION_BUS_ADDRESS#*path=}
     echo "${path%%,*}" >"$LOST_LOG.bus"
-    setsid socat "UNIX-LISTEN:$XDG_RUNTIME_DIR/relay,fork" "UNIX-CONNECT:${path%%,*}" &
+    # it belongs to the group of the reader, which the bench ends whatever happens
+    socat "UNIX-LISTEN:$XDG_RUNTIME_DIR/relay,fork" "UNIX-CONNECT:${path%%,*}" &
     until [ -S "$XDG_RUNTIME_DIR/relay" ]; do sleep 0.05; done
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/relay"
 fi
@@ -87,6 +88,7 @@ cat >"$lab/orca.py" <<'PY'
 """Take the two names of Orca, and leave them one after the other behind a burst of copies."""
 import os
 import time
+from pathlib import Path
 
 from gi.repository import Gio, GLib
 
@@ -102,19 +104,28 @@ def call(method, kind, *values):
 for name in (*NAMES, "org.gnome.GPaste"):
     call("RequestName", "(su)", name, 4)
 print(f"{int(time.time())} Orca is there", flush=True)
-time.sleep(3 if os.environ["LOST_PART"] == "orca" else 14)
+if os.environ["LOST_PART"] == "orca":
+    time.sleep(3)
+else:
+    # the reader is used beside Orca before it leaves, however slow the computer is
+    release = Path(os.environ["LOST_LOG"] + ".release")
+    limit = time.monotonic() + 90
+    while not release.exists() and time.monotonic() < limit:
+        time.sleep(0.05)
 for name in NAMES:
     copy = GLib.Variant("(sst)", ("REPLACE", "HISTORY", 0))
     for _ in range(400):
         bus.emit_signal(None, "/org/gnome/GPaste", "org.gnome.GPaste2", "Update", copy)
+    released = time.monotonic_ns()
     call("ReleaseName", "(s)", name)
-    print(f"{int(time.time())} {name} left", flush=True)
+    print(f"{int(time.time())} {name} left at {released}", flush=True)
     time.sleep(2)
 PY
 cat >"$lab/drive-text.py" <<'PY'
 from importlib import import_module
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -169,14 +180,16 @@ def lose_bus(fifo):
     relay.unlink(missing_ok=True)
     real = Path(f"{log}.bus").read_text().strip()
     second = subprocess.Popen(["socat", f"UNIX-LISTEN:{relay},fork", f"UNIX-CONNECT:{real}"])
-    note("bus back")
-    driver.wait_until_ready(33000)
-    present("después")
-    driver.wait_until_ready(1500)
-    use(fifo, "c")
-    driver.with_reader(fifo, driver.KEY_Q)
-    driver.wait_until_ready(2000)
-    second.terminate()
+    try:
+        note("bus back")
+        driver.wait_until_ready(33000)
+        present("después")
+        driver.wait_until_ready(1500)
+        use(fifo, "c")
+        driver.with_reader(fifo, driver.KEY_Q)
+        driver.wait_until_ready(2000)
+    finally:
+        second.terminate()
 
 
 # Stop the thread that speaks, ask for a phrase, and wait for the reader to notice.
@@ -220,9 +233,14 @@ def follow_orca(fifo):
 def follow_first_orca(fifo):
     note("the reader is used beside Orca")
     use(fifo, "a")
-    while "Orca1.Service left" not in log.read_text():
-        driver.wait_until_ready(500)
-    note("orca left")
+    if " left at " in log.read_text():
+        raise SystemExit("Orca left before the reader was used beside it")
+    Path(f"{log}.release").touch()
+    while not (left := re.search(r"Orca1\.Service left at (\d+)", log.read_text())):
+        driver.wait_until_ready(100)
+    # the step has the time at which the last name was released, and not the one of this look
+    with open(STEPS[0], "a", encoding="utf-8") as steps_file:
+        steps_file.write(f"{left[1]} orca-left\n")
     driver.wait_until_ready(1500)
     note("the reader is used alone")
     use(fifo, "b")

@@ -80,11 +80,11 @@ def read_report(command: list[str]) -> list[dict]:
     try:
         report = json.loads(result.stdout)
     except json.JSONDecodeError as error:
-        raise ToolError(f"{command[0]} no dio un informe: {result.stderr.strip()}") from error
+        raise ToolError(f"{command[0]} gave no report: {result.stderr.strip()}") from error
     if result.returncode not in (0, 1):
-        raise ToolError(f"{command[0]} terminó con {result.returncode}: {result.stderr.strip()}")
+        raise ToolError(f"{command[0]} ended with {result.returncode}: {result.stderr.strip()}")
     if not isinstance(report, list):
-        raise ToolError(f"{command[0]} no dio una lista de avisos")
+        raise ToolError(f"{command[0]} gave no list of findings")
     return report
 
 
@@ -136,7 +136,7 @@ def check_python(files: list[str]) -> list[Finding]:
     ]
     unformatted = {Path(item["filename"]).resolve().relative_to(root).as_posix() for item in style}
     return findings + [
-        Finding("format", path, 1, "falta ruff format") for path in sorted(unformatted)
+        Finding("format", path, 1, "needs ruff format") for path in sorted(unformatted)
     ]
 
 
@@ -174,26 +174,26 @@ def report_new(findings: list[Finding], counts: Counter[Key], frozen: dict[Key, 
         if (item.rule, item.path) in worse:
             print(f"{item.path}:{item.line}: {item.rule} {item.message}")
     for key in sorted(worse & frozen.keys()):
-        print(f"{key[1]}: {key[0]} tenía {frozen[key].count} y ahora tiene {counts[key]}")
+        print(f"{key[1]}: {key[0]} had {frozen[key].count} and now has {counts[key]}")
     return bool(worse)
 
 
 def report_better(counts: Counter[Key], frozen: dict[Key, Entry]) -> bool:
     better = [key for key, entry in frozen.items() if counts[key] < entry.count]
     for rule, name in sorted(better):
-        print(f"{name}: {rule} bajó de {frozen[rule, name].count} a {counts[rule, name]}")
+        print(f"{name}: {rule} went down from {frozen[rule, name].count} to {counts[rule, name]}")
     if better:
-        print("lo corregido sale de la lista con: python3 -B scripts/check-scripts.py --achicar")
+        print("shorten the list with: python3 -B scripts/check-scripts.py --achicar")
     return bool(better)
 
 
 def parse_options() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Revisa los scripts de shell y de Python.")
+    parser = argparse.ArgumentParser(description="Check the shell and Python scripts.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
-        "--achicar", action="store_true", help="saca de la lista lo que ya se corrigió"
+        "--achicar", action="store_true", help="take out of the list what is already corrected"
     )
-    mode.add_argument("--congelar", action="store_true", help="escribe la lista por primera vez")
+    mode.add_argument("--congelar", action="store_true", help="write the list for the first time")
     return parser.parse_args()
 
 
@@ -201,11 +201,11 @@ def main() -> int:
     options = parse_options()
     missing = [tool for tool in ("shellcheck", "ruff") if shutil.which(tool) is None]
     if missing:
-        print(f"falta {' y '.join(missing)}. en la Mac: brew install {' '.join(missing)}")
+        print(f"missing: {' and '.join(missing)}. On the Mac: brew install {' '.join(missing)}")
         return 2
     go_to_root()
     if options.congelar and FROZEN.exists():
-        print(f"error: {FROZEN} ya existe, y solo se achica")
+        print(f"error: {FROZEN} is already there, and it only gets shorter")
         return 1
     shell, python = list_scripts("*.sh", is_shell), list_scripts("*.py", is_python)
     findings = (check_shell(shell) if shell else []) + (check_python(python) if python else [])
@@ -219,7 +219,7 @@ def main() -> int:
     worse = report_new(findings, counts, frozen)
     better = report_better(counts, frozen)
     total = sum(entry.count for entry in frozen.values())
-    print(f"scripts: {len(shell)} de shell y {len(python)} de Python; {total} avisos congelados")
+    print(f"scripts: {len(shell)} of shell and {len(python)} of Python; {total} frozen findings")
     return 1 if worse or better else 0
 
 

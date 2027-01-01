@@ -67,6 +67,26 @@ fn version_one_reads_the_short_block() {
     assert_eq!(offset_of(&bytes, 4_000), Some(0));
 }
 
+// A damaged offset would change the date, and the hour would be taken as a good one.
+#[test]
+fn an_offset_of_more_than_a_day_is_not_a_zone() {
+    for version in [0, b'2'] {
+        for damaged in [8_640_000, -8_640_000, i32::MIN] {
+            assert_eq!(offset_of(&zone(version, &[], &[(damaged, 0)], ""), 0), None);
+        }
+        let farthest = zone(version, &[], &[(14 * 3600, 0)], "");
+        assert_eq!(offset_of(&farthest, 0), Some(14 * 3600));
+    }
+    let folder = std::env::temp_dir().join(format!("damaged-zone-{}", std::process::id()));
+    std::fs::write(&folder, zone(0, &[], &[(8_640_000, 0)], "")).expect("archivo");
+    let error = local_offset_in(&folder, 0).expect_err("zona dañada");
+    std::fs::remove_file(&folder).expect("archivo");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    // a footer like that leaves the offset of the last type
+    let footer = zone(b'2', &[], &[(3600, 0)], "<-99>99");
+    assert_eq!(offset_of(&footer, 0), Some(3600));
+}
+
 #[test]
 fn footers_and_bad_files() {
     assert_eq!(footer_offset(b"UTC0", 0), Some(0));

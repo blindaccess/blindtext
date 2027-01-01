@@ -2,7 +2,7 @@
 # Real test of `blindtext diagnostico eventos` against a headless GNOME session on Wayland. Linux
 # only. It brings everything up on a throwaway session bus, with a deadline, and kills it on exit.
 #
-# Usage: scripts/atspi-event-tests.sh [--segundos N] [--salida ARCHIVO] [--binario RUTA]
+# Usage: scripts/atspi-event-tests.sh [--segundos N] [--salida FILE] [--binario PATH]
 # [--prefijo-atspi DIR]. With --reregistrar N, blindtext re-registers the events N seconds after
 # starting. With --preactivar it turns on gsettings toolkit-accessibility in the throwaway session
 # before gnome-shell. With --opcion-toolkit it preactivates nothing: blindtext writes
@@ -36,14 +36,14 @@ while [ "$#" -gt 0 ]; do
     --opcion-toolkit) option_toolkit=1; shift ;;
     --interno) internal=1; shift ;;
     --ayuda | -h) sed -n '2,11p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
-case "$seconds" in '' | *[!0-9]*) echo "error: --segundos pide un entero" >&2; exit 2 ;; esac
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
+case "$seconds" in '' | *[!0-9]*) echo "error: --segundos needs an integer" >&2; exit 2 ;; esac
 [ -n "$binary" ] || binary="$directory_script/../target/debug/blindtext"
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
+[ -x "$binary" ] || { echo "error: the program $binary is missing; build it first" >&2; exit 2; }
 
 if [ "$internal" -eq 0 ]; then
   # The folder of the session is removed at the end, so the output is not there.
@@ -80,7 +80,7 @@ if [ "$internal" -eq 0 ]; then
     --salida "$output_absolute" --binario "$binary_absolute" "$@"
   current_status=$?
   rm -rf "$base"
-  echo "salida guardada en $output_absolute (código $current_status)"
+  echo "output saved in $output_absolute (code $current_status)"
   exit "$current_status"
 fi
 
@@ -117,11 +117,11 @@ while [ ! -S "$XDG_RUNTIME_DIR/wayland-0" ] && [ "$anticipated" -lt 200 ]; do
   sleep 0.1
   anticipated=$((anticipated + 1))
 done
-[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell no abrió wayland-0" >&2; tail -5 "$XDG_RUNTIME_DIR/gnome-shell.log" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell did not open wayland-0" >&2; tail -5 "$XDG_RUNTIME_DIR/gnome-shell.log" >&2; exit 1; }
 export WAYLAND_DISPLAY=wayland-0
 sleep 3
 {
-  echo "--- at-spi en uso"
+  echo "--- at-spi in use"
   pgrep -a -f 'at-spi' | while read -r pid remainder; do
     echo "$remainder -> $(readlink "/proc/$pid/exe" 2>/dev/null)"
   done

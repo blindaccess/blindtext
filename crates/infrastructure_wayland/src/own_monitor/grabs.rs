@@ -103,7 +103,8 @@ impl KeyGrabs {
         Verdict {
             notified: wanted || is_known || self.request.watch,
             taken,
-            ignored,
+            // what the application sees moves its layout, so it also moves this one
+            ignored: ignored && taken,
         }
     }
 
@@ -270,6 +271,22 @@ mod test_suite {
             [(true, true), (true, true), (false, false), (false, false)]
         );
         assert_eq!(taps(900), [(true, true); 4]);
+    }
+
+    // The application had the press, so the release moves the layout although the reader wants the key now.
+    #[test]
+    fn a_key_that_becomes_of_the_reader_while_down_is_released_whole() {
+        let mut grabs = reader();
+        grabs.request.modifiers = vec![INSERT];
+        let press = grabs.classify(key(58, CAPS, true, 0), DELAY);
+        grabs.request.modifiers = vec![CAPS];
+        let release = grabs.classify(key(58, CAPS, false, 50), DELAY);
+        for verdict in [press, release] {
+            assert!(!verdict.taken && !verdict.ignored);
+        }
+        // the next press is already of the reader, and locks nothing
+        let next = grabs.classify(key(58, CAPS, true, 2_000), DELAY);
+        assert!(next.taken && next.ignored);
     }
 
     // The letter of an order that follows the second tap is only of the reader.

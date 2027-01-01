@@ -2,14 +2,14 @@
 # runs series of `scripts/speak-focus-tests.sh` one after another, in the given order, to compare
 # binaries or options by alternating them (for example A B B A A B). Linux only.
 #
-# Usage: scripts/measure-speak-focus-series.sh [--eventos N] DIRECTORIO SERIE... each SERIE is
-# ETIQUETA@BINARIO@OPCIONES; the options may be empty and are passed to `hablar-foco` as they are
+# Usage: scripts/measure-speak-focus-series.sh [--eventos N] DIRECTORY SERIE... each SERIE is
+# LABEL@PROGRAM@OPTIONS; the options may be empty and are passed to `hablar-foco` as they are
 # (for example "--adelanto 0 --latencia 256 --latencia-base 48000"). The output of the nth series of
-# a label goes into DIRECTORIO/ETIQUETA-n.txt, with its .notas and .errores beside it. A series that
+# a label goes into DIRECTORY/LABEL-n.txt, with its .notas and .errores beside it. A series that
 # fails to start (mutter's virtual keyboard sometimes does not open) is repeated up to three times.
 # If any could not be measured, the script ends with an error.
 #
-# then: scripts/analyze-speak-focus-series.py DIRECTORIO/ETIQUETA-*.txt
+# then: scripts/analyze-speak-focus-series.py DIRECTORY/ETIQUETA-*.txt
 
 set -u
 
@@ -44,9 +44,9 @@ for sequence_set in "$@"; do
       echo "listo: $accessible_label -> $output_result (intento $attempt)"
       break
     fi
-    echo "aviso: $accessible_label falló en el intento $attempt" >&2
+    echo "notice: $accessible_label failed in attempt $attempt" >&2
     attempt=$((attempt + 1))
   done
-  [ "$attempt" -le 3 ] || { echo "error: $accessible_label no se pudo medir" >&2; failed=1; }
+  [ "$attempt" -le 3 ] || { echo "error: $accessible_label could not be measured" >&2; failed=1; }
 done
 exit "$failed"

@@ -35,7 +35,7 @@ enum ParentRead<'a> {
 fn copy_parent<const B: usize, const R: usize>(
     correspondence: &MessageText<'_>,
     bus: &mut TextFixed<B>,
-    file_path: &mut TextFixed<R>,
+    path: &mut TextFixed<R>,
 ) -> Search {
     let (object_name, pathway) = match read_parent(correspondence) {
         Some(ParentRead::Root) => return Search::Nothing,
@@ -46,9 +46,9 @@ fn copy_parent<const B: usize, const R: usize>(
         return Search::Unavailable;
     }
     bus.clear();
-    file_path.clear();
+    path.clear();
     let _ = std::fmt::Write::write_str(bus, object_name);
-    let _ = std::fmt::Write::write_str(file_path, pathway);
+    let _ = std::fmt::Write::write_str(path, pathway);
     Search::Found
 }
 
@@ -79,8 +79,8 @@ fn read_parent<'a>(correspondence: &'a MessageText<'_>) -> Option<ParentRead<'a>
     Some(parent_node.map_or(ParentRead::Root, ParentRead::Destination))
 }
 
-pub(super) fn group_relation(input_value: Amount<'_>) -> Option<(u32, List<'_>)> {
-    let Amount::Structure(mut data_fields) = input_value else {
+pub(super) fn group_relation(value: Amount<'_>) -> Option<(u32, List<'_>)> {
+    let Amount::Structure(mut data_fields) = value else {
         return None;
     };
     let (Amount::U32(value_type), Amount::List(destinations)) =
@@ -117,10 +117,10 @@ impl ParentQueries for ServiceMirror {
         &mut self,
         request: &mut RequestParentLogical,
         bus: &mut TextFixed<B>,
-        file_path: &mut TextFixed<R>,
+        path: &mut TextFixed<R>,
     ) -> Result<Search, QueryRefusal> {
         let end_point = self.advance_individual(&mut request.0, |correspondence| {
-            copy_parent(correspondence, bus, file_path)
+            copy_parent(correspondence, bus, path)
         })?;
         Ok(match end_point {
             EndIndividual::InProgress => Search::Pending,
@@ -144,21 +144,17 @@ mod test_suite {
         let bytes = response_relations(groups);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
         let mut bus = TextFixed::new();
-        let mut file_path = TextFixed::new();
-        (
-            copy_parent(&correspondence, &mut bus, &mut file_path),
-            bus,
-            file_path,
-        )
+        let mut path = TextFixed::new();
+        (copy_parent(&correspondence, &mut bus, &mut path), bus, path)
     }
 
     #[test]
     fn distinguishes_absence_from_single_parent() {
         assert_eq!(read_from(&[]).0, Search::Nothing);
         assert_eq!(read_from(&[(8, &[(":1.2", "/otro")])]).0, Search::Nothing);
-        let (current_status, bus, file_path) = read_from(&[(7, &[(":1.2", "/padre")])]);
+        let (current_status, bus, path) = read_from(&[(7, &[(":1.2", "/padre")])]);
         assert_eq!(current_status, Search::Found);
-        assert_eq!((bus.as_str(), file_path.as_str()), (":1.2", "/padre"));
+        assert_eq!((bus.as_str(), path.as_str()), (":1.2", "/padre"));
     }
 
     #[test]
@@ -183,9 +179,9 @@ mod test_suite {
         let bytes = response_relations(&[(7, &[(":1.123", "/padre")])]);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
         let mut bus = TextFixed::<3>::new();
-        let mut file_path = TextFixed::<64>::new();
+        let mut path = TextFixed::<64>::new();
         assert_eq!(
-            copy_parent(&correspondence, &mut bus, &mut file_path),
+            copy_parent(&correspondence, &mut bus, &mut path),
             Search::Unavailable
         );
         assert!(bus.is_empty());

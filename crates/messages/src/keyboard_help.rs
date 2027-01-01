@@ -251,9 +251,9 @@ mod test_suite {
             ),
         ];
         for (reader_command, anticipated) in cases {
-            let mut spoken_text = String::new();
-            write_help_command(reader_command, &mut spoken_text).unwrap();
-            assert_eq!(spoken_text, anticipated);
+            let mut help = String::new();
+            write_help_command(reader_command, &mut help).unwrap();
+            assert_eq!(help, anticipated);
         }
     }
     #[test]

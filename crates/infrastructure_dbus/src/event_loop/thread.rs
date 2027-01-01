@@ -15,7 +15,7 @@ pub struct ThreadLoop {
 
 impl ThreadLoop {
     /// Asks the loop to finish, without waiting for it. Pending requests end with
-    /// [`EndRequest::ClosedState`]. It works even if the order ring is full.
+    /// [`EndRequest::ClosedState`](crate::EndRequest::ClosedState). It works even if the order ring is full.
     ///
     /// # Errors
     /// System error when waking the loop.

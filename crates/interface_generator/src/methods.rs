@@ -81,11 +81,8 @@ fn document(
         "\n/// writes the body of the request of `{}.{}`.",
         interface.object_name, method.object_name
     );
-    if let Some(spoken_text) = &method.details {
-        let _ = writeln!(
-            output_result,
-            "/// description of the reference: {spoken_text}"
-        );
+    if let Some(details) = &method.details {
+        let _ = writeln!(output_result, "/// description of the reference: {details}");
     }
     for (item_index, argument) in entries.iter().enumerate() {
         let object_name = argument.object_name.as_deref().unwrap_or("without a name");

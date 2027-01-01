@@ -76,7 +76,7 @@ impl HeldKeys {
         }
         let code = event.source_code;
         if event.value_type == RELATIVE && matches!(code, VERTICAL_WHEEL | HORIZONTAL_WHEEL) {
-            let amount = event.input_value;
+            let amount = event.value;
             return Meaning::Turn {
                 wheel: code,
                 amount,
@@ -88,11 +88,11 @@ impl HeldKeys {
         let position = self.codes.iter().position(|held| *held == code);
         let change = KeyChange {
             code,
-            pressed: event.input_value != RELEASED,
-            repeated: event.input_value == REPEATED,
+            pressed: event.value != RELEASED,
+            repeated: event.value == REPEATED,
             time: time(event),
         };
-        match (position, event.input_value) {
+        match (position, event.value) {
             (None, PRESSED) => self.codes.push(code),
             (Some(index), RELEASED) => {
                 self.codes.swap_remove(index);
@@ -156,12 +156,12 @@ const fn release_of(code: u16) -> KeyChange {
 
 /// Whether an event starts a press, without changing anything.
 pub(super) const fn is_press(event: EventInputRaw) -> bool {
-    event.value_type == KEY && event.input_value == PRESSED
+    event.value_type == KEY && event.value == PRESSED
 }
 
 /// Whether an event is the release of a key.
 pub(super) const fn is_release(event: EventInputRaw, code: u16) -> bool {
-    event.value_type == KEY && event.input_value == RELEASED && event.source_code == code
+    event.value_type == KEY && event.value == RELEASED && event.source_code == code
 }
 
 /// The last keys and turns of a keyboard in their order, so that a chord stays a chord, and whether the
@@ -219,13 +219,13 @@ pub(super) fn time(event: EventInputRaw) -> Duration {
 mod test_suite {
     use super::*;
 
-    fn event(value_type: u16, source_code: u16, input_value: i32) -> EventInputRaw {
+    fn event(value_type: u16, source_code: u16, value: i32) -> EventInputRaw {
         EventInputRaw {
             seconds: 2,
             microseconds: 500_000,
             value_type,
             source_code,
-            input_value,
+            value,
         }
     }
 

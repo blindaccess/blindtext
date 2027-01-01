@@ -112,11 +112,11 @@ mod tests {
 
     // Give a line with its position, as the application did.
     fn answer(request: &mut RequestReview, end: usize, text: &str) {
-        let mut spoken_text = TextFixed::new();
-        spoken_text.write_str(text).unwrap();
+        let mut buffer = TextFixed::new();
+        buffer.write_str(text).unwrap();
         request.pending = Some(FragmentReview {
             range_extent: RangeText::new(0, end, 3).unwrap(),
-            spoken_text,
+            text: buffer,
             strip_off: None,
             is_wide: false,
         });

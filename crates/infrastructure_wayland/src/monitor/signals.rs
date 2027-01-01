@@ -76,9 +76,9 @@ pub(super) fn process_signal(
     let Some(asset_owner) = current_status.asset_owner.get() else {
         return;
     };
-    match keyboard::decode_message(correspondence, asset_owner.spoken_text()) {
-        Ok(Some(input_event)) => {
-            let key = ReceivedKey::new(input_event, current_status);
+    match keyboard::decode_message(correspondence, asset_owner.text()) {
+        Ok(Some(event)) => {
+            let key = ReceivedKey::new(event, current_status);
             if let Err(error) = events.transmit_message(key) {
                 let failure = match error {
                     ErrorSending::Filled(_) => ErrorReceptionMonitor::Overflowed,

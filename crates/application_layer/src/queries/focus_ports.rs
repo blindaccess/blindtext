@@ -23,7 +23,7 @@ pub trait CardQueries {
     fn start_batch_focus(
         &mut self,
         bus: &str,
-        file_path: &str,
+        path: &str,
     ) -> Result<Self::CardQuestion, QueryRefusal>;
 
     /// Leaves a used batch ready for another object, keeping its storage: does not reserve memory.
@@ -38,7 +38,7 @@ pub trait CardQueries {
         &mut self,
         batch: &mut Self::CardQuestion,
         bus: &str,
-        file_path: &str,
+        path: &str,
     ) -> Result<(), QueryRefusal>;
 
     /// Ask at once about an object of a busy application, which answers when it can.
@@ -49,7 +49,7 @@ pub trait CardQueries {
         &mut self,
         batch: &mut Self::CardQuestion,
         bus: &str,
-        file_path: &str,
+        path: &str,
     ) -> Result<StateBatchFocus, QueryRefusal>;
 
     /// Advances the focus batch without blocking: sends what fits, collects what arrived, and opens

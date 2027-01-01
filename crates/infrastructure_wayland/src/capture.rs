@@ -82,7 +82,7 @@ pub(crate) fn write_capture_total(
     if !destination.starts_with(':') || validate_name_bus(destination.as_bytes()).is_err() {
         return Err(ErrorCable::NameBusInvalid);
     }
-    let file_path = DirectoryPath::new(PATH_MONITOR_KEYBOARD.as_bytes())?;
+    let path = DirectoryPath::new(PATH_MONITOR_KEYBOARD.as_bytes())?;
     let method = if activate {
         METHOD_CAPTURE
     } else {
@@ -90,7 +90,7 @@ pub(crate) fn write_capture_total(
     };
     let data_fields = DataFields::call_method(
         Some(destination),
-        file_path,
+        path,
         INTERFACE_MONITOR_KEYBOARD,
         method,
         MethodSignature::EMPTIES,
@@ -165,10 +165,7 @@ mod test_suite {
         assert_eq!(masthead.fixed.value_type, TypeMessage::CallMethod);
         assert_eq!(masthead.fixed.serial, 17);
         assert_eq!(
-            masthead
-                .data_fields
-                .file_path
-                .map(DirectoryPath::spoken_text),
+            masthead.data_fields.path.map(DirectoryPath::text),
             Some(PATH_MONITOR_KEYBOARD)
         );
         assert_eq!(

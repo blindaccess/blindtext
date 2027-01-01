@@ -148,15 +148,15 @@ impl MapXkb {
     ///
     /// # Errors
     /// Rejects empty, NUL, more than 1 MiB, incompatible library and a map that does not compile.
-    pub fn from_text(spoken_text: &[u8]) -> Result<Self, ErrorXkb> {
-        validate_text(spoken_text)?;
+    pub fn from_text(map_text: &[u8]) -> Result<Self, ErrorXkb> {
+        validate_text(map_text)?;
         let context = Context::new()?;
         // SAFETY: text borrowed valid for text.len(); the library copies the compiled map.
         let pointer = unsafe {
             (context.api.map_new)(
                 context.pointer.as_ptr(),
-                spoken_text.as_ptr().cast(),
-                spoken_text.len(),
+                map_text.as_ptr().cast(),
+                map_text.len(),
                 FORMAT_TEXT_V1,
                 0,
             )
@@ -188,16 +188,16 @@ impl MapXkb {
     }
 }
 
-fn validate_text(spoken_text: &[u8]) -> Result<(), ErrorXkb> {
-    if spoken_text.is_empty() {
+fn validate_text(map_text: &[u8]) -> Result<(), ErrorXkb> {
+    if map_text.is_empty() {
         return Err(ErrorXkb::TextEmpty);
     }
-    if spoken_text.len() > MAX_BYTES_MAP {
+    if map_text.len() > MAX_BYTES_MAP {
         return Err(ErrorXkb::TextTooMuchLong {
-            bytes: spoken_text.len(),
+            bytes: map_text.len(),
         });
     }
-    if spoken_text.contains(&0) {
+    if map_text.contains(&0) {
         return Err(ErrorXkb::TextWithNul);
     }
     Ok(())

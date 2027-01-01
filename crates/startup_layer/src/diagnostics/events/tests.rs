@@ -1,6 +1,6 @@
 use super::*;
 use crate::diagnostics::text_line::Format;
-use infrastructure_atspi::input_event::decode_event;
+use infrastructure_atspi::atspi_event::decode_event;
 use infrastructure_dbus::{
     DataFields, DirectoryPath, MessageText, MethodSignature, OrderBytes, StringValue, TypeUnique,
     WriterMessage,
@@ -48,9 +48,9 @@ fn event_of_test(detail: &str, named: bool) -> Vec<u8> {
 #[test]
 fn text_line_names_event_and_includes_properties() {
     let bytes = event_of_test("focused", true);
-    let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
+    let event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
     assert_eq!(
-        line_event(Format::TextContent, &input_event),
+        line_event(Format::TextContent, &event),
         "evento: evento=object:state-changed:focused objeto=:1.7/org/a11y/atspi/accessible/3 \
          dato1=1 dato2=0 valor=0 sistema=no propiedades=1 \
          detalle_propiedades=[\"nombre\"=\"Aceptar todo\"]"
@@ -60,8 +60,8 @@ fn text_line_names_event_and_includes_properties() {
 #[test]
 fn line_reports_zero_without_properties_or_invented_data() {
     let bytes = event_of_test("focused:system", false);
-    let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
-    let text_line = line_event(Format::TextContent, &input_event);
+    let event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
+    let text_line = line_event(Format::TextContent, &event);
     assert!(
         text_line.ends_with("sistema=si propiedades=0"),
         "{text_line}"
@@ -90,8 +90,8 @@ fn event_monitor_hides_unverified_text() {
 #[test]
 fn json_line_contains_one_object() {
     let bytes = event_of_test("focused", true);
-    let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
-    let text_line = line_event(Format::Json, &input_event);
+    let event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
+    let text_line = line_event(Format::Json, &event);
     assert!(
         text_line.starts_with("{\"tipo\":\"evento\",\"evento\":\"object:state-changed:focused\"")
     );
@@ -117,4 +117,27 @@ fn a_closed_channel_ends_the_monitor() {
     drop(emitter);
     assert!(receiver.receive().is_none());
     assert!(super::linux::wait_for_more(&receiver, Instant::now()).is_err());
+}
+
+// The signal comes while the first application is asked, so the second one never is.
+#[cfg(target_os = "linux")]
+#[test]
+fn nobody_else_is_asked_after_the_end() {
+    use std::cell::{Cell, RefCell};
+
+    for (end_at, asked_until_then, is_whole) in [(1, 1, false), (3, 3, false), (9, 3, true)] {
+        let now = Cell::new(0);
+        let asked = RefCell::new(Vec::new());
+        let taken = linux::each_until_the_end(
+            ["first", "second", "third"],
+            || Ok(now.get() >= end_at),
+            |application| {
+                now.set(now.get() + 1);
+                asked.borrow_mut().push(application);
+                Ok(())
+            },
+        );
+        assert_eq!(taken.unwrap(), is_whole);
+        assert_eq!(asked.borrow().len(), asked_until_then);
+    }
 }

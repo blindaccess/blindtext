@@ -114,9 +114,11 @@ fn prepare_and_check_ipa() -> Espeak {
     let sequence_length = loop {
         match engine.collect_phonemes(id, &mut output_result).unwrap() {
             StatePhonemes::Ready { sequence_length } => break sequence_length,
+            // only the notice of the worker ends this wait before its limit
             StatePhonemes::Pending => {
+                let left = upper_bound.saturating_duration_since(Instant::now());
+                std::thread::park_timeout(left);
                 assert!(Instant::now() < upper_bound, "sin aviso de fonemas");
-                std::thread::park_timeout(Duration::from_millis(250));
             }
         }
     };

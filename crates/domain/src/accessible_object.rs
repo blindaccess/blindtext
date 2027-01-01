@@ -15,9 +15,9 @@ pub struct ObjectId(NonZeroU32);
 impl ObjectId {
     /// Returns absence for the reserved value zero.
     #[must_use]
-    pub const fn new(input_value: u32) -> Option<Self> {
-        match NonZeroU32::new(input_value) {
-            Some(input_value) => Some(Self(input_value)),
+    pub const fn new(number: u32) -> Option<Self> {
+        match NonZeroU32::new(number) {
+            Some(number) => Some(Self(number)),
             None => None,
         }
     }
@@ -52,9 +52,9 @@ impl<'a> Attributes<'a> {
     /// Looks up the first value associated with the given key.
     #[must_use]
     pub fn retrieve_value(self, keycode: &str) -> Option<&'a str> {
-        self.0.iter().find_map(|(object_name, input_value)| {
-            (*object_name == keycode).then_some(*input_value)
-        })
+        self.0
+            .iter()
+            .find_map(|(object_name, value)| (*object_name == keycode).then_some(*value))
     }
 }
 

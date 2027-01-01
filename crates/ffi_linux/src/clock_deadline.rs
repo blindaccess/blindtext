@@ -37,13 +37,13 @@ impl ClockTimeout {
     /// # Errors
     /// system errors.
     pub fn assemble(&self, remaining: Option<Duration>) -> rustix::io::Result<()> {
-        let input_value = match remaining {
+        let expiry = match remaining {
             None => a_timespec(Duration::ZERO),
             Some(remaining) => a_timespec(remaining.max(Duration::from_nanos(1))),
         };
         let new_item = Itimerspec {
             it_interval: a_timespec(Duration::ZERO),
-            it_value: input_value,
+            it_value: expiry,
         };
         timerfd_settime(&self.descriptor, TimerfdTimerFlags::empty(), &new_item).map(|_| ())
     }

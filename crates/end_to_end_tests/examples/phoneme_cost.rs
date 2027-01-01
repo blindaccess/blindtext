@@ -113,12 +113,12 @@ mod linux {
 
     fn measure(
         engine: &mut EngineEspeak,
-        spoken_text: &CStr,
+        text: &CStr,
         destination: &mut [u8],
     ) -> Result<(u64, usize), std::io::Error> {
         let startup_state = Instant::now();
         let sequence_length = engine
-            .phonemize(spoken_text, destination, || true)
+            .phonemize(text, destination, || true)
             .map_err(std::io::Error::other)?;
         let ns =
             u64::try_from(startup_state.elapsed().as_nanos()).map_err(std::io::Error::other)?;

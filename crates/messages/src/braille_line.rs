@@ -116,22 +116,22 @@ impl<W: Write> Line<'_, W> {
     }
 
     fn text_with_role(&mut self, data_record: PresentationData<'_>) -> fmt::Result {
-        let spoken_text = match self.role {
+        let text = match self.role {
             Some(role) => text_data_for_role(data_record, role),
             None => text_data(data_record),
         };
-        match spoken_text {
-            Some(spoken_text) => self.token(spoken_text),
+        match text {
+            Some(text) => self.token(text),
             None => Ok(()),
         }
     }
 
-    fn token(&mut self, spoken_text: impl fmt::Display) -> fmt::Result {
+    fn token(&mut self, text: impl fmt::Display) -> fmt::Result {
         if !self.first_entry {
             self.destination.write_char(' ')?;
         }
         self.first_entry = false;
-        write!(self.destination, "{spoken_text}")
+        write!(self.destination, "{text}")
     }
 }
 

@@ -13,6 +13,8 @@ voice_folder="$HOME/BlindText"
 voice_files="libRHVoice.so.5 libRHVoice_core.so.10 libonnxruntime.so"
 # What was installed. The uninstaller of Daniela reads it too, because she shares a library.
 voice_record="$HOME/.config/blindtext/voice-files"
+# The folders that were created, which are the only ones that go away.
+voice_folders="$HOME/.config/blindtext/voice-folders"
 # What Daniela installed.
 daniela_record="$HOME/.config/blindtext/daniela-files"
 
@@ -37,12 +39,43 @@ share_library() {
   record_line "$shared_library" "$shared_library" >>"$voice_record"
 }
 
+# Create a folder of the voices, and note first the ones that were not there.
+make_voice_folder() { # FOLDER
+  [ ! -d "$1" ] || return 0
+  case $1 in
+    "$voice_language"/*) make_voice_folder "$(dirname -- "$1")" || return 1 ;;
+    *) mkdir -p -- "$(dirname -- "$1")" || return 1 ;;
+  esac
+  printf '%s\n' "$1" >>"$voice_folders" && mkdir -- "$1"
+}
+
+# Print the folders of the files of an installation that did not note them, which is one from before.
+folders_of_record() {
+  while read -r _ noted_file; do
+    noted_folder=$(dirname -- "$noted_file")
+    while :; do
+      case $noted_folder in
+        "$voice_language"/*) printf '%s\n' "$noted_folder"; noted_folder=$(dirname -- "$noted_folder") ;;
+        "$voice_language") printf '%s\n%s\n' "$noted_folder" "$voice_data"; break ;;
+        "$voice_libraries" | "$voice_folder") printf '%s\n' "$noted_folder"; break ;;
+        *) break ;;
+      esac
+    done
+  done <"$voice_record"
+}
+
+# Start the note of the folders if the installation that is there left none.
+adopt_folders() {
+  [ ! -e "$voice_folders" ] && [ -e "$voice_record" ] || return 0
+  folders_of_record >"$voice_folders.new" && mv -f -- "$voice_folders.new" "$voice_folders"
+}
+
 # Put the Spanish of RHVoice file by file, because the user may have a dictionary among them.
 place_language() { # FOLDER_OF_THE_PACKAGE
   language_files=$(cd -- "$1" && find . -type f) || return 1
   while read -r language_file; do
     language_file=${language_file#./}
-    mkdir -p -- "$(dirname -- "$voice_language/$language_file")" &&
+    make_voice_folder "$(dirname -- "$voice_language/$language_file")" &&
       offer_file "$voice_record" 644 "$1/$language_file" "$voice_language/$language_file" || return 1
   done <<FILES
 $language_files
@@ -52,7 +85,10 @@ FILES
 # It runs apart, so that its second record is not the one of the next files.
 install_voice_support() ( # FOLDER_OF_THE_PACKAGE
   [ -d "$1" ] || return 0
-  mkdir -p -- "$voice_libraries" "$voice_data" "$voice_folder" "${voice_record%/*}" || return 1
+  mkdir -p -- "${voice_record%/*}" && adopt_folders || return 1
+  for folder in "$voice_libraries" "$voice_data" "$voice_folder"; do
+    make_voice_folder "$folder" || return 1
+  done
   recorded_new=$voice_record.new
   : >"$recorded_new" && share_library || return 1
   for library in $voice_files; do
@@ -74,18 +110,22 @@ install_voice_support() ( # FOLDER_OF_THE_PACKAGE
   remove_recorded "$voice_record" "$recorded_new" && mv -f -- "$recorded_new" "$voice_record"
 )
 
-# Whatever the user added or changed stays. The library that Daniela also uses goes away with her.
+# Whatever the user added or changed stays, also a folder with nothing in it. The library that Daniela also uses goes away with her.
 remove_voice_support() {
-  [ -e "$voice_record" ] || return 0
+  [ -e "$voice_record" ] || [ -e "$voice_folders" ] || return 0
+  adopt_folders || return 1
   voice_kept=
   if has_daniela; then
     voice_kept=$voice_record.kept
     printf -- '-  %s\n' "$voice_libraries/libonnxruntime.so" >"$voice_kept" || return 1
   fi
   remove_recorded "$voice_record" "$voice_kept" || return 1
-  [ ! -d "$voice_language" ] || find "$voice_language" -depth -type d -exec rmdir -- {} + 2>/dev/null
-  for folder in "$voice_libraries" "$voice_data" "$voice_folder"; do
-    rmdir -- "$folder" 2>/dev/null
-  done
-  rm -f -- "$voice_record" "$voice_record.new" "$voice_record.kept"
+  # the ones inside another one go first
+  created_folders=$(sort -ru -- "$voice_folders") || return 1
+  while read -r folder; do
+    [ -z "$folder" ] || rmdir -- "$folder" 2>/dev/null
+  done <<FOLDERS
+$created_folders
+FOLDERS
+  rm -f -- "$voice_record" "$voice_record.new" "$voice_record.kept" "$voice_folders"
 }

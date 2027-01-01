@@ -35,7 +35,7 @@ fn check_queries(catalog: &CatalogVoicesEspeak) -> usize {
             metadata_valid &= !black_box(voice.object_name()).is_empty();
             metadata_valid &= !black_box(voice.identifier()).is_empty();
             metadata_valid &= black_box(language.accessible_label()) == "es-419";
-            metadata_valid &= black_box(language.precedence().input_value()) > 0;
+            metadata_valid &= black_box(language.precedence().number()) > 0;
         }
         let missing_entries = catalog.per_language(black_box("\0")).count() == 0
             && catalog.per_language(black_box("")).count() == 0;

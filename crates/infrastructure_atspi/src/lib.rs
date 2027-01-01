@@ -6,6 +6,7 @@
 
 pub mod application_latency;
 pub mod applications;
+pub mod atspi_event;
 pub mod batch;
 pub mod batch_events;
 pub mod bus_address;
@@ -17,7 +18,6 @@ pub mod event_discard;
 pub mod event_filter;
 pub mod event_list;
 pub mod health;
-pub mod input_event;
 pub mod interface_names;
 pub mod mirror_feed;
 pub mod property_table;

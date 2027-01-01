@@ -39,16 +39,16 @@ impl<'a> Output<'a> {
         value_type: &str,
         data_fields: &[(&str, Data)],
     ) -> std::io::Result<()> {
-        let spoken_text = assemble(self.value_format, value_type, data_fields);
-        self.unprocessed(&spoken_text)
+        let line = assemble(self.value_format, value_type, data_fields);
+        self.unprocessed(&line)
     }
 
     /// writes an already built line.
     ///
     /// # Errors
     /// the write fails.
-    pub fn unprocessed(&mut self, spoken_text: &str) -> std::io::Result<()> {
-        writeln!(self.destination, "{spoken_text}")?;
+    pub fn unprocessed(&mut self, line: &str) -> std::io::Result<()> {
+        writeln!(self.destination, "{line}")?;
         self.destination.flush()
     }
 }

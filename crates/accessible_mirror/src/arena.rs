@@ -39,17 +39,17 @@ impl TextContent {
     }
 }
 
-/// Cuts `spoken_text` to `greatest` bytes without splitting a character.
+/// Cuts `text` to `greatest` bytes without splitting a character.
 #[must_use]
-pub(crate) fn crop(spoken_text: &str, greatest: usize) -> &str {
-    if spoken_text.len() <= greatest {
-        return spoken_text;
+pub(crate) fn crop(text: &str, greatest: usize) -> &str {
+    if text.len() <= greatest {
+        return text;
     }
     let mut cutoff = greatest;
-    while cutoff > 0 && !spoken_text.is_char_boundary(cutoff) {
+    while cutoff > 0 && !text.is_char_boundary(cutoff) {
         cutoff -= 1;
     }
-    spoken_text.get(..cutoff).unwrap_or_default()
+    text.get(..cutoff).unwrap_or_default()
 }
 
 /// The text buffer.
@@ -97,19 +97,19 @@ impl Arena {
 
     /// The bytes of a text, or `None` if it is absent or the position is not valid.
     #[must_use]
-    pub(crate) fn bytes(&self, spoken_text: TextContent) -> Option<&[u8]> {
-        if spoken_text.is_absent() {
+    pub(crate) fn bytes(&self, text: TextContent) -> Option<&[u8]> {
+        if text.is_absent() {
             return None;
         }
-        let startup_state = spoken_text.displacement as usize;
+        let startup_state = text.displacement as usize;
         self.bytes
-            .get(startup_state..startup_state.checked_add(spoken_text.length())?)
+            .get(startup_state..startup_state.checked_add(text.length())?)
     }
 
     /// The text as `&str`. The arena only stores valid text, but it is validated anyway.
     #[must_use]
-    pub(crate) fn spoken_text(&self, spoken_text: TextContent) -> Option<&str> {
-        std::str::from_utf8(self.bytes(spoken_text)?).ok()
+    pub(crate) fn text(&self, text: TextContent) -> Option<&str> {
+        std::str::from_utf8(self.bytes(text)?).ok()
     }
 
     /// Appends bytes at the end.
@@ -169,9 +169,9 @@ impl Arena {
     }
 
     /// Counts a text as garbage. It is not read again.
-    pub(crate) fn release_resource(&mut self, spoken_text: TextContent) {
-        if !spoken_text.is_absent() {
-            self.garbage = self.garbage.saturating_add(spoken_text.length());
+    pub(crate) fn release_resource(&mut self, text: TextContent) {
+        if !text.is_absent() {
+            self.garbage = self.garbage.saturating_add(text.length());
         }
     }
 
@@ -191,9 +191,9 @@ impl Arena {
     pub(crate) fn copy_of(
         &mut self,
         origin_state: &Self,
-        spoken_text: TextContent,
+        text: TextContent,
     ) -> Result<TextContent, ErrorMirror> {
-        match origin_state.bytes(spoken_text) {
+        match origin_state.bytes(text) {
             Some(project_data) => self.add_to_end(project_data),
             None => Ok(TextContent::ABSENT),
         }
@@ -209,9 +209,9 @@ mod test_suite {
         let mut arena = Arena::new(16, 1024).unwrap();
         let hello = arena.add_to_end("hola".as_bytes()).unwrap();
         let blank = arena.add_to_end(b"").unwrap();
-        assert_eq!(arena.spoken_text(hello), Some("hola"));
-        assert_eq!(arena.spoken_text(blank), Some(""));
-        assert_eq!(arena.spoken_text(TextContent::ABSENT), None);
+        assert_eq!(arena.text(hello), Some("hola"));
+        assert_eq!(arena.text(blank), Some(""));
+        assert_eq!(arena.text(TextContent::ABSENT), None);
         assert!(!blank.is_absent());
     }
 
@@ -225,9 +225,9 @@ mod test_suite {
     #[test]
     fn in_place_rewrite_leaves_garbage_without_growth() {
         let mut arena = Arena::new(0, 64).unwrap();
-        let spoken_text = arena.add_to_end(b"abcdef").unwrap();
-        let new_item = arena.rewrite(spoken_text, b"xyz").unwrap();
-        assert_eq!(arena.spoken_text(new_item), Some("xyz"));
+        let text = arena.add_to_end(b"abcdef").unwrap();
+        let new_item = arena.rewrite(text, b"xyz").unwrap();
+        assert_eq!(arena.text(new_item), Some("xyz"));
         assert_eq!((arena.in_use(), arena.garbage), (6, 3));
         assert!(arena.rewrite(new_item, b"mas largo").is_none());
     }
@@ -235,9 +235,9 @@ mod test_suite {
     #[test]
     fn invalid_position_does_not_panic() {
         let mut arena = Arena::new(0, 64).unwrap();
-        let spoken_text = arena.add_to_end(b"abc").unwrap();
+        let text = arena.add_to_end(b"abc").unwrap();
         let another_item = Arena::new(0, 64).unwrap();
-        assert_eq!(another_item.bytes(spoken_text), None);
+        assert_eq!(another_item.bytes(text), None);
     }
 
     #[test]

@@ -185,20 +185,17 @@ pub fn combine_engines(espeak: Espeak, piper: Piper, navigation: Option<Piper>) 
 ///
 /// # Errors
 /// The engine rejected the text, or the queue is full.
-pub fn begin_reading(
-    engine: &mut EngineReader,
-    spoken_text: &str,
-) -> Result<(), ErrorEngineSpeech> {
+pub fn begin_reading(engine: &mut EngineReader, text: &str) -> Result<(), ErrorEngineSpeech> {
     match engine {
-        EngineReader::Mixed(engine) => engine.begin_reading(spoken_text),
-        _ => engine.launch(spoken_text, Priority::Enqueue),
+        EngineReader::Mixed(engine) => engine.begin_reading(text),
+        _ => engine.launch(text, Priority::Enqueue),
     }
 }
 
 /// Prepares without sound a phrase that may come next. Only Daniela is slow enough to need it.
-pub fn anticipate(engine: &mut EngineReader, spoken_text: &str) {
+pub fn anticipate(engine: &mut EngineReader, text: &str) {
     if let EngineReader::Daniela(engine) = engine {
-        engine.anticipate(spoken_text);
+        engine.anticipate(text);
     }
 }
 
@@ -220,14 +217,12 @@ pub fn take_start_order(engine: &mut EngineReader) -> Option<u64> {
 /// Propagates the rejection of the text or of the engine's queue.
 pub fn start_echo(
     engine: &mut EngineReader,
-    spoken_text: &str,
+    text: &str,
     clip: KeyClipCharacter,
 ) -> Result<(), ErrorEngineSpeech> {
     match engine {
-        EngineReader::Daniela(engine) => engine
-            .start_echo(spoken_text, clip)
-            .map_err(failure_of_daniela),
-        _ => engine.launch(spoken_text, Priority::Interrupt),
+        EngineReader::Daniela(engine) => engine.start_echo(text, clip).map_err(failure_of_daniela),
+        _ => engine.launch(text, Priority::Interrupt),
     }
 }
 
@@ -274,15 +269,13 @@ fn failure_of_daniela(error: ErrorPiperEngine) -> ErrorEngineSpeech {
 impl SpeechEngine for EngineReader {
     type Error = ErrorEngineSpeech;
 
-    fn launch(&mut self, spoken_text: &str, precedence: Priority) -> Result<(), Self::Error> {
+    fn launch(&mut self, text: &str, precedence: Priority) -> Result<(), Self::Error> {
         match self {
             Self::Espeak(engine) | Self::Rhvoice(Rhvoice(engine)) => {
-                engine.launch(spoken_text, precedence)
+                engine.launch(text, precedence)
             }
-            Self::Daniela(engine) => engine
-                .launch(spoken_text, precedence)
-                .map_err(failure_of_daniela),
-            Self::Mixed(engine) => engine.launch(spoken_text, precedence),
+            Self::Daniela(engine) => engine.launch(text, precedence).map_err(failure_of_daniela),
+            Self::Mixed(engine) => engine.launch(text, precedence),
         }
     }
 

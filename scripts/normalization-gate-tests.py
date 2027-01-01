@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pruebas de la compuerta con corridas históricas y copias alteradas."""
+"""Tests of the gate with historical runs and altered copies."""
 
 import csv
 import gzip
@@ -87,7 +87,7 @@ class TestsGateNormalization(unittest.TestCase):
         time_elapsed: Callable[..., Any],
         widened: bool = False,
     ) -> list[Any]:
-        """Cambia hasta cantidad de filas elegibles de cada proceso."""
+        """Changes up to that number of the chosen rows of each process."""
 
         def mutate(rows: list[list[str]]) -> None:
             modified = 0
@@ -158,17 +158,17 @@ class TestsGateNormalization(unittest.TestCase):
     def test_three_files_historical_pass(self) -> None:
         source_code, report = self.execute(self.historical_records[:3])
         self.assertEqual(source_code, 0, report)
-        self.assertIn("3 procesos, 1000 muestras calientes por frase y por proceso", report)
-        self.assertIn("Control vacío sin restar", report)
-        self.assertIn("bien: formatos, p99", report)
+        self.assertIn("3 processes, 1000 warm samples for each phrase and process", report)
+        self.assertIn("Empty control, not subtracted", report)
+        self.assertIn("good: formatos, p99", report)
 
     def test_the_batch_expanded_passes_the_limits_of_the_five_phrases(self) -> None:
         source_code, report = self.execute(self.expanded_items, widened=True)
         self.assertEqual(source_code, 0, report)
         self.assertEqual(
-            sum(text_line.startswith("bien:") for text_line in report.splitlines()), 10
+            sum(text_line.startswith("good:") for text_line in report.splitlines()), 10
         )
-        self.assertNotIn("sin referencia histórica", report)
+        self.assertNotIn("without a historical reference", report)
         source_code, report = self.execute(self.expanded_items)
         self.assertEqual(source_code, 1, report)
 
@@ -179,11 +179,11 @@ class TestsGateNormalization(unittest.TestCase):
             lambda ns: ns + 351,
             widened=True,
         )
-        for only_e4, anticipated, current_status in ((False, 1, "falla"), (True, 0, "aviso")):
+        for only_e4, anticipated, current_status in ((False, 1, "failure"), (True, 0, "notice")):
             with self.subTest(only_e4=only_e4):
                 source_code, report = self.execute(routes, widened=True, only_e4=only_e4)
                 self.assertEqual(source_code, anticipated, report)
-                self.assertEqual(report.count("Supera el tope histórico"), 4, report)
+                self.assertEqual(report.count("Over the historical limit"), 4, report)
                 for use_case in ("unidades", "importes"):
                     for percentile in ("p95", "p99"):
                         self.assertIn(f"{current_status}: {use_case}, {percentile}", report)
@@ -197,10 +197,10 @@ class TestsGateNormalization(unittest.TestCase):
         )
         source_code, report = self.execute(routes, widened=True, only_e4=True)
         self.assertEqual(source_code, 1, report)
-        self.assertEqual(report.count("Supera el tope E4"), 4, report)
+        self.assertEqual(report.count("Over the E4 limit"), 4, report)
         for use_case in ("unidades", "importes"):
             for percentile in ("p95", "p99"):
-                self.assertIn(f"falla: {use_case}, {percentile}", report)
+                self.assertIn(f"failure: {use_case}, {percentile}", report)
 
     def test_a_only_case_worsened_fails_although_meet_e4(self) -> None:
         routes = self.change_times(
@@ -210,17 +210,17 @@ class TestsGateNormalization(unittest.TestCase):
         )
         source_code, report = self.execute(routes)
         self.assertEqual(source_code, 1, report)
-        self.assertIn("falla: formatos, p95", report)
-        self.assertIn("falla: formatos, p99", report)
-        self.assertIn("bien: simple, p99", report)
-        self.assertIn("bien: identificadores, p99", report)
-        self.assertIn("Supera el tope histórico", report)
-        self.assertNotIn("Supera el tope E4", report)
+        self.assertIn("failure: formatos, p95", report)
+        self.assertIn("failure: formatos, p99", report)
+        self.assertIn("good: simple, p99", report)
+        self.assertIn("good: identificadores, p99", report)
+        self.assertIn("Over the historical limit", report)
+        self.assertNotIn("Over the E4 limit", report)
         source_code, report = self.execute(routes, only_e4=True)
         self.assertEqual(source_code, 0, report)
-        self.assertIn("dentro del presupuesto E4", report)
-        self.assertIn("aviso: formatos, p95", report)
-        self.assertIn("Supera el tope histórico provisional", report)
+        self.assertIn("within the E4 budget", report)
+        self.assertIn("notice: formatos, p95", report)
+        self.assertIn("Over the historical limit, which is provisional", report)
 
     def test_the_peak_fails_in_p99_and_p95_with_their_ranges(self) -> None:
         for quantity, percentiles in [(11, ("p99",)), (51, ("p95", "p99"))]:
@@ -232,9 +232,9 @@ class TestsGateNormalization(unittest.TestCase):
                 )
                 source_code, report = self.execute(routes, only_e4=True)
                 self.assertEqual(source_code, 1, report)
-                self.assertEqual(report.count("Supera el tope E4"), len(percentiles), report)
+                self.assertEqual(report.count("Over the E4 limit"), len(percentiles), report)
                 for percentile in percentiles:
-                    self.assertIn(f"falla: simple, {percentile}: mediana 200001 ns", report)
+                    self.assertIn(f"failure: simple, {percentile}: median 200001 ns", report)
 
     def test_the_median_of_processes_tolerates_a_process_noisy(self) -> None:
         def mutate(rows: list[list[str]]) -> None:
@@ -255,23 +255,23 @@ class TestsGateNormalization(unittest.TestCase):
         )
         source_code, report = self.execute(routes)
         self.assertEqual(source_code, 0, report)
-        self.assertIn("Control vacío sin restar: p50 250026 ns", report)
+        self.assertIn("Empty control, not subtracted: p50 250026 ns", report)
 
     def test_rejects_row_missing_repeated_column_extra_and_volume_insufficient(self) -> None:
         changes = (
-            ("fila cálida faltante", lambda rows: rows.pop(2001)),
-            ("fila adicional", lambda rows: rows.append(rows[-1])),
-            ("fila cálida repetida", lambda rows: rows.__setitem__(2001, rows[2000])),
-            ("columna extra", lambda rows: rows[1008].append("0")),
-            ("tres rondas", lambda rows: rows.__delitem__(slice(1017, None))),
-            ("encabezado alterado", lambda rows: rows[0].__setitem__(2, "posición")),
+            ("missing warm row", lambda rows: rows.pop(2001)),
+            ("one more row", lambda rows: rows.append(rows[-1])),
+            ("repeated warm row", lambda rows: rows.__setitem__(2001, rows[2000])),
+            ("one more column", lambda rows: rows[1008].append("0")),
+            ("three rounds", lambda rows: rows.__delitem__(slice(1017, None))),
+            ("altered heading", lambda rows: rows[0].__setitem__(2, "posición")),
         )
         for object_name, mutate in changes:
             with self.subTest(object_name=object_name):
                 file_path = self.copy_contents(self.historical_records[0], mutate)
                 source_code, report = self.execute([file_path, *self.historical_records[1:3]])
                 self.assertEqual(source_code, 1, report)
-                self.assertIn("datos inválidos", report)
+                self.assertIn("invalid data", report)
 
     def test_rejects_output_change_with_recalculated_hash_and_size(self) -> None:
         def mutate(rows: list[list[str]]) -> None:
@@ -287,7 +287,7 @@ class TestsGateNormalization(unittest.TestCase):
         file_path = self.copy_contents(self.historical_records[0], mutate)
         source_code, report = self.execute([file_path, *self.historical_records[1:3]])
         self.assertEqual(source_code, 1, report)
-        self.assertIn("resultado o identidad de caso incorrecta", report)
+        self.assertIn("resultado or wrong identity of the case", report)
 
     def test_rejects_fingerprint_false_in_a_sample(self) -> None:
         file_path = self.copy_contents(
@@ -295,7 +295,7 @@ class TestsGateNormalization(unittest.TestCase):
         )
         source_code, report = self.execute([file_path, *self.historical_records[1:3]], only_e4=True)
         self.assertEqual(source_code, 1, report)
-        self.assertIn("posición o huella incorrecta", report)
+        self.assertIn("wrong position or fingerprint", report)
 
     def test_rejects_durations_bad_typed(self) -> None:
         for input_value in ("", "-1", "1e3", "1.25", "Ⅲ", "１", "true", str(1 << 64)):
@@ -306,7 +306,7 @@ class TestsGateNormalization(unittest.TestCase):
                 )
                 source_code, report = self.execute([file_path, *self.historical_records[1:3]])
                 self.assertEqual(source_code, 1, report)
-                self.assertIn("duración en ns", report)
+                self.assertIn("duration in ns", report)
 
     def test_rejects_line_base_bad_typed(self) -> None:
         value_copy = self.temporary / "linea-base.toml"
@@ -317,24 +317,24 @@ class TestsGateNormalization(unittest.TestCase):
                 value_copy.write_text(changed, encoding="utf-8")
                 source_code, report = self.execute(self.historical_records[:3], value_copy)
                 self.assertEqual(source_code, 1, report)
-                self.assertIn("margen_ns debe ser un entero", report)
+                self.assertIn("margen_ns has to be an integer", report)
 
     def test_rejects_two_runs_and_copies_reserialized(self) -> None:
         source_code, report = self.execute(self.historical_records[:2])
         self.assertEqual(source_code, 1, report)
-        self.assertIn("exactamente 3 corridas", report)
+        self.assertIn("exactly 3 runs", report)
         value_copy = self.copy_contents(
             self.historical_records[0], lambda rows: rows[7].__setitem__(7, "133")
         )
         source_code, report = self.execute([value_copy, *self.historical_records[:2]])
         self.assertEqual(source_code, 1, report)
-        self.assertIn("muestras calientes duplicadas", report)
+        self.assertIn("repeated warm samples", report)
 
     def test_skips_if_missing_a_file(self) -> None:
         absent = self.temporary / "ausente.csv"
         source_code, report = self.execute([absent, *self.historical_records[:2]])
         self.assertEqual(source_code, 2, report)
-        self.assertIn("falta acceso a un archivo", report)
+        self.assertIn("a file cannot be opened", report)
 
 
 if __name__ == "__main__":

@@ -314,7 +314,7 @@ mod test_suite {
     fn run(session: &mut SessionBus, batch: &mut BatchInFlight, total: usize) {
         let request = RequestBatch {
             destination: Some("org.freedesktop.DBus"),
-            file_path: b"/org/freedesktop/DBus",
+            path: b"/org/freedesktop/DBus",
             interface: "org.freedesktop.DBus",
             member: "GetId",
             call_arguments: ArgumentsBatch::NothingSelected,

@@ -13,8 +13,8 @@ use infrastructure_dbus::{
 
 const BUS: &str = ":1.3";
 
-fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-    TypeUnique::new(spoken_text.as_bytes()).unwrap()
+fn value_type(signature: &str) -> TypeUnique<'_> {
+    TypeUnique::new(signature.as_bytes()).unwrap()
 }
 
 /// method return with the body that `author` writes.
@@ -37,10 +37,10 @@ fn return_code(signature: &str, author: impl FnOnce(&mut Writer<'_>)) -> Vec<u8>
     correspondence.complete().unwrap().to_vec()
 }
 
-fn reference(e: &mut Writer<'_>, bus: &str, file_path: &str) {
+fn reference(e: &mut Writer<'_>, bus: &str, path: &str) {
     e.open_structure().unwrap();
     e.write_string(bus).unwrap();
-    e.write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
+    e.write_path(DirectoryPath::new(path.as_bytes()).unwrap())
         .unwrap();
     e.close_structure();
 }
@@ -67,11 +67,11 @@ fn apply(mirror: &mut Mirror, search_query: Query, bytes: &[u8]) -> Result<(), E
 fn card(parent: Option<&str>) -> Vec<u8> {
     return_code("a{sv}", |e| {
         let listing = e.open_list(value_type("(sv)")).unwrap();
-        for (keycode, input_value) in [("Name", "Aceptar"), ("Description", "acepta")] {
+        for (keycode, value) in [("Name", "Aceptar"), ("Description", "acepta")] {
             e.open_structure().unwrap();
             e.write_string(keycode).unwrap();
             e.open_variant(value_type("s")).unwrap();
-            e.write_string(input_value).unwrap();
+            e.write_string(value).unwrap();
             e.close_variant();
             e.close_structure();
         }
@@ -180,9 +180,9 @@ fn seven_queries_complete_unknown_object() {
 #[test]
 fn wrong_reply_type_errors_and_leaves_data_stale() {
     let mut mirror = mirror();
-    let spoken_text = return_code("s", |e| e.write_string("no es un rol").unwrap());
+    let reply = return_code("s", |e| e.write_string("no es un rol").unwrap());
     assert_eq!(
-        apply(&mut mirror, Query::Role, &spoken_text),
+        apply(&mut mirror, Query::Role, &reply),
         Err(ErrorBatch::TypeUnexpected)
     );
     let id = mirror.id_of(BUS, "/o").unwrap();
@@ -207,7 +207,7 @@ fn null_relation_destination_is_ignored_and_batch_continues() {
     let mut mirror = mirror();
     let relations = return_code("a(ua(so))", |e| {
         let listing = e.open_list(value_type("(ua(so))")).unwrap();
-        for (type_relation, file_path) in [
+        for (type_relation, path) in [
             (0, "/marcador_nulo"),
             (2, "/destino_valido"),
             (99, "/tipo_futuro"),
@@ -215,7 +215,7 @@ fn null_relation_destination_is_ignored_and_batch_continues() {
             e.open_structure().unwrap();
             e.write_u32(type_relation).unwrap();
             let destinations = e.open_list(value_type("(so)")).unwrap();
-            reference(e, BUS, file_path);
+            reference(e, BUS, path);
             e.close_list(destinations).unwrap();
             e.close_structure();
         }

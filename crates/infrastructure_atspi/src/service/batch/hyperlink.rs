@@ -32,7 +32,7 @@ pub struct RequestLink {
     individual: RequestIndividual,
     step: Step,
     bus: TextFixed<CAPACITY_REFERENCE>,
-    file_path: TextFixed<CAPACITY_REFERENCE>,
+    path: TextFixed<CAPACITY_REFERENCE>,
     item_index: Option<IndexLink>,
     only_object: bool,
     /// The application answered, and its answer has no link.
@@ -52,7 +52,7 @@ impl RequestLink {
             individual: RequestIndividual::new(),
             step: Step::Link,
             bus: TextFixed::new(),
-            file_path: TextFixed::new(),
+            path: TextFixed::new(),
             item_index: None,
             only_object: false,
             is_final: false,
@@ -68,7 +68,7 @@ impl RequestLink {
     fn prepare(&mut self, sender: &str, step: Step, only_object: bool) {
         self.bus.clear();
         let _ = self.bus.write_str(sender);
-        self.file_path.clear();
+        self.path.clear();
         self.item_index = None;
         self.step = step;
         self.only_object = only_object;
@@ -82,7 +82,7 @@ impl AskedLink for RequestLink {
     }
 
     fn path_anchor(&self) -> &str {
-        self.file_path.as_str()
+        self.path.as_str()
     }
 }
 
@@ -119,7 +119,7 @@ impl LinkQueries for ServiceMirror {
     fn is_link_public(&self, request: &RequestLink) -> bool {
         let source = ReferenceObject {
             sender: request.bus.as_str(),
-            path: request.file_path.as_str(),
+            path: request.path.as_str(),
         };
         self.stayed_public(&request.individual, source)
     }
@@ -154,8 +154,8 @@ impl ServiceMirror {
             return Ok(false);
         };
         request.prepare(source.sender, Step::Index, true);
-        let _ = request.file_path.write_str(source.path);
-        if request.bus.trimmed() || request.file_path.trimmed() {
+        let _ = request.path.write_str(source.path);
+        if request.bus.trimmed() || request.path.trimmed() {
             return Ok(false);
         }
         self.send_individual(
@@ -177,7 +177,7 @@ impl ServiceMirror {
     ) -> Result<(), QueryRefusal> {
         let source = ReferenceObject {
             sender: request.bus.as_str(),
-            path: request.file_path.as_str(),
+            path: request.path.as_str(),
         };
         let step = self.start_public_name(&mut request.individual, source)?;
         // a private object ends the way, and it would end in the same way again
@@ -194,7 +194,7 @@ impl ServiceMirror {
     fn advance_link_role(&mut self, request: &mut RequestLink) -> Result<Reply, QueryRefusal> {
         let source = ReferenceObject {
             sender: request.bus.as_str(),
-            path: request.file_path.as_str(),
+            path: request.path.as_str(),
         };
         Ok(
             match self.follow_public_name(&mut request.individual, source)? {
@@ -225,7 +225,7 @@ impl ServiceMirror {
         self.start_individual(
             &mut request.individual,
             request.bus.as_str(),
-            request.file_path.as_str(),
+            request.path.as_str(),
             Query::Link(index),
         )?;
         Ok(Reply::Pending)
@@ -234,7 +234,7 @@ impl ServiceMirror {
     // Collects the link path or the path of the object it points to.
     fn advance_link_object(&mut self, request: &mut RequestLink) -> Result<Reply, QueryRefusal> {
         let end_point = self.advance_individual(&mut request.individual, |correspondence| {
-            read_path(correspondence, request.bus.as_str(), &mut request.file_path)
+            read_path(correspondence, request.bus.as_str(), &mut request.path)
         })?;
         match end_point {
             EndIndividual::InProgress => return Ok(Reply::Pending),
@@ -253,7 +253,7 @@ impl ServiceMirror {
         }
         if request.step == Step::Link {
             request.step = Step::Anchor;
-            let (bus, path) = (request.bus.as_str(), request.file_path.as_str());
+            let (bus, path) = (request.bus.as_str(), request.path.as_str());
             self.start_individual(&mut request.individual, bus, path, Query::FirstAnchor)?;
         } else {
             self.start_link_name(request)?;
@@ -320,14 +320,14 @@ pub(super) fn read_path(
     {
         return None;
     }
-    let (bus, file_path) = reference(only_value(correspondence)?)?;
-    if file_path == PATH_NULL {
+    let (bus, path) = reference(only_value(correspondence)?)?;
+    if path == PATH_NULL {
         return Some(false);
     }
-    if bus != emitter || file_path.len() > CAPACITY_REFERENCE {
+    if bus != emitter || path.len() > CAPACITY_REFERENCE {
         return None;
     }
     destination.clear();
-    let _ = destination.write_str(file_path);
+    let _ = destination.write_str(path);
     Some(true)
 }

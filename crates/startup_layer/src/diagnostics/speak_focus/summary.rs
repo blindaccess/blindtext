@@ -134,10 +134,10 @@ fn print_end(
     let mut project_data: Vec<(&str, Data)> = fields_end(counters)
         .iter()
         .chain(fields_end_remainder(counters).iter())
-        .map(|(keycode, input_value)| {
+        .map(|(keycode, value)| {
             (
                 *keycode,
-                Data::Number(i64::try_from(*input_value).unwrap_or(i64::MAX)),
+                Data::Number(i64::try_from(*value).unwrap_or(i64::MAX)),
             )
         })
         .collect();

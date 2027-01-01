@@ -1,5 +1,21 @@
 # Cambios
 
+## 1.08.27
+
+- Si elegís Bloq Mayús como tecla del lector mientras la tenés apretada, ya no queda trabada en la aplicación.
+- Si el audio vuelve justo cuando se vencía la espera, el lector sigue hablando y no da la salida por perdida.
+- Lo que se preparó de una ventana no se usa cuando el foco ya está en otra aplicación.
+- Si un campo cambia de lugar mientras se lo pregunta, se dice dónde está ahora.
+- Con la zona horaria del equipo dañada, el lector no dice una hora ni una fecha equivocadas.
+- Un ZIP de voz que no se puede descomprimir porque hay un archivo con el mismo nombre avisa y dice qué hacer.
+- Al quitar las voces o la voz de la pantalla de ingreso se borran solo las carpetas que creó el instalador. Una carpeta
+  tuya se queda aunque esté vacía.
+- Si Daniela ya estaba instalada de antes, al desinstalar también se reconocen sus archivos.
+- Cuando vuelve Orca, el instalador dice qué hacer si no lo oís.
+- La ayuda de los diagnósticos está en español, y un dato de memoria que no se pudo leer se dice en vez de mostrar un cero.
+- Hay una guía para avisar en privado de una falla de seguridad, otra de trato, y el código y los guiones están enteros
+  en inglés para quien quiera colaborar.
+
 ## 1.08.26
 
 - Si un botón cambia de nombre justo cuando recibe el foco, se dice también el nombre nuevo.

@@ -11,12 +11,12 @@ use infrastructure_dbus::{
     Writer, WriterMessage,
 };
 
-fn string(output_result: &mut Vec<u8>, spoken_text: &str) {
+fn string(output_result: &mut Vec<u8>, text: &str) {
     while !output_result.len().is_multiple_of(4) {
         output_result.push(0);
     }
-    output_result.extend_from_slice(&u32::try_from(spoken_text.len()).unwrap().to_le_bytes());
-    output_result.extend_from_slice(spoken_text.as_bytes());
+    output_result.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+    output_result.extend_from_slice(text.as_bytes());
     output_result.push(0);
 }
 
@@ -84,10 +84,10 @@ fn complete_message_decodes_with_its_signature() {
     let correspondence = MessageText::decode_message(&buffer_data[..length]).unwrap();
     let input_values: Vec<_> = correspondence.input_values().map(Result::unwrap).collect();
     assert_eq!(input_values.len(), 3);
-    let Amount::StringValue(input_event) = &input_values[0] else {
+    let Amount::StringValue(event_name) = &input_values[0] else {
         panic!("{:?}", input_values[0]);
     };
-    assert_eq!(input_event.spoken_text().unwrap(), "window:activate");
+    assert_eq!(event_name.text().unwrap(), "window:activate");
     let Amount::List(listing) = &input_values[1] else {
         panic!("{:?}", input_values[1]);
     };

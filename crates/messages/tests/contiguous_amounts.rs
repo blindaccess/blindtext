@@ -7,7 +7,7 @@ use messages::{
     ContentKind, DictionaryEntry, NormalizationOptions, PronunciationDictionary, normalize,
 };
 
-fn spoken_text(input_entry: &str, options: NormalizationOptions<'_>) -> String {
+fn normalized(input_entry: &str, options: NormalizationOptions<'_>) -> String {
     let mut output_result = String::new();
     normalize(input_entry, options, &mut output_result).unwrap();
     output_result
@@ -27,7 +27,7 @@ fn exact_suffixes_support_signs_cents_and_agreement() {
         ("-2.02UYU", "menos dos pesos uruguayos con dos centésimos"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             anticipated,
             "{input_entry}"
         );
@@ -38,10 +38,10 @@ fn exact_suffixes_support_signs_cents_and_agreement() {
 fn suffixes_preserve_magnitude_limit() {
     let options = NormalizationOptions::default();
     let greatest = "-9223372036854775807,99EUR";
-    let anticipated = spoken_text("EUR-9223372036854775807,99", options);
-    assert_eq!(spoken_text(greatest, options), anticipated);
+    let anticipated = normalized("EUR-9223372036854775807,99", options);
+    assert_eq!(normalized(greatest, options), anticipated);
     let overran = "-9223372036854775808,99EUR";
-    assert_eq!(spoken_text(overran, options), overran);
+    assert_eq!(normalized(overran, options), overran);
 }
 
 #[test]
@@ -49,15 +49,15 @@ fn rejects_suffixes_and_values_outside_grammar() {
     let options = NormalizationOptions::default();
     let declined_values =
         "01USD -01EUR 1,2USD 1.234EUR 1,00.00ARS 1_000USD 1USD2 1USDEUR USD1EUR 1usd 1Usd ١USD 1€A";
-    assert_eq!(spoken_text(declined_values, options), declined_values);
-    assert_eq!(spoken_text("1\tUSD", options), "uno\tUSD");
+    assert_eq!(normalized(declined_values, options), declined_values);
+    assert_eq!(normalized("1\tUSD", options), "uno\tUSD");
     let rejected_brl = "brl1 BrL1 1brl 1BrL BRL01 BRL1,2 BRL1.234 BRL1EUR R$1 $1";
-    assert_eq!(spoken_text(rejected_brl, options), rejected_brl);
+    assert_eq!(normalized(rejected_brl, options), rejected_brl);
     let rejected_uyu = "uyu1 Uyu1 1uyu 1UyU UYU01 UYU1,2 UYU1.234 UYU1,234,50 $U1 $1";
-    assert_eq!(spoken_text(rejected_uyu, options), rejected_uyu);
-    assert_eq!(spoken_text("1\nUYU", options), "uno\nUYU");
+    assert_eq!(normalized(rejected_uyu, options), rejected_uyu);
+    assert_eq!(normalized("1\nUYU", options), "uno\nUYU");
     assert_eq!(
-        spoken_text("1 USD 2", options),
+        normalized("1 USD 2", options),
         "uno dos dólares estadounidenses"
     );
 }
@@ -66,7 +66,7 @@ fn rejects_suffixes_and_values_outside_grammar() {
 fn suffix_preserves_punctuation_and_numeric_style() {
     let input_entry = "(1.01EUR).";
     assert_eq!(
-        spoken_text(input_entry, NormalizationOptions::default()),
+        normalized(input_entry, NormalizationOptions::default()),
         "(un euro con un céntimo)."
     );
     let options = NormalizationOptions {
@@ -74,14 +74,14 @@ fn suffix_preserves_punctuation_and_numeric_style() {
         ..Default::default()
     };
     assert_eq!(
-        spoken_text(input_entry, options),
+        normalized(input_entry, options),
         "(un euro con un céntimo) punto"
     );
     let numerals = NormalizationOptions {
         numbers: NumberStyle::Digits,
         ..Default::default()
     };
-    assert_eq!(spoken_text(input_entry, numerals), input_entry);
+    assert_eq!(normalized(input_entry, numerals), input_entry);
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn dictionaries_and_addresses_preserve_precedence() {
         dictionary_global: &dictionary,
         ..Default::default()
     };
-    assert_eq!(spoken_text("(21USD)", options), "(monto configurado)");
+    assert_eq!(normalized("(21USD)", options), "(monto configurado)");
 
     for (contents_value, input_entry, anticipated) in [
         (ContentKind::Mail, "ana@21USD", "ana arroba 21USD"),
@@ -110,15 +110,15 @@ fn dictionaries_and_addresses_preserve_precedence() {
         ),
     ] {
         assert_eq!(
-            spoken_text(input_entry, NormalizationOptions::default()),
+            normalized(input_entry, NormalizationOptions::default()),
             input_entry
         );
         let options = NormalizationOptions {
             contents_value,
             ..Default::default()
         };
-        assert_eq!(spoken_text(input_entry, options), anticipated);
-        assert_eq!(spoken_text("21USD", options), "21USD");
+        assert_eq!(normalized(input_entry, options), anticipated);
+        assert_eq!(normalized("21USD", options), "21USD");
     }
 }
 
@@ -164,7 +164,7 @@ fn reads_desktop_counts_and_currency_signs() {
         ("$1 €1,2 2US$A", "$1 €1,2 2US$A"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, options),
+            normalized(input_entry, options),
             anticipated,
             "{input_entry}"
         );
@@ -182,7 +182,7 @@ fn number_agreement_stops_at_line_breaks() {
         ("1.er\r\nbotón", "1.er\r\nbotón"),
     ] {
         assert_eq!(
-            spoken_text(input_entry, options),
+            normalized(input_entry, options),
             anticipated,
             "{input_entry}"
         );
@@ -193,7 +193,7 @@ fn number_agreement_stops_at_line_breaks() {
 #[test]
 fn reads_spaced_battery_energy() {
     assert_eq!(
-        spoken_text("Batería: 51,2 Wh", NormalizationOptions::default()),
+        normalized("Batería: 51,2 Wh", NormalizationOptions::default()),
         "Batería: cincuenta y uno coma dos vatios hora",
     );
 }

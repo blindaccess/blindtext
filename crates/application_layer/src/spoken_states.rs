@@ -77,6 +77,26 @@ mod test_suite {
         assert_eq!(changes(&[Some(State::Marked)]), 0);
     }
 
+    // GTK4 selects a row after it takes the focus. Whether the change comes before or after the second
+    // part of the focus is read, the user hears it once.
+    #[test]
+    fn the_selection_of_a_row_is_said_once() {
+        let object = ObjectId::new(1).unwrap();
+        let focused = set(&[State::Focused, State::Selectable]);
+        let selected = set(&[State::Focused, State::Selectable, State::Picked]);
+        for (told_with_focus, expected) in [(focused, 1), (selected, 0)] {
+            let mut spoken = SpokenStates::new(object, told_with_focus);
+            let mut said = Vec::new();
+            for _ in 0..2 {
+                let changed = [Some(State::Picked)];
+                spoken.follow(&changed, (Role::ElementOfList, selected), |data| {
+                    said.push(data == PresentationData::State(State::Picked));
+                });
+            }
+            assert_eq!(said, vec![true; expected]);
+        }
+    }
+
     // Only a value that was right before becomes wrong.
     #[test]
     fn a_wrong_value_is_new_only_once() {

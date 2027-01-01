@@ -77,7 +77,7 @@ impl SpeechOutput {
         if self.silence.active() || self.tone.as_ref().is_some_and(|tone| tone.mark.is_none()) {
             return;
         }
-        self.tone = self.control_audio.current_item().map(|mark| PendingTone {
+        self.tone = self.control_audio.current().map(|mark| PendingTone {
             offset: 0,
             mark: Some(mark),
             sound,

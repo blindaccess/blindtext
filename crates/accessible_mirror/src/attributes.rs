@@ -7,24 +7,24 @@
 /// Maximum bytes of a packet: whatever does not fit is discarded whole, entry by entry.
 pub const MAXIMUM_PACKAGE: usize = 16 * 1024;
 
-fn emit_text(destination: &mut Vec<u8>, spoken_text: &str) -> Option<()> {
-    let length = u16::try_from(spoken_text.len()).ok()?;
+fn emit_text(destination: &mut Vec<u8>, text: &str) -> Option<()> {
+    let length = u16::try_from(text.len()).ok()?;
     destination.extend_from_slice(&length.to_le_bytes());
-    destination.extend_from_slice(spoken_text.as_bytes());
+    destination.extend_from_slice(text.as_bytes());
     Some(())
 }
 
 /// Adds an attribute to the packet. Returns `false` if it does not fit, and leaves the packet as it
 /// was.
-pub fn add_attribute(bundle: &mut Vec<u8>, keycode: &str, input_value: &str) -> bool {
+pub fn add_attribute(bundle: &mut Vec<u8>, keycode: &str, value: &str) -> bool {
     let before = bundle.len();
     let fits = before
         .saturating_add(4)
         .saturating_add(keycode.len())
-        .saturating_add(input_value.len())
+        .saturating_add(value.len())
         <= MAXIMUM_PACKAGE;
     let written =
-        fits && emit_text(bundle, keycode).is_some() && emit_text(bundle, input_value).is_some();
+        fits && emit_text(bundle, keycode).is_some() && emit_text(bundle, value).is_some();
     if !written {
         bundle.truncate(before);
     }
@@ -32,16 +32,16 @@ pub fn add_attribute(bundle: &mut Vec<u8>, keycode: &str, input_value: &str) -> 
 }
 
 /// Adds a relation target to the packet. Returns `false` if it does not fit.
-pub fn add_relation(bundle: &mut Vec<u8>, value_type: u32, bus: &str, file_path: &str) -> bool {
+pub fn add_relation(bundle: &mut Vec<u8>, value_type: u32, bus: &str, path: &str) -> bool {
     let before = bundle.len();
     let fits = before
         .saturating_add(8)
         .saturating_add(bus.len())
-        .saturating_add(file_path.len())
+        .saturating_add(path.len())
         <= MAXIMUM_PACKAGE;
     let written = fits && {
         bundle.extend_from_slice(&value_type.to_le_bytes());
-        emit_text(bundle, bus).is_some() && emit_text(bundle, file_path).is_some()
+        emit_text(bundle, bus).is_some() && emit_text(bundle, path).is_some()
     };
     if !written {
         bundle.truncate(before);
@@ -68,7 +68,7 @@ impl<'a> Cursor<'a> {
         Some(u32::from_le_bytes(bytes))
     }
 
-    fn spoken_text(&mut self) -> Option<&'a str> {
+    fn next_text(&mut self) -> Option<&'a str> {
         let length = usize::from(self.u16()?);
         std::str::from_utf8(self.bytes(length)?).ok()
     }
@@ -89,7 +89,7 @@ impl<'a> Attributes<'a> {
     #[must_use]
     pub fn retrieve_value(&self, keycode: &str) -> Option<&'a str> {
         self.clone()
-            .find_map(|(object_name, input_value)| (object_name == keycode).then_some(input_value))
+            .find_map(|(object_name, value)| (object_name == keycode).then_some(value))
     }
 }
 
@@ -98,7 +98,7 @@ impl<'a> Iterator for Attributes<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut cursor = Cursor(self.0);
-        let couple = cursor.spoken_text().zip(cursor.spoken_text());
+        let couple = cursor.next_text().zip(cursor.next_text());
         self.0 = if couple.is_some() { cursor.0 } else { &[] };
         couple
     }
@@ -140,8 +140,8 @@ impl<'a> Iterator for Relations<'a> {
         let relation = cursor.u32().and_then(|value_type| {
             Some(Relation {
                 value_type,
-                bus: cursor.spoken_text()?,
-                path: cursor.spoken_text()?,
+                bus: cursor.next_text()?,
+                path: cursor.next_text()?,
             })
         });
         self.0 = if relation.is_some() { cursor.0 } else { &[] };

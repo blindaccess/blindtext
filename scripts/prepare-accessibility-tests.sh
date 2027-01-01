@@ -28,14 +28,14 @@ chmod 700 "$temporary/bin/"*
 export CURL_LOG="$temporary/curl.log" HOME="$temporary/home" TMPDIR="$temporary"
 : > "$CURL_LOG"
 set +e
-PATH="$temporary/bin:$PATH" bash "$root/scripts/prepare-accessibility.sh" > "$temporary/salida" 2>&1
+PATH="$temporary/bin:$PATH" bash "$root/scripts/prepare-accessibility.sh" > "$temporary/output" 2>&1
 current_status=$?
 set -e
-[ "$current_status" -ne 0 ] || { printf 'fallo: el meson de prueba falla y el script debía abortar\n' >&2; exit 1; }
-[ -s "$CURL_LOG" ] || { printf 'fallo: el script no llegó a descargar nada\n' >&2; cat "$temporary/salida" >&2; exit 1; }
-[ "$(sort -u "$CURL_LOG" | wc -l)" -eq 4 ] || { printf 'fallo: no se vieron las cuatro descargas\n' >&2; cat "$temporary/salida" >&2; exit 1; }
+[ "$current_status" -ne 0 ] || { printf 'failure: the test meson fails and the script had to stop\n' >&2; exit 1; }
+[ -s "$CURL_LOG" ] || { printf 'failure: the script did not get to download anything\n' >&2; cat "$temporary/output" >&2; exit 1; }
+[ "$(sort -u "$CURL_LOG" | wc -l)" -eq 4 ] || { printf 'failure: the four downloads were not seen\n' >&2; cat "$temporary/output" >&2; exit 1; }
 while IFS= read -r text_line; do
   case "$text_line" in *--connect-timeout\ [1-9]*) ;; *) printf 'fallo: curl sin --connect-timeout: %s\n' "$text_line" >&2; exit 1 ;; esac
   case "$text_line" in *--max-time\ [1-9]*) ;; *) printf 'fallo: curl sin --max-time: %s\n' "$text_line" >&2; exit 1 ;; esac
 done < "$CURL_LOG"
-printf 'correcto: las descargas llevan plazo de conexión y plazo total\n'
+printf 'passed: the downloads have a limit to connect and a total one\n'

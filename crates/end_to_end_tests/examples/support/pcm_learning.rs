@@ -53,10 +53,10 @@ impl AudioLearning {
             samples_totals += audio_chunk.samples;
             let samples = &input_entry[..audio_chunk.samples];
             require(
-                samples.iter().all(|input_value| input_value.is_finite()),
+                samples.iter().all(|sample| sample.is_finite()),
                 "aprendizaje.pcm_invalido",
             )?;
-            no_zero |= samples.iter().any(|input_value| *input_value != 0.0);
+            no_zero |= samples.iter().any(|sample| *sample != 0.0);
             self.copy_contents(samples)?;
             if audio_chunk.completed_record {
                 require(no_zero, "aprendizaje.anuncio_sin_pcm")?;
@@ -72,7 +72,7 @@ impl AudioLearning {
     fn prepare_announcement(&mut self, announcement: LearningAnnouncement<'_>) -> Outcome<()> {
         let mark = self
             .audio
-            .current_item()
+            .current()
             .ok_or_else(|| failure("aprendizaje.sin_marca"))?;
         self.producer.prepare_generation(&mark)?;
         let mut space = [0_u8; 1024];
@@ -109,7 +109,7 @@ impl AudioLearning {
         require(
             output_result[input_entry.len()..]
                 .iter()
-                .all(|input_value| *input_value == 0.0),
+                .all(|sample| *sample == 0.0),
             "aprendizaje.resto_pcm",
         )
     }

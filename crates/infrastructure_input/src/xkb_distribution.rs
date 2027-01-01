@@ -108,11 +108,8 @@ impl TranslatorDistribution {
     ///
     /// # Errors
     /// Propagates an invalid map, incompatible state, or an XKB library failure.
-    pub fn new(
-        spoken_text: &[u8],
-        modifiers: StateModifiersXkb,
-    ) -> Result<Self, ErrorDistribution> {
-        Self::prepare(spoken_text, modifiers, NonZeroU64::MIN)
+    pub fn new(map_text: &[u8], modifiers: StateModifiersXkb) -> Result<Self, ErrorDistribution> {
+        Self::prepare(map_text, modifiers, NonZeroU64::MIN)
     }
 
     /// Clones the current token without reserving a new mark.
@@ -161,7 +158,7 @@ impl TranslatorDistribution {
     /// before any resources are built, and it never wraps back to one.
     pub fn replace_map(
         &mut self,
-        spoken_text: &[u8],
+        map_text: &[u8],
         modifiers: StateModifiersXkb,
     ) -> Result<GenerationDistribution, ErrorDistribution> {
         let following = self
@@ -171,17 +168,17 @@ impl TranslatorDistribution {
             .checked_add(1)
             .and_then(NonZeroU64::new)
             .ok_or(ErrorDistribution::GenerationsExhausted)?;
-        let replacement = Self::prepare(spoken_text, modifiers, following)?;
+        let replacement = Self::prepare(map_text, modifiers, following)?;
         *self = replacement;
         Ok(self.generation())
     }
 
     fn prepare(
-        spoken_text: &[u8],
+        map_text: &[u8],
         modifiers: StateModifiersXkb,
         number: NonZeroU64,
     ) -> Result<Self, ErrorDistribution> {
-        let mapping = MapXkb::from_text(spoken_text)?;
+        let mapping = MapXkb::from_text(map_text)?;
         let current_status = mapping.create_state(modifiers)?;
         let masks = mapping.masks_lock()?;
         let generation = GenerationDistribution::new(number);

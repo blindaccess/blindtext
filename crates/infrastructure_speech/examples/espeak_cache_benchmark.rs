@@ -21,23 +21,18 @@ mod linux {
 
     type Input = fn(&mut Espeak, &str) -> Result<(), Box<dyn Error>>;
 
-    fn spoken_text(engine: &mut Espeak, spoken_text: &str) -> Result<(), Box<dyn Error>> {
-        engine.launch(spoken_text, Priority::Enqueue)?;
+    fn whole_text(engine: &mut Espeak, text: &str) -> Result<(), Box<dyn Error>> {
+        engine.launch(text, Priority::Enqueue)?;
         Ok(())
     }
 
-    fn letter(engine: &mut Espeak, spoken_text: &str) -> Result<(), Box<dyn Error>> {
-        start_spelling(
-            engine,
-            spoken_text,
-            Priority::Enqueue,
-            SpellingMode::Ordinary,
-        )?;
+    fn letter(engine: &mut Espeak, text: &str) -> Result<(), Box<dyn Error>> {
+        start_spelling(engine, text, Priority::Enqueue, SpellingMode::Ordinary)?;
         Ok(())
     }
 
-    fn key_button(engine: &mut Espeak, spoken_text: &str) -> Result<(), Box<dyn Error>> {
-        engine.start_key(spoken_text, Priority::Enqueue)?;
+    fn key_button(engine: &mut Espeak, text: &str) -> Result<(), Box<dyn Error>> {
+        engine.start_key(text, Priority::Enqueue)?;
         Ok(())
     }
 
@@ -59,10 +54,10 @@ mod linux {
     fn measure(
         engine: &mut Espeak,
         input_entry: Input,
-        spoken_text: &str,
+        text: &str,
     ) -> Result<(u64, u128), Box<dyn Error>> {
         let hits = hits_cache_espeak(engine);
-        input_entry(engine, spoken_text)?;
+        input_entry(engine, text)?;
         let id = engine.last_order();
         consume(engine)?;
         let time_elapsed = hours_speech(engine)
@@ -85,9 +80,9 @@ mod linux {
         };
         let sequence_set = sequence_set.parse::<u16>()?;
         let cases: [(&str, &str, Input); 5] = [
-            ("rol", "botón", spoken_text),
-            ("estado", "marcado", spoken_text),
-            ("numero", "siete", spoken_text),
+            ("rol", "botón", whole_text),
+            ("estado", "marcado", whole_text),
+            ("numero", "siete", whole_text),
             ("letra", "a", letter),
             ("tecla", "Return", key_button),
         ];

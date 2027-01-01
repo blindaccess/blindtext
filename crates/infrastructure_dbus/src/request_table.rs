@@ -225,7 +225,7 @@ impl<C> TableRequests<C> {
 
     /// Registers the request for that serial, which is handed out by an [`EmitterSerials`] of the
     /// same capacity. With `expiry`, after that instant
-    /// [`extract_expired`](Self::extraer_vencido) delivers it.
+    /// [`extract_expired`](Self::extract_expired) delivers it.
     ///
     /// # Errors
     /// `SerialInvalid` if the serial is zero or its slot is already occupied. The table does not
@@ -485,7 +485,7 @@ mod test_suite {
         let (_, id) = register_entry(&mut emitter, &mut table, 30, None);
         // both say that they answer the request that waits, and neither can
         let fields = crate::DataFields {
-            file_path: Some(crate::DirectoryPath::new(b"/").unwrap()),
+            path: Some(crate::DirectoryPath::new(b"/").unwrap()),
             interface: Some(crate::StringValue::of_text("org.example.I")),
             member: Some(crate::StringValue::of_text("Ping")),
             serial_response: Some(id.serial()),

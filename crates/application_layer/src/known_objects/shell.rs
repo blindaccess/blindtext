@@ -170,31 +170,28 @@ mod test_suite {
         panel.states(domain::StateSet::default());
         panel.interfaces(accessible_mirror::interfaces::Interfaces::default());
         let panel = panel.id().unwrap();
-        let mut data_field = mirror.edit(bus, "/buscar").unwrap();
-        data_field.index_card("", "", 0, Some((bus, "/vista")));
-        data_field.role(Role::TextContent.number());
+        let mut editor = mirror.edit(bus, "/buscar").unwrap();
+        editor.index_card("", "", 0, Some((bus, "/vista")));
+        editor.role(Role::TextContent.number());
         let mut states = domain::StateSet::default();
         states.insert_item(State::Editable);
-        data_field.states(states);
-        data_field.interfaces(accessible_mirror::interfaces::Interfaces::default());
-        let id = data_field.id().unwrap();
-        let data_field = mirror.accessible_object(id).unwrap().as_domain();
+        editor.states(states);
+        editor.interfaces(accessible_mirror::interfaces::Interfaces::default());
+        let id = editor.id().unwrap();
+        let search = mirror.accessible_object(id).unwrap().as_domain();
         let context = panel_in(&mirror, &[panel], bus);
         assert_eq!(context, Some(panel));
         assert_eq!(
-            name_of_focus(context, &data_field, SessionLanguage::Spanish),
+            name_of_focus(context, &search, SessionLanguage::Spanish),
             Some("Buscar")
         );
-        assert_eq!(
-            name_of_focus(None, &data_field, SessionLanguage::Spanish),
-            None
-        );
+        assert_eq!(name_of_focus(None, &search, SessionLanguage::Spanish), None);
         assert_eq!(panel_in(&mirror, &[], bus), None);
         assert_eq!(panel_in(&mirror, &[panel], ":1.6"), None);
-        let mut data_field = data_field;
-        data_field.object_name = Some("Buscar aplicaciones");
+        let mut search = search;
+        search.object_name = Some("Buscar aplicaciones");
         assert_eq!(
-            name_of_focus(context, &data_field, SessionLanguage::Spanish),
+            name_of_focus(context, &search, SessionLanguage::Spanish),
             Some("Buscar aplicaciones")
         );
     }

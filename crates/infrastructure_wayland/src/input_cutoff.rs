@@ -6,7 +6,7 @@ use domain::{KeyEvent, OperatingMode, PolicyCutoffKeyboard};
 /// Keeps the original event even when one of the targets fails.
 #[derive(Debug, PartialEq, Eq)]
 pub struct EventWithCutoff<V, A> {
-    pub input_event: KeyEvent,
+    pub key: KeyEvent,
     /// Capture mode confirmed when the event is delivered.
     pub captured_mode: OperatingMode,
     /// `none` means the policy did not request a cut.
@@ -24,19 +24,19 @@ pub(crate) const fn is_modifier(symbol: u32) -> bool {
 /// from the compositor's map, not from its xkb mask. Each repeat received as a press represents
 /// another cut.
 pub fn cut_per_event<V: CutoffImmediate, A: CutoffImmediate>(
-    input_event: KeyEvent,
+    key: KeyEvent,
     policy: PolicyCutoffKeyboard,
     voice: &V,
     audio: &A,
 ) -> EventWithCutoff<V::Error, A::Error> {
-    let control_check = input_event.control_check();
-    let modifier = is_modifier(input_event.symbol);
-    let must_cut = policy.must_cut_event(input_event.pressed_key(), control_check, modifier);
+    let control_check = key.control_check();
+    let modifier = is_modifier(key.symbol);
+    let must_cut = policy.must_cut_event(key.pressed_key(), control_check, modifier);
     // An application never answers a modifier alone, so Control always silences.
     let answered = must_cut && !modifier && audio.keep_answer();
     let result_cutoff = (must_cut && !answered).then(|| CutSpeech::with_controls(voice, audio));
     EventWithCutoff {
-        input_event,
+        key,
         captured_mode: OperatingMode::Focus,
         result_cutoff,
         answered,
@@ -66,7 +66,7 @@ mod test_suite {
         }
     }
 
-    fn input_event(symbol: u32, released_resource: bool) -> KeyEvent {
+    fn key_event(symbol: u32, released_resource: bool) -> KeyEvent {
         KeyEvent {
             released_resource,
             symbol,
@@ -91,11 +91,11 @@ mod test_suite {
                     step: 1,
                     fail_operation: fail_audio,
                 };
-                let original = input_event(97, false);
+                let original = key_event(97, false);
                 let delivered_value =
                     cut_per_event(original, PolicyCutoffKeyboard::AnyKeystroke, &voice, &audio);
                 assert_eq!(trace.get(), 12);
-                assert_eq!(delivered_value.input_event, original);
+                assert_eq!(delivered_value.key, original);
                 let anticipated = if fail_speech || fail_audio {
                     Err(ErrorCutoff {
                         voice: fail_speech.then_some(2),
@@ -129,7 +129,7 @@ mod test_suite {
                         step: 1,
                         fail_operation: false,
                     };
-                    let original = input_event(symbol, released_resource);
+                    let original = key_event(symbol, released_resource);
                     let delivered_value = cut_per_event(original, policy, &voice, &audio);
                     let modifier = (0xFFE1..=0xFFEE).contains(&symbol);
                     let anticipated = !released_resource
@@ -141,7 +141,7 @@ mod test_suite {
                             }
                         };
                     assert_eq!(trace.get(), if anticipated { 12 } else { 0 });
-                    assert_eq!(delivered_value.input_event, original);
+                    assert_eq!(delivered_value.key, original);
                     assert_eq!(delivered_value.result_cutoff, anticipated.then_some(Ok(())));
                 }
             }
@@ -192,7 +192,7 @@ mod test_suite {
                 control: control(1),
                 asked: Cell::new(0),
             };
-            let event = cut_per_event(input_event(symbol, released), policy, &control(2), &audio);
+            let event = cut_per_event(key_event(symbol, released), policy, &control(2), &audio);
             assert_eq!(event.answered, answered);
             assert_eq!(event.result_cutoff, cut.then_some(Ok(())));
             assert_eq!(trace.get(), if cut { 12 } else { 0 });

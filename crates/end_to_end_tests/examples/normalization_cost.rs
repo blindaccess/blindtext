@@ -31,8 +31,8 @@ impl Writer {
     }
 }
 impl fmt::Write for Writer {
-    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
-        let Some(end_point) = self.sequence_length.checked_add(spoken_text.len()) else {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let Some(end_point) = self.sequence_length.checked_add(text.len()) else {
             self.surpassed = true;
             return Err(fmt::Error);
         };
@@ -40,7 +40,7 @@ impl fmt::Write for Writer {
             self.surpassed = true;
             return Err(fmt::Error);
         }
-        self.bytes[self.sequence_length..end_point].copy_from_slice(spoken_text.as_bytes());
+        self.bytes[self.sequence_length..end_point].copy_from_slice(text.as_bytes());
         self.sequence_length = end_point;
         Ok(())
     }
@@ -109,9 +109,9 @@ mod measurement {
             })
     }
 
-    fn data_field(output_result: &mut impl Write, input_value: &str) -> io::Result<()> {
+    fn write_field(output_result: &mut impl Write, value: &str) -> io::Result<()> {
         output_result.write_all(b"\"")?;
-        for byte in input_value.bytes() {
+        for byte in value.bytes() {
             output_result.write_all(if byte == b'"' {
                 b"\"\""
             } else {
@@ -123,9 +123,8 @@ mod measurement {
 
     fn call_arguments() -> Result<(PathBuf, &'static [Case]), Box<dyn Error>> {
         let mut args = std::env::args_os().skip(1);
-        let file_path = PathBuf::from(args.next().ok_or("falta ruta csv")?);
-        if !file_path.is_absolute() || file_path.extension().and_then(|e| e.to_str()) != Some("csv")
-        {
+        let csv_path = PathBuf::from(args.next().ok_or("falta ruta csv")?);
+        if !csv_path.is_absolute() || csv_path.extension().and_then(|e| e.to_str()) != Some("csv") {
             return Err("la ruta debe ser absoluta y terminar en .csv".into());
         }
         let cases = match args.next().as_deref() {
@@ -136,13 +135,13 @@ mod measurement {
         if args.next().is_some() {
             return Err("sobran argumentos".into());
         }
-        Ok((file_path, cases))
+        Ok((csv_path, cases))
     }
 
     pub fn execute() -> Result<(), Box<dyn Error>> {
-        let (file_path, cases) = call_arguments()?;
+        let (csv_path, cases) = call_arguments()?;
         let capture = capture_record(cases)?;
-        save_csv(file_path, cases, &capture)?;
+        save_csv(csv_path, cases, &capture)?;
         inform(cases, &capture)?;
         Ok(())
     }
@@ -219,17 +218,17 @@ mod measurement {
         use_case: &Case,
     ) -> io::Result<()> {
         write!(csv, "configuracion,,,{item_index},")?;
-        data_field(csv, use_case.object_name)?;
+        write_field(csv, use_case.object_name)?;
         csv.write_all(b",")?;
-        data_field(csv, use_case.input_entry)?;
+        write_field(csv, use_case.input_entry)?;
         csv.write_all(b",")?;
-        data_field(csv, use_case.describe_options())?;
+        write_field(csv, use_case.describe_options())?;
         csv.write_all(b",,,\n")
     }
 
     fn write_result(csv: &mut impl Write, item_index: usize, use_case: &Case) -> io::Result<()> {
         write!(csv, "resultado,,,{item_index},,")?;
-        data_field(csv, use_case.output_result)?;
+        write_field(csv, use_case.output_result)?;
         writeln!(
             csv,
             ",,,{},{}",
@@ -238,11 +237,11 @@ mod measurement {
         )
     }
 
-    fn save_csv(file_path: PathBuf, cases: &[Case], capture: &Capture) -> io::Result<()> {
+    fn save_csv(csv_path: PathBuf, cases: &[Case], capture: &Capture) -> io::Result<()> {
         let file_item = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(file_path)?;
+            .open(csv_path)?;
         let mut csv = BufWriter::new(file_item);
         writeln!(
             csv,

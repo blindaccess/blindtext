@@ -53,8 +53,8 @@ fn mirror_loaded(former: bool) -> Mirror {
     mirror
 }
 
-fn id(mirror: &Mirror, file_path: &str) -> ObjectId {
-    mirror.id_of(BUS, file_path).unwrap()
+fn id(mirror: &Mirror, path: &str) -> ObjectId {
+    mirror.id_of(BUS, path).unwrap()
 }
 
 fn apply(mirror: &mut Mirror, bytes: &[u8]) -> Effect {
@@ -66,7 +66,7 @@ fn text_format_reports_object_and_preserves_accessible_attributes() {
     let mut mirror = mirror_loaded(false);
     let button = id(&mirror, "/boton");
     mirror.edit(BUS, "/boton").unwrap().attributes(&[]);
-    let change_event = armed::input_event(&EventTest::accessible_object(
+    let change_event = armed::event_bytes(&EventTest::accessible_object(
         "/boton",
         "Object",
         "TextAttributesChanged",
@@ -95,7 +95,7 @@ fn minimize_maximize_restore_update_only_the_selected_window() {
         ("Minimize", true),
         ("Restore", false),
     ] {
-        let notice = armed::input_event(
+        let notice = armed::event_bytes(
             &EventTest::accessible_object("/marco", "Window", value_type, "")
                 .with(0, ValueEvent::TextContent("ventana principal")),
         );
@@ -121,7 +121,7 @@ fn changing_window_property_updates_its_name() {
         EventTest::accessible_object("/marco", "Window", "PropertyChange", "accessible-name")
             .with(0, ValueEvent::TextContent("Ventana renovada"));
     assert_eq!(
-        apply(&mut mirror, &armed::input_event(&change_event)),
+        apply(&mut mirror, &armed::event_bytes(&change_event)),
         Effect::Updated(window_frame)
     );
     assert_eq!(
@@ -136,7 +136,7 @@ fn closing_window_marks_it_stale_in_mirror() {
     let window_frame = id(&mirror, "/marco");
     let close_out = EventTest::accessible_object("/marco", "Window", "Close", "");
     assert_eq!(
-        apply(&mut mirror, &armed::input_event(&close_out)),
+        apply(&mut mirror, &armed::event_bytes(&close_out)),
         Effect::DestroyedObject(window_frame)
     );
     assert!(
@@ -155,7 +155,7 @@ fn reparenting_window_changes_parent_and_invalidates_index() {
     let change_event = EventTest::accessible_object("/marco", "Window", "Reparent", "")
         .with(0, ValueEvent::Reference(BUS, "/nuevo_padre"));
     assert_eq!(
-        apply(&mut mirror, &armed::input_event(&change_event)),
+        apply(&mut mirror, &armed::event_bytes(&change_event)),
         Effect::Updated(window_frame)
     );
     let view = mirror.accessible_object(window_frame).unwrap();
@@ -164,7 +164,7 @@ fn reparenting_window_changes_parent_and_invalidates_index() {
 
     let notice = EventTest::accessible_object("/marco", "Window", "Reparent", "");
     assert_eq!(
-        apply(&mut mirror, &armed::input_event(&notice)),
+        apply(&mut mirror, &armed::event_bytes(&notice)),
         Effect::Stale(window_frame)
     );
     assert!(
@@ -184,7 +184,7 @@ fn changing_document_attributes_invalidates_only_its_attributes() {
     mirror.edit(BUS, "/boton").unwrap().attributes(&[]);
     let change_event = EventTest::accessible_object("/marco", "Document", "AttributesChanged", "");
     assert_eq!(
-        apply(&mut mirror, &armed::input_event(&change_event)),
+        apply(&mut mirror, &armed::event_bytes(&change_event)),
         Effect::Stale(document_value)
     );
     let view = mirror.accessible_object(document_value).unwrap();
@@ -207,7 +207,7 @@ fn content_change_preserves_handle_and_reload_requests_renewal() {
         mirror.edit(BUS, "/marco").unwrap().attributes(&[]);
         let change_event = EventTest::accessible_object("/marco", "Document", value_type, "");
         assert_eq!(
-            apply(&mut mirror, &armed::input_event(&change_event)),
+            apply(&mut mirror, &armed::event_bytes(&change_event)),
             Effect::Stale(document_value)
         );
         let view = mirror.accessible_object(document_value).unwrap();
@@ -231,13 +231,13 @@ fn ending_or_cancelling_load_only_clears_document_busy_state() {
     for value_type in ["LoadComplete", "LoadStopped"] {
         let mut mirror = mirror_loaded(false);
         let states = StateSet::from_bits((1 << State::Busy as u8) | (1 << State::Visible as u8));
-        for file_path in ["/marco", "/boton"] {
-            mirror.edit(BUS, file_path).unwrap().states(states);
+        for path in ["/marco", "/boton"] {
+            mirror.edit(BUS, path).unwrap().states(states);
         }
         let document_value = id(&mirror, "/marco");
         let change_event = EventTest::accessible_object("/marco", "Document", value_type, "");
         assert_eq!(
-            apply(&mut mirror, &armed::input_event(&change_event)),
+            apply(&mut mirror, &armed::event_bytes(&change_event)),
             Effect::Updated(document_value)
         );
         let view = mirror.accessible_object(document_value).unwrap();
@@ -256,11 +256,11 @@ fn ending_or_cancelling_load_only_clears_document_busy_state() {
 #[test]
 fn confirmed_marker_focus_preserves_its_states() {
     let mut mirror = mirror_loaded(false);
-    let file_path = "/todavia_sin_ficha";
+    let path = "/todavia_sin_ficha";
     let states = StateSet::from_bits(1_u64 << State::Focused as u8);
-    assert!(mirror.plan_query(BUS, file_path, true).states);
-    mirror.edit(BUS, file_path).unwrap().states(states);
-    let plan = mirror.plan_query(BUS, file_path, true);
+    assert!(mirror.plan_query(BUS, path, true).states);
+    mirror.edit(BUS, path).unwrap().states(states);
+    let plan = mirror.plan_query(BUS, path, true);
     assert!(plan.index_card);
     assert!(!plan.states);
 }
@@ -378,9 +378,9 @@ fn add_and_remove_accessible_update_mirror() {
     );
 }
 
-fn event_state(file_path: &str, detail: &str, active_state: bool) -> Vec<u8> {
-    armed::input_event(
-        &EventTest::accessible_object(file_path, "Object", "StateChanged", detail)
+fn event_state(path: &str, detail: &str, active_state: bool) -> Vec<u8> {
+    armed::event_bytes(
+        &EventTest::accessible_object(path, "Object", "StateChanged", detail)
             .with(i32::from(active_state), ValueEvent::Integer(0)),
     )
 }
@@ -435,7 +435,7 @@ fn an_answer_does_not_undo_a_newer_event() {
         EventTest::accessible_object("/boton", "Object", "PropertyChange", "accessible-name");
     apply(
         &mut mirror,
-        &armed::input_event(&renamed.with(0, ValueEvent::TextContent("Listo"))),
+        &armed::event_bytes(&renamed.with(0, ValueEvent::TextContent("Listo"))),
     );
     // another question about the same object does not forget what came after the first
     let second = ask(&mut mirror, "/boton");
@@ -450,9 +450,9 @@ fn an_answer_does_not_undo_a_newer_event() {
 }
 
 // Number a question about an object and send it.
-fn ask(mirror: &mut Mirror, file_path: &str) -> Question {
+fn ask(mirror: &mut Mirror, path: &str) -> Question {
     let question = mirror.new_question();
-    mirror.expect_answers(question, BUS, file_path);
+    mirror.expect_answers(question, BUS, path);
     question
 }
 
@@ -463,7 +463,7 @@ fn a_role_that_changes_while_it_is_asked_stays_old() {
     let change =
         EventTest::accessible_object("/boton", "Object", "PropertyChange", "accessible-role");
     let first = ask(&mut mirror, "/boton");
-    apply(&mut mirror, &armed::input_event(&change));
+    apply(&mut mirror, &armed::event_bytes(&change));
     mirror
         .edit(BUS, "/boton")
         .unwrap()
@@ -488,7 +488,7 @@ fn an_index_is_as_old_as_its_question() {
     let question = ask(&mut mirror, "/boton");
     let addition = EventTest::accessible_object("/marco", "Object", "ChildrenChanged", "add")
         .with(0, ValueEvent::Reference(BUS, "/nuevo"));
-    apply(&mut mirror, &armed::input_event(&addition));
+    apply(&mut mirror, &armed::event_bytes(&addition));
     let answer = |mirror: &mut Mirror, question, index| {
         let editor = mirror.edit(BUS, "/boton").unwrap();
         editor.of_question(question).item_index(index);
@@ -529,7 +529,7 @@ fn defunct_marks_object_as_destroyed() {
     assert!(view.states.includes(State::Obsolete));
     // window:destroy also marks it
     let window_frame = id(&mirror, "/marco");
-    let destroy_value = armed::input_event(&EventTest::accessible_object(
+    let destroy_value = armed::event_bytes(&EventTest::accessible_object(
         "/marco", "Window", "Destroy", "",
     ));
     assert_eq!(
@@ -543,10 +543,10 @@ fn defunct_marks_object_as_destroyed() {
 fn property_change_updates_name_description_and_parent() {
     let mut mirror = mirror_loaded(false);
     let button = id(&mirror, "/boton");
-    let change_value = |detail, input_value| {
-        armed::input_event(
+    let change_value = |detail, value| {
+        armed::event_bytes(
             &EventTest::accessible_object("/boton", "Object", "PropertyChange", detail)
-                .with(0, input_value),
+                .with(0, value),
         )
     };
     let effect = apply(
@@ -590,15 +590,15 @@ fn property_change_updates_name_description_and_parent() {
 fn property_change_requests_role_via_atspi() {
     let mut mirror = mirror_loaded(false);
     let button = id(&mirror, "/boton");
-    let change_value = |detail, input_value| {
-        armed::input_event(
+    let change_value = |detail, value| {
+        armed::event_bytes(
             &EventTest::accessible_object("/boton", "Object", "PropertyChange", detail)
-                .with(0, input_value),
+                .with(0, value),
         )
     };
-    for input_value in [ValueEvent::Natural(42), ValueEvent::Integer(44)] {
+    for role in [ValueEvent::Natural(42), ValueEvent::Integer(44)] {
         assert_eq!(
-            apply(&mut mirror, &change_value("accessible-role", input_value)),
+            apply(&mut mirror, &change_value("accessible-role", role)),
             Effect::Stale(button)
         );
         assert!(mirror.plan_query(BUS, "/boton", true).role);
@@ -613,10 +613,10 @@ fn property_change_requests_role_via_atspi() {
 fn wrong_property_change_type_marks_only_missing_data_stale() {
     let mut mirror = mirror_loaded(false);
     let button = id(&mirror, "/boton");
-    let twisted_shape = |detail, input_value| {
-        armed::input_event(
+    let twisted_shape = |detail, value| {
+        armed::event_bytes(
             &EventTest::accessible_object("/boton", "Object", "PropertyChange", detail)
-                .with(0, input_value),
+                .with(0, value),
         )
     };
     let effect = apply(
@@ -652,7 +652,7 @@ fn wrong_property_change_type_marks_only_missing_data_stale() {
             .obsolete(option_flags::OBSOLETE_PARENT)
     );
     // and attributes-changed carries no value at all
-    let attributes = armed::input_event(&EventTest::accessible_object(
+    let attributes = armed::event_bytes(&EventTest::accessible_object(
         "/boton",
         "Object",
         "AttributesChanged",
@@ -667,7 +667,7 @@ fn children_changed_updates_count_and_marks_indices() {
     let window_frame = id(&mirror, "/marco");
     let button = id(&mirror, "/boton");
     let change_event = |detail, item_index, path_child| {
-        armed::input_event(
+        armed::event_bytes(
             &EventTest::accessible_object("/marco", "Object", "ChildrenChanged", detail)
                 .with(item_index, ValueEvent::Reference(BUS, path_child)),
         )
@@ -699,13 +699,34 @@ fn children_changed_updates_count_and_marks_indices() {
     // nobody knows whether a child that the mirror never saw was counted
     apply(&mut mirror, &change_event("remove", 0, "/noexiste"));
     assert_eq!(count(&mirror), None);
-    // an odd detail leaves the list stale without touching the count
-    let rare = armed::input_event(
+}
+
+// An odd detail leaves the list and its order stale, and does not touch the count.
+#[test]
+fn an_unknown_change_of_children_keeps_the_count() {
+    let mut mirror = mirror_loaded(false);
+    let (window_frame, button) = (id(&mirror, "/marco"), id(&mirror, "/boton"));
+    let count = |mirror: &Mirror| {
+        let view = mirror.accessible_object(window_frame).unwrap();
+        (
+            view.amount_children,
+            view.obsolete(option_flags::OBSOLETE_CHILDREN),
+        )
+    };
+    assert_eq!(count(&mirror), (Some(2), false));
+    mirror.edit(BUS, "/boton").unwrap().item_index(1);
+    let index = |mirror: &Mirror| {
+        let known = mirror.accessible_object(button).unwrap().index_in_parent;
+        (known, mirror.plan_query(BUS, "/boton", false).item_index)
+    };
+    assert_eq!(index(&mirror), (Some(1), false));
+    let rare = armed::event_bytes(
         &EventTest::accessible_object("/marco", "Object", "ChildrenChanged", "otra-cosa")
             .with(0, ValueEvent::Integer(0)),
     );
     assert_eq!(apply(&mut mirror, &rare), Effect::Stale(window_frame));
-    assert_eq!(count(&mirror), None);
+    assert_eq!(count(&mirror), (Some(2), true));
+    assert!(index(&mirror).1, "the order of before is still trusted");
 }
 
 #[test]
@@ -715,18 +736,18 @@ fn unknown_object_and_application_events_add_no_data() {
         apply(&mut mirror, &event_state("/noexiste", "focused", true)),
         Effect::ObjectUnknown
     );
-    let unrelated = armed::input_event(&EventTest {
+    let unrelated = armed::event_bytes(&EventTest {
         bus: ":1.77",
         ..EventTest::accessible_object("/boton", "Object", "StateChanged", "focused")
     });
     assert_eq!(apply(&mut mirror, &unrelated), Effect::ApplicationUnknown);
-    let spoken_text = armed::input_event(&EventTest::accessible_object(
+    let insertion = armed::event_bytes(&EventTest::accessible_object(
         "/boton",
         "Object",
         "TextChanged",
         "insert",
     ));
-    assert_eq!(apply(&mut mirror, &spoken_text), Effect::Ignored);
+    assert_eq!(apply(&mut mirror, &insertion), Effect::Ignored);
     assert_eq!(mirror.objects(), 3);
 }
 
@@ -811,8 +832,8 @@ fn limit_evicts_least_used_entry_and_keeps_rest_consistent() {
     .unwrap();
     let application_layer = mirror.register_application(BUS).unwrap();
     let routes: Vec<String> = (0..200).map(|n| format!("/o{n}")).collect();
-    for file_path in &routes {
-        let mut index_card = EntryRecord::new(file_path, ROOT);
+    for path in &routes {
+        let mut index_card = EntryRecord::new(path, ROOT);
         index_card.object_name = "nombre";
         let correspondence = armed::items(&[index_card], false);
         let correspondence = MessageText::decode_message(&correspondence).unwrap();
@@ -820,7 +841,7 @@ fn limit_evicts_least_used_entry_and_keeps_rest_consistent() {
             .load_items(BUS, ItemsCache::from_message(&correspondence).unwrap())
             .unwrap();
         // the last thing looked at is not expelled
-        let id_path = mirror.id_of(BUS, file_path).unwrap();
+        let id_path = mirror.id_of(BUS, path).unwrap();
         assert!(mirror.accessible_object(id_path).is_some());
     }
     let usage = mirror.usage(application_layer).unwrap();
@@ -829,7 +850,7 @@ fn limit_evicts_least_used_entry_and_keeps_rest_consistent() {
     // what follows in the path index is the same as in the global index and in the table
     let living = routes
         .iter()
-        .filter_map(|file_path| mirror.id_of(BUS, file_path))
+        .filter_map(|path| mirror.id_of(BUS, path))
         .count();
     let indicator = usize::from(mirror.id_of(BUS, ROOT).is_some());
     assert_eq!(living + indicator, usage.objects);

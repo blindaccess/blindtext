@@ -339,9 +339,9 @@ mod test_suite {
     /// One production end and the other end, for testing.
     fn couple() -> Result<(ConnectionUnix, UnixStream), Box<dyn Error>> {
         let folder = tempfile::tempdir()?;
-        let file_path = folder.path().join("input.sock");
-        let server = UnixListener::bind(&file_path)?;
-        let direction_value = unix_path_address(&file_path);
+        let socket_path = folder.path().join("input.sock");
+        let server = UnixListener::bind(&socket_path)?;
+        let direction_value = unix_path_address(&socket_path);
         let mut connection = ConnectionUnix::establish_connection(
             &direction_value,
             Instant::now() + Duration::from_secs(1),
@@ -630,9 +630,9 @@ mod test_suite {
         file_item.write_all(b"hola")?;
         drop(file_item);
         drop(output_writer);
-        let mut spoken_text = String::new();
-        read_whole(&mut reader, &mut spoken_text)?;
-        assert_eq!(spoken_text, "hola");
+        let mut contents = String::new();
+        read_whole(&mut reader, &mut contents)?;
+        assert_eq!(contents, "hola");
         assert_eq!(input_entry.long_accumulated(), 0);
         Ok(())
     }
@@ -944,9 +944,9 @@ mod test_suite {
         let mut file_item = File::from(given[0].take().ok_or("falta el descriptor del primero")?);
         file_item.write_all(b"ok")?;
         drop((file_item, output_writer));
-        let mut spoken_text = String::new();
-        read_whole(&mut reader, &mut spoken_text)?;
-        assert_eq!(spoken_text, "ok");
+        let mut contents = String::new();
+        read_whole(&mut reader, &mut contents)?;
+        assert_eq!(contents, "ok");
 
         let mut large: Vec<Option<OwnedFd>> = (0..70).map(|_| None).collect();
         let error = input_entry

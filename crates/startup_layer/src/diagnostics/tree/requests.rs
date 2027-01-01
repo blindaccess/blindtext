@@ -72,20 +72,16 @@ pub(super) fn simular_focus(
             mirror
                 .objects_of(application_layer)
                 .filter(|view| allows_simular_focus(view.states))
-                .filter_map(|view| {
-                    mirror
-                        .reference(view.id)
-                        .map(|(_, file_path)| file_path.to_owned())
-                })
+                .filter_map(|view| mirror.reference(view.id).map(|(_, path)| path.to_owned()))
                 .take(quantity)
                 .collect()
         };
-        for file_path in objectives {
+        for path in objectives {
             for repetition in 1..=2 {
                 sampled += usize::from(print_batch(
                     output_result,
                     service,
-                    (&summary.bus, &file_path),
+                    (&summary.bus, &path),
                     repetition,
                 )?);
             }

@@ -162,7 +162,7 @@ pub fn get_direction(session: &mut SessionBus) -> Result<String, ErrorSession> {
     let direction_value = session.invoke(
         Call {
             destination: Some(DESTINATION_BUS_ACCESSIBILITY),
-            file_path: PATH_BUS_ACCESSIBILITY,
+            path: PATH_BUS_ACCESSIBILITY,
             interface: INTERFACE_BUS_ACCESSIBILITY,
             member: MEMBER_GET_DIRECTION,
             signature: b"",
@@ -181,7 +181,7 @@ pub fn get_direction(session: &mut SessionBus) -> Result<String, ErrorSession> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessibleObject {
     pub sender: String,
-    pub file_path: String,
+    pub path: String,
 }
 
 /// What each application says about itself. A datum the application does not answer stays `None`.
@@ -214,7 +214,7 @@ fn property_application(
     let response = accessibility.invoke(
         Call {
             destination: Some(&application_layer.sender),
-            file_path: application_layer.file_path.as_bytes(),
+            path: application_layer.path.as_bytes(),
             interface: INTERFACE_PROPERTIES,
             member: "Get",
             signature: b"ss",
@@ -320,23 +320,23 @@ pub fn register_rules(accessibility: &mut SessionBus) -> Result<(), ErrorSession
 /// # Errors
 /// One of the requests failed.
 pub fn register_events_in_record(accessibility: &mut SessionBus) -> Result<(), ErrorSession> {
-    for &input_event in session_events() {
-        register_event(accessibility, input_event)?;
+    for &event_name in session_events() {
+        register_event(accessibility, event_name)?;
     }
     Ok(())
 }
 
 /// One `DeregisterEvent` for one event, for all applications.
-fn unregister_event(accessibility: &mut SessionBus, input_event: &str) -> Result<(), ErrorSession> {
+fn unregister_event(accessibility: &mut SessionBus, event_name: &str) -> Result<(), ErrorSession> {
     accessibility.invoke(
         Call {
             destination: Some(RECORD_DESTINATION),
-            file_path: RECORD_PATH,
+            path: RECORD_PATH,
             interface: INTERFACE_ORG_A11Y_ATSPI_REGISTRY,
             member: METHOD_ORG_A11Y_ATSPI_REGISTRY_DEREGISTER_EVENT,
             signature: SIGNATURE_UNREGISTER_EVENT.as_bytes(),
         },
-        |output_writer| write_unregister_event(output_writer, input_event),
+        |output_writer| write_unregister_event(output_writer, event_name),
         |correspondence| Ok(decode_response_empties(correspondence)?),
     )
 }
@@ -348,9 +348,9 @@ fn unregister_event(accessibility: &mut SessionBus, input_event: &str) -> Result
 /// # Errors
 /// One of the requests failed.
 pub fn reregister_events(accessibility: &mut SessionBus) -> Result<SummaryRecord, ErrorSession> {
-    for &input_event in session_events() {
-        unregister_event(accessibility, input_event)?;
-        register_event(accessibility, input_event)?;
+    for &event_name in session_events() {
+        unregister_event(accessibility, event_name)?;
+        register_event(accessibility, event_name)?;
     }
     Ok(SummaryRecord {
         rules: 0,
@@ -382,8 +382,8 @@ pub fn unregister_events(
 ) -> SummaryDeregistration {
     accessibility.set_timeout(deadline);
     let mut unregistered = 0;
-    for &input_event in session_events() {
-        if unregister_event(accessibility, input_event).is_err() {
+    for &event_name in session_events() {
+        if unregister_event(accessibility, event_name).is_err() {
             break;
         }
         unregistered += 1;

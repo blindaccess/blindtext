@@ -8,16 +8,16 @@ work=$(mktemp -d) || exit 1
 
 vm() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$target" "$@"; }
 
-# Leave the same tree in the VM. Anything that is not in it goes to ~/extra-files.
+# Leave the same tree in the VM.
 copy() {
     changes=$(git status --porcelain) && [ -z "$changes" ] || { echo "The tree is not clean."; return 1; }
     tree=$(git rev-parse 'HEAD^{tree}') || return 1
-    # each run has its own folder there, with its lists and its helpers
+    # each run has its own folder there, with its helpers
     folder=$(vm 'mkdir -p ~/vm-runs && mktemp -d ~/vm-runs/run.XXXXXX') && [ -n "$folder" ] || return 1
-    git -c core.quotepath=false ls-files >"$work/tree-files.txt" || return 1
-    scp -q -o BatchMode=yes "$work/tree-files.txt" "$tools/tree.sh" "$tools/run-tree.sh" "$tools/gate.sh" \
+    git ls-files -z >"$work/tree-files" || return 1
+    scp -q -o BatchMode=yes "$tools/tree.sh" "$tools/run-tree.sh" "$tools/gate.sh" \
         "$target:$folder/" || return 1
-    git ls-files -z | COPYFILE_DISABLE=1 tar --no-xattrs --null -T - -cf - 2>/dev/null |
+    COPYFILE_DISABLE=1 tar --no-xattrs --null -T "$work/tree-files" -cf - 2>/dev/null |
         vm "flock ~/verificar.cerrojo bash $folder/tree.sh $folder $tree" >"$work/tree.log" ||
         { cat "$work/tree.log"; echo "The copy failed."; return 1; }
     [ "$(tail -1 "$work/tree.log")" = "$tree" ] || { cat "$work/tree.log"; echo "The trees differ."; return 1; }

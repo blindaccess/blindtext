@@ -32,18 +32,13 @@ impl DescendantActive {
         &mut self,
         event: &AccessibleEvent<'a>,
         service: &Service,
-        current_item: ReferenceObject<'_>,
+        focus: ReferenceObject<'_>,
         allows_descendant: &mut bool,
     ) -> Option<ReferenceObject<'a>> {
         let mirror = service.mirror();
         match event.what {
             Happening::State { state, is_on } => {
-                if accepts_focus(
-                    service,
-                    current_item,
-                    (event, state, is_on),
-                    *allows_descendant,
-                ) {
+                if accepts_focus(service, focus, (event, state, is_on), *allows_descendant) {
                     self.origin_state = None;
                     *allows_descendant = true;
                     return Some(event.source);
@@ -57,7 +52,7 @@ impl DescendantActive {
                 None
             }
             Happening::ActiveDescendant(_) if *allows_descendant => {
-                self.choose_descendant(event, mirror, current_item)
+                self.choose_descendant(event, mirror, focus)
             }
             _ => None,
         }
@@ -65,19 +60,19 @@ impl DescendantActive {
 
     fn choose_descendant<'a>(
         &mut self,
-        input_event: &AccessibleEvent<'a>,
+        event: &AccessibleEvent<'a>,
         mirror: &Mirror,
-        current_item: ReferenceObject<'_>,
+        focus: ReferenceObject<'_>,
     ) -> Option<ReferenceObject<'a>> {
-        let destination = destination_of_event(input_event)?;
-        let origin_state = mirror.id_of(input_event.source.sender, input_event.source.path)?;
-        if !self.allows(mirror, origin_state, current_item) {
+        let destination = destination_of_event(event)?;
+        let origin_state = mirror.id_of(event.source.sender, event.source.path)?;
+        if !self.allows(mirror, origin_state, focus) {
             return None;
         }
         match destination {
             DestinationDescendant::Object(accessible_object) => {
                 // the container may tell it when it is already in another window
-                let container = input_event.source;
+                let container = event.source;
                 if is_in_another_window(
                     mirror,
                     (container.sender, container.path),
@@ -90,17 +85,12 @@ impl DescendantActive {
             }
             DestinationDescendant::Blank => {
                 self.origin_state = None;
-                Some(input_event.source)
+                Some(event.source)
             }
         }
     }
 
-    fn allows(
-        &self,
-        mirror: &Mirror,
-        origin_state: ObjectId,
-        current_item: ReferenceObject<'_>,
-    ) -> bool {
+    fn allows(&self, mirror: &Mirror, origin_state: ObjectId, focus: ReferenceObject<'_>) -> bool {
         let Some(container) = mirror.accessible_object(origin_state) else {
             return false;
         };
@@ -111,7 +101,7 @@ impl DescendantActive {
             return true;
         }
         let Some(navigation_target) = mirror
-            .id_of(current_item.sender, current_item.path)
+            .id_of(focus.sender, focus.path)
             .and_then(|id| mirror.accessible_object(id))
         else {
             return false;
@@ -129,21 +119,19 @@ impl DescendantActive {
 // Only a native menu may claim focus through visibility.
 fn accepts_focus(
     service: &Service,
-    current_item: ReferenceObject<'_>,
+    focus: ReferenceObject<'_>,
     (event, state, is_on): (&AccessibleEvent<'_>, State, bool),
     window_current: bool,
 ) -> bool {
     let mirror = service.mirror();
-    let same_bus = current_item.sender == event.source.sender;
+    let same_bus = focus.sender == event.source.sender;
     match state {
         State::VisibleInScreen => {
-            window_current && same_bus && super::gecko::menu_shown(service, event, current_item)
+            window_current && same_bus && super::gecko::menu_shown(service, event, focus)
         }
         State::Focused => {
             is_on
-                && !(window_current
-                    && same_bus
-                    && preserves_paragraph(mirror, current_item, event.source))
+                && !(window_current && same_bus && preserves_paragraph(mirror, focus, event.source))
         }
         _ => false,
     }
@@ -154,12 +142,12 @@ fn accepts_focus(
 fn completion_focus(
     verification_batch: &Batch,
     mirror: &Mirror,
-    current_item: ReferenceObject<'_>,
+    focus: ReferenceObject<'_>,
     event: &AccessibleEvent<'_>,
 ) -> bool {
     let focused = event.turns(State::Focused, true);
-    let Some(entry) = view_of(mirror, current_item)
-        .filter(|_| focused && event.source.sender == current_item.sender)
+    let Some(entry) =
+        view_of(mirror, focus).filter(|_| focused && event.source.sender == focus.sender)
     else {
         return false;
     };
@@ -183,10 +171,10 @@ fn completion_focus(
 
 fn preserves_paragraph(
     mirror: &Mirror,
-    current_item: ReferenceObject<'_>,
+    focus: ReferenceObject<'_>,
     new_item: ReferenceObject<'_>,
 ) -> bool {
-    let views = view_of(mirror, current_item).zip(view_of(mirror, new_item));
+    let views = view_of(mirror, focus).zip(view_of(mirror, new_item));
     views.is_some_and(|(navigation_target, panel)| {
         paragraph_in_panel(mirror, navigation_target, panel)
     })
@@ -295,30 +283,27 @@ impl ReaderLoop {
         }
         let mut changes = 0_u32;
         let mut delivered_value = None;
-        for (input_event, hour) in self.events.told() {
-            self.announcement
-                .overview
-                .observe(&input_event, mirror, hour);
-            if switcher_choice(&input_event, mirror).is_some() {
+        for (event, hour) in self.events.told() {
+            self.announcement.overview.observe(&event, mirror, hour);
+            if switcher_choice(&event, mirror).is_some() {
                 self.announcement.last_focus.note_cut();
             }
-            let current_item = ReferenceObject {
+            let focus = ReferenceObject {
                 sender: self.desk.bus.as_str(),
                 path: self.desk.path.as_str(),
             };
-            if leaves_focus(service, &self.events, current_item, &input_event) {
+            if leaves_focus(service, &self.events, focus, &event) {
                 continue;
             }
             let descendant = &mut self.announcement.descendant;
-            let Some(new_item) =
-                descendant.choose(&input_event, service, current_item, &mut allows_descendant)
+            let Some(new_item) = descendant.choose(&event, service, focus, &mut allows_descendant)
             else {
                 continue;
             };
             // The same object again still hides the same control.
-            if new_item != current_item {
+            if new_item != focus {
                 self.announcement.displaced.note(
-                    focused_object(mirror, current_item),
+                    focused_object(mirror, focus),
                     focused_object(mirror, new_item),
                 );
             }

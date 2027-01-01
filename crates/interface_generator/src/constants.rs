@@ -5,10 +5,10 @@ use std::fmt::Write;
 
 /// Turns `org.a11y.GetXml` into `ORG_A11Y_GET_XML`.
 #[must_use]
-pub fn name_constant(spoken_text: &str) -> String {
-    let mut output_result = String::with_capacity(spoken_text.len() + 8);
+pub fn name_constant(member: &str) -> String {
+    let mut output_result = String::with_capacity(member.len() + 8);
     let mut previous_lowercase = false;
-    for character in spoken_text.chars() {
+    for character in member.chars() {
         if character.is_ascii_alphanumeric() {
             if character.is_ascii_uppercase() && previous_lowercase {
                 output_result.push('_');
@@ -30,13 +30,13 @@ fn constant(
     value_type: &str,
     name_prefix: &str,
     object_name: &str,
-    input_value: &str,
+    value: &str,
 ) {
     let identifier = name_constant(object_name);
     // Writing to a String never fails.
     let _ = writeln!(
         output_result,
-        "pub const {value_type}_{name_prefix}{identifier}: &str = \"{input_value}\";"
+        "pub const {value_type}_{name_prefix}{identifier}: &str = \"{value}\";"
     );
 }
 

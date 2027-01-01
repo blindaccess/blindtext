@@ -22,16 +22,11 @@ impl<const N: usize> OutputTensorOnnx<'_, N> {
         let mut project_data = ptr::null();
         // SAFETY: value belongs to self, and data is a valid output of GetTensorData.
         let current_status =
-            unsafe { (api.data_tensor)(self.input_value.pointer(), &raw mut project_data) };
+            unsafe { (api.data_tensor)(self.value.pointer(), &raw mut project_data) };
         api.verify_project("GetTensorData", current_status)?;
         // SAFETY: GetTensorData lends the CPU f32 buffer with the shape declared by this value.
-        let project_data = unsafe {
-            lend_buffer(
-                &self.input_value,
-                project_data.cast(),
-                amount_elements(form)?,
-            )
-        }?;
+        let project_data =
+            unsafe { lend_buffer(&self.value, project_data.cast(), amount_elements(form)?) }?;
         Ok(ViewTensorF32 { form, project_data })
     }
 
@@ -43,7 +38,7 @@ impl<const N: usize> OutputTensorOnnx<'_, N> {
         // SAFETY: value is alive and the three outputs match the function's contract.
         let current_status = unsafe {
             (api.form_type_tensor)(
-                self.input_value.pointer(),
+                self.value.pointer(),
                 &raw mut value_type,
                 &raw mut axes,
                 &raw mut range_extent,
@@ -54,7 +49,7 @@ impl<const N: usize> OutputTensorOnnx<'_, N> {
             return Err(ErrorOnnx::OutputTensorInvalidates);
         }
         // SAFETY: the API lends the axes of this same value for its whole lifetime.
-        unsafe { lend_buffer(&self.input_value, axes, range_extent) }
+        unsafe { lend_buffer(&self.value, axes, range_extent) }
     }
 
     // Accept processor memory and the memory that a graphics card shares with it.
@@ -62,16 +57,14 @@ impl<const N: usize> OutputTensorOnnx<'_, N> {
         let api = self.runtime.api();
         let mut tensor = 0;
         // SAFETY: value is alive and tensor is an integer output of IsTensor.
-        let current_status =
-            unsafe { (api.is_tensor)(self.input_value.pointer(), &raw mut tensor) };
+        let current_status = unsafe { (api.is_tensor)(self.value.pointer(), &raw mut tensor) };
         api.verify_project("IsTensor", current_status)?;
         if tensor == 0 {
             return Err(ErrorOnnx::OutputTensorInvalidates);
         }
         let mut memory = ptr::null();
         // SAFETY: memory is a valid output of the live tensor.
-        let current_status =
-            unsafe { (api.memory_tensor)(self.input_value.pointer(), &raw mut memory) };
+        let current_status = unsafe { (api.memory_tensor)(self.value.pointer(), &raw mut memory) };
         api.verify_project("GetTensorMemoryInfo", current_status)?;
         if memory.is_null() {
             return Err(ErrorOnnx::ResultNull("GetTensorMemoryInfo"));
@@ -91,11 +84,11 @@ impl<const N: usize> OutputTensorOnnx<'_, N> {
 }
 
 // The caller provides the pointer to a span of given length lent by this OrtValue.
-unsafe fn lend_buffer<'input_value, T>(
-    _value: &'input_value Resource<'_, OrtValue>,
+unsafe fn lend_buffer<'value, T>(
+    _value: &'value Resource<'_, OrtValue>,
     pointer: *const T,
     sequence_length: usize,
-) -> Result<&'input_value [T], ErrorOnnx> {
+) -> Result<&'value [T], ErrorOnnx> {
     if sequence_length == 0 {
         return Ok(&[]);
     }

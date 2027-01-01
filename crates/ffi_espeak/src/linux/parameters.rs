@@ -7,7 +7,7 @@ use super::{Api, CONTEXT, EngineEspeak, ErrorEspeak, PreparationEspeak};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingEspeak {
     pub(super) parameter: ParameterEspeak,
-    pub(super) input_value: i32,
+    pub(super) value: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,15 +21,15 @@ pub(super) enum ParameterEspeak {
 pub(super) const SETTINGS_INITIAL: [SettingEspeak; 3] = [
     SettingEspeak {
         parameter: ParameterEspeak::Speed,
-        input_value: 175,
+        value: 175,
     },
     SettingEspeak {
         parameter: ParameterEspeak::Tone,
-        input_value: 50,
+        value: 50,
     },
     SettingEspeak {
         parameter: ParameterEspeak::Volume,
-        input_value: 100,
+        value: 100,
     },
 ];
 
@@ -46,34 +46,31 @@ impl ParameterEspeak {
 impl SettingEspeak {
     /// # Errors
     /// returns the parameter error if the value is outside the supported range.
-    pub fn speed(input_value: i32) -> Result<Self, ErrorEspeak> {
-        Self::new(ParameterEspeak::Speed, input_value)
+    pub fn speed(value: i32) -> Result<Self, ErrorEspeak> {
+        Self::new(ParameterEspeak::Speed, value)
     }
 
     /// # Errors
     /// returns the parameter error if the value is outside the supported range.
-    pub fn tone(input_value: i32) -> Result<Self, ErrorEspeak> {
-        Self::new(ParameterEspeak::Tone, input_value)
+    pub fn tone(value: i32) -> Result<Self, ErrorEspeak> {
+        Self::new(ParameterEspeak::Tone, value)
     }
 
     /// # Errors
     /// returns the parameter error if the value is outside the supported range.
-    pub fn volume(input_value: i32) -> Result<Self, ErrorEspeak> {
-        Self::new(ParameterEspeak::Volume, input_value)
+    pub fn volume(value: i32) -> Result<Self, ErrorEspeak> {
+        Self::new(ParameterEspeak::Volume, value)
     }
 
-    pub(super) fn new(parameter: ParameterEspeak, input_value: i32) -> Result<Self, ErrorEspeak> {
+    pub(super) fn new(parameter: ParameterEspeak, value: i32) -> Result<Self, ErrorEspeak> {
         let (object_name, _, minimum, greatest) = parameter.limits();
-        if !(minimum..=greatest).contains(&input_value) {
+        if !(minimum..=greatest).contains(&value) {
             return Err(ErrorEspeak::Parameter {
                 parameter: object_name,
-                input_value,
+                input_value: value,
             });
         }
-        Ok(Self {
-            parameter,
-            input_value,
-        })
+        Ok(Self { parameter, value })
     }
 }
 
@@ -145,7 +142,7 @@ pub(super) fn apply_parameters(
         let (_, parameter, _, _) = setting.parameter.limits();
         // SAFETY: exclusive owner outside synthesis; previously validated adjustments.
         super::inspect_state(operation, unsafe {
-            (api.parameter)(parameter, setting.input_value, 0)
+            (api.parameter)(parameter, setting.value, 0)
         })?;
     }
     Ok(())

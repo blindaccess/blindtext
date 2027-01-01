@@ -68,7 +68,7 @@ impl EngineMixed {
             piper.control(),
             navigation.as_ref().map(Piper::control),
         );
-        let mark = control.current_item();
+        let mark = control.current();
         Self {
             espeak,
             piper,
@@ -111,18 +111,18 @@ impl EngineMixed {
     }
 
     pub(super) fn without_activity(&self) -> bool {
-        self.mark != self.control.current_item()
+        self.mark != self.control.current()
             || (self.active.is_none() && !self.pending_queue.has_pending_items())
     }
 
     pub(super) fn take_start(&mut self) -> Option<u64> {
         self.startup_state
             .take()
-            .filter(|_| self.mark == self.control.current_item())
+            .filter(|_| self.mark == self.control.current())
     }
 
-    pub(super) fn begin_reading(&mut self, spoken_text: &str) -> Result<(), ErrorEngineSpeech> {
-        self.admit(TypeOrder::Reading, spoken_text, Priority::Enqueue)
+    pub(super) fn begin_reading(&mut self, text: &str) -> Result<(), ErrorEngineSpeech> {
+        self.admit(TypeOrder::Reading, text, Priority::Enqueue)
     }
 
     pub(super) fn blocks_of_speech(&self) -> (u64, u64) {
@@ -146,37 +146,31 @@ impl EngineMixed {
     fn admit(
         &mut self,
         value_type: TypeOrder,
-        spoken_text: &str,
+        text: &str,
         precedence: Priority,
     ) -> Result<(), ErrorEngineSpeech> {
         self.adopt_cutoff()?;
-        self.make_way(spoken_text, precedence)?;
+        self.make_way(text, precedence)?;
         self.pending_queue
-            .admit(value_type, spoken_text, precedence, self.mark)?;
+            .admit(value_type, text, precedence, self.mark)?;
         Ok(())
     }
 
     // Do to the phrases before a new one what its priority asks for.
-    fn make_way(
-        &mut self,
-        spoken_text: &str,
-        precedence: Priority,
-    ) -> Result<(), ErrorEngineSpeech> {
+    fn make_way(&mut self, text: &str, precedence: Priority) -> Result<(), ErrorEngineSpeech> {
         let busy = !self.without_activity();
         match precedence {
             Priority::Removal if busy => {
-                self.pending_queue.validate_input(spoken_text)?;
+                self.pending_queue.validate_input(text)?;
                 Err(ErrorEngineSpeech::Busy)
             }
             Priority::Interrupt if busy => {
-                self.pending_queue
-                    .validate_admission(spoken_text, self.mark)?;
+                self.pending_queue.validate_admission(text, self.mark)?;
                 self.cancel()
             }
             // A phrase that nobody has started to say stays before the notice.
             Priority::Replace => {
-                self.pending_queue
-                    .validate_admission(spoken_text, self.mark)?;
+                self.pending_queue.validate_admission(text, self.mark)?;
                 let waiting = usize::from(self.active.is_none());
                 self.pending_queue.keep_first(waiting);
                 Ok(())
@@ -186,7 +180,7 @@ impl EngineMixed {
     }
 
     fn adopt_cutoff(&mut self) -> Result<(), ErrorEngineSpeech> {
-        let mark = self.control.current_item();
+        let mark = self.control.current();
         if self.mark == mark {
             return Ok(());
         }
@@ -213,7 +207,7 @@ impl EngineMixed {
         let synthesis = match order.value_type {
             TypeOrder::QuickPath if self.navigation.is_none() => {
                 self.espeak
-                    .launch(order.spoken_text(), Priority::Enqueue)
+                    .launch(order.text(), Priority::Enqueue)
                     .map_err(|error| match error {
                         ErrorEngineSpeech::QueueFull => {
                             ErrorEngineSpeech::AnnouncementDiscarded { id }
@@ -225,7 +219,7 @@ impl EngineMixed {
                 Synthesis::QuickPath(local)
             }
             target => {
-                self.portions.begin(order.spoken_text());
+                self.portions.begin(order.text());
                 self.read_portion(id, target)?
             }
         };
@@ -313,8 +307,8 @@ impl EngineMixed {
 impl SpeechEngine for EngineMixed {
     type Error = ErrorEngineSpeech;
 
-    fn launch(&mut self, spoken_text: &str, precedence: Priority) -> Result<(), Self::Error> {
-        self.admit(TypeOrder::QuickPath, spoken_text, precedence)
+    fn launch(&mut self, text: &str, precedence: Priority) -> Result<(), Self::Error> {
+        self.admit(TypeOrder::QuickPath, text, precedence)
     }
 
     fn synthesize(&mut self, destination: &mut [f32]) -> Result<ChunkSpeech, Self::Error> {
@@ -331,7 +325,7 @@ impl SpeechEngine for EngineMixed {
         };
         let audio_chunk = self.move_ahead(&mut active, destination);
         self.active = Some(active);
-        if self.mark != self.control.current_item() {
+        if self.mark != self.control.current() {
             self.adopt_cutoff()?;
             return Ok(END);
         }
@@ -364,11 +358,11 @@ impl SpeechEngine for EngineMixed {
 }
 
 /// Reading always uses Daniela; navigation uses its own voice when there is one.
-fn neural_voice<'a>(
-    reading: &'a mut Piper,
-    navigation: &'a mut Option<Piper>,
+fn neural_voice<'a, V>(
+    reading: &'a mut V,
+    navigation: &'a mut Option<V>,
     target: TypeOrder,
-) -> &'a mut Piper {
+) -> &'a mut V {
     match (target, navigation) {
         (TypeOrder::QuickPath, Some(navigation)) => navigation,
         _ => reading,
@@ -377,4 +371,20 @@ fn neural_voice<'a>(
 
 fn index_fast(local: u64) -> usize {
     usize::try_from(local % REMEMBERED_FAST_COMMANDS as u64).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::{TypeOrder, neural_voice};
+
+    // Each order goes to its own voice, and everything to Daniela when she is the only one.
+    #[test]
+    fn navigation_has_its_own_voice() {
+        for (mut navigation, expected) in [(Some("own"), "own"), (None, "daniela")] {
+            let mut reading = "daniela";
+            let mut voice = |target| *neural_voice(&mut reading, &mut navigation, target);
+            assert_eq!(voice(TypeOrder::QuickPath), expected);
+            assert_eq!(voice(TypeOrder::Reading), "daniela");
+        }
+    }
 }

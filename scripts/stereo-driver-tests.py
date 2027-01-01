@@ -20,9 +20,9 @@ PATH_SCRIPT = (
     else Path(__file__).with_name("pipewire-output-tests.sh")
 )
 SCRIPT = PATH_SCRIPT.read_text()
-PARSER = SCRIPT.split("<<'PY_ESTEREO'\n", 1)[1].split("\nPY_ESTEREO\n", 1)[0]
+PARSER = SCRIPT.split("<<'PY_STEREO'\n", 1)[1].split("\nPY_STEREO\n", 1)[0]
 MAIN = SCRIPT.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
-compile(PARSER, "estereo_parser.py", "exec")
+compile(PARSER, "stereo_parser.py", "exec")
 compile(MAIN, "verificar.py", "exec")
 parser = {"__name__": "parser_fixture"}
 exec(PARSER, parser)  # noqa: S102 # the code is of this repository
@@ -296,7 +296,7 @@ class TestsDriver(unittest.TestCase):
             "conexiones": [],
             "llamadas": [],
             "snapshots": 0,
-            "reloj": 0.0,
+            "clock": 0.0,
         }
 
         class ChildNode:
@@ -348,11 +348,11 @@ class TestsDriver(unittest.TestCase):
 
     def execute_link(self, current_status: dict[str, Any]) -> None:
         with (
-            mock.patch.object(time, "monotonic", side_effect=lambda: current_status["reloj"]),
+            mock.patch.object(time, "monotonic", side_effect=lambda: current_status["clock"]),
             mock.patch.object(
                 time,
                 "sleep",
-                side_effect=lambda dt: current_status.update(reloj=current_status["reloj"] + dt),
+                side_effect=lambda dt: current_status.update(clock=current_status["clock"] + dt),
             ),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
@@ -392,7 +392,7 @@ class TestsDriver(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.execute_link(current_status)
         self.assertEqual(len(current_status["llamadas"]), 4)
-        self.assertLessEqual(current_status["reloj"], 10.0)
+        self.assertLessEqual(current_status["clock"], 10.0)
         self.assertFalse((self.runtime / "salida-enlazada-1").exists())
 
     def test_link_error_and_duplicates_no_enable_output(self) -> None:

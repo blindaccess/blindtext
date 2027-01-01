@@ -236,7 +236,7 @@ pub(super) fn create_properties(
     } else {
         c"false"
     };
-    for (keycode, input_value) in [
+    for (keycode, value) in [
         (c"node.name", c"blindtext"),
         (c"application.name", c"blindtext"),
         (c"media.type", c"Audio"),
@@ -249,7 +249,7 @@ pub(super) fn create_properties(
         (c"state.restore-props", c"false"),
     ] {
         // SAFETY: props and both strings are alive and valid during the call.
-        let outcome = unsafe { (api.props_set)(props, keycode.as_ptr(), input_value.as_ptr()) };
+        let outcome = unsafe { (api.props_set)(props, keycode.as_ptr(), value.as_ptr()) };
         if outcome < 0 {
             // SAFETY: we still exclusively own the properties.
             unsafe { (api.props_free)(props) };

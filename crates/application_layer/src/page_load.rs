@@ -93,10 +93,10 @@ impl PageLoad {
     pub fn meet_page(
         &mut self,
         document: ObjectId,
-        (sender, file_path): (&str, &str),
+        (sender, path): (&str, &str),
         now: Instant,
     ) -> bool {
-        self.deferred.take(sender, file_path, now)
+        self.deferred.take(sender, path, now)
             && self.follow(
                 std::iter::once((document, LoadChange::Ended)),
                 Some(document),

@@ -75,9 +75,9 @@ impl TitleRequest {
 pub(super) fn window_in_mirror<'a>(
     mirror: &'a Mirror,
     bus: &str,
-    file_path: &str,
+    path: &str,
 ) -> Option<ViewObject<'a>> {
-    let mut current = mirror.id_of(bus, file_path)?;
+    let mut current = mirror.id_of(bus, path)?;
     for _ in 0..HEIGHT_MAXIMUM {
         let view = mirror.accessible_object(current)?;
         if view.obsolete(option_flags::OBSOLETE_ROLE) {

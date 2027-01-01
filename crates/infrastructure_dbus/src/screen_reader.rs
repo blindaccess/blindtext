@@ -153,10 +153,10 @@ impl<'a> Reader<'a> {
 
     /// Takes `length` bytes plus the final null, which is not part of the text.
     pub(crate) fn extract_text(&mut self, length: usize) -> Result<&'a [u8], ErrorCable> {
-        let spoken_text = self.record(length)?;
+        let text = self.record(length)?;
         let item_position = self.item_position;
         match self.read_byte()? {
-            0 => Ok(spoken_text),
+            0 => Ok(text),
             _ => Err(ErrorCable::StringWithoutNul { item_position }),
         }
     }
@@ -299,9 +299,8 @@ mod test_suite {
 
     #[test]
     fn boolean_accepts_only_zero_and_one() {
-        let read_from = |input_value: u32| {
-            Reader::new(&input_value.to_le_bytes(), OrderBytes::Small).read_boolean()
-        };
+        let read_from =
+            |number: u32| Reader::new(&number.to_le_bytes(), OrderBytes::Small).read_boolean();
         assert_eq!(read_from(0), Ok(false));
         assert_eq!(read_from(1), Ok(true));
         assert_eq!(
@@ -363,9 +362,9 @@ mod test_suite {
             0x03, 0x00, 0x00, 0x00, b'b', b'a', b'r', 0x00, // bar
         ];
         let mut reader = Reader::new(&project_data, OrderBytes::Small);
-        assert_eq!(reader.read_string().unwrap().spoken_text(), Ok("foo"));
-        assert_eq!(reader.read_string().unwrap().spoken_text(), Ok("+"));
-        assert_eq!(reader.read_string().unwrap().spoken_text(), Ok("bar"));
+        assert_eq!(reader.read_string().unwrap().text(), Ok("foo"));
+        assert_eq!(reader.read_string().unwrap().text(), Ok("+"));
+        assert_eq!(reader.read_string().unwrap().text(), Ok("bar"));
         assert_eq!(reader.remaining(), 0);
     }
 
@@ -390,7 +389,7 @@ mod test_suite {
             .unwrap();
         assert_eq!(string.bytes(), [0xff, 0xfe]);
         assert_eq!(
-            string.spoken_text(),
+            string.text(),
             Err(ErrorCable::Utf8Invalid { valid_until: 0 })
         );
     }
@@ -419,16 +418,16 @@ mod test_suite {
         let string = Reader::new(&project_data, OrderBytes::Small)
             .read_string()
             .unwrap();
-        assert_eq!(string.spoken_text(), Ok(""));
+        assert_eq!(string.text(), Ok(""));
     }
 
     #[test]
     fn reads_valid_paths_and_rejects_invalid_ones() {
         let project_data = [4, 0, 0, 0, b'/', b'a', b'/', b'b', 0];
-        let file_path = Reader::new(&project_data, OrderBytes::Small)
+        let path = Reader::new(&project_data, OrderBytes::Small)
             .read_path()
             .unwrap();
-        assert_eq!(file_path.spoken_text(), "/a/b");
+        assert_eq!(path.text(), "/a/b");
         let invalidates = [2, 0, 0, 0, b'/', b'/', 0];
         assert_eq!(
             Reader::new(&invalidates, OrderBytes::Small).read_path(),

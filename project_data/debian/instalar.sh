@@ -394,7 +394,7 @@ if ! install_version; then
   fi
   say "Vuelvo a encender Orca para que no te quedes sin voz."
   if recover_orca; then
-    say "Orca está hablando de nuevo."
+    say "Orca está en marcha de nuevo. Si no lo oís, apretá Alt+F2, escribí orca --replace y apretá Enter."
   elif [ "$(administrator is-active blindtext.service 2>/dev/null)" = active ]; then
     # Nobody else speaks, so what is left of the reader stays, whatever its files are.
     hide_autostart_orca || true

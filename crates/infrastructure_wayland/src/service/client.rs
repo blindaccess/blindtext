@@ -88,7 +88,7 @@ impl<V, A> ClientInput<V, A> {
     /// After the published prefix, returns the terminal reason, also on later calls.
     pub fn next_event(&mut self) -> Result<Option<EventWithCutoff<V, A>>, ReasonEndInput> {
         match self.events.receive() {
-            Reading::Element(input_event) => return Ok(Some(input_event)),
+            Reading::Element(event) => return Ok(Some(event)),
             Reading::Disconnected => {
                 return Err(match self.current_status() {
                     StateInput::Complete(reason_code) => reason_code,
@@ -99,8 +99,8 @@ impl<V, A> ClientInput<V, A> {
         }
         if let StateInput::Complete(reason_code) = self.current_status() {
             // The terminal publication follows the last frame: reload the queue after Acquire.
-            if let Reading::Element(input_event) = self.events.receive() {
-                return Ok(Some(input_event));
+            if let Reading::Element(event) = self.events.receive() {
+                return Ok(Some(event));
             }
             return Err(reason_code);
         }

@@ -149,7 +149,7 @@ impl ServiceMirror {
         let response = self.bus.invoke(
             Call {
                 destination: Some(bus),
-                file_path: request.file_path,
+                path: request.path,
                 interface: request.interface,
                 member: request.member,
                 signature: request.call_arguments.signature(),
@@ -188,7 +188,7 @@ impl ServiceMirror {
             .masthead()
             .data_fields
             .sender
-            .and_then(|sender| sender.spoken_text().ok());
+            .and_then(|sender| sender.text().ok());
         course.stale_item |= sender == Some(course.reload.bus.as_str());
     }
 
@@ -359,7 +359,7 @@ impl ServiceMirror {
 fn request_cache(bus: &str) -> RequestBatch<'_> {
     RequestBatch {
         destination: Some(bus),
-        file_path: PATH_CACHE,
+        path: PATH_CACHE,
         interface: INTERFACE_ORG_A11Y_ATSPI_CACHE,
         member: METHOD_ORG_A11Y_ATSPI_CACHE_GET_ITEMS,
         call_arguments: ArgumentsBatch::NothingSelected,

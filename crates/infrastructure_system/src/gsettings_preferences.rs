@@ -206,11 +206,11 @@ impl<E: ExecutorOrder> SettingsSession for SettingsGsettings<E> {
         }
     }
 
-    fn author(&self, keycode: KeySetting, input_value: bool) -> Result<(), ErrorSettings> {
-        let spoken_text = if input_value { "true" } else { "false" };
+    fn author(&self, keycode: KeySetting, value: bool) -> Result<(), ErrorSettings> {
+        let text = if value { "true" } else { "false" };
         let has_written = self.executor.run(
             "gsettings",
-            &["set", keycode.schema(), keycode.keycode(), spoken_text],
+            &["set", keycode.schema(), keycode.keycode(), text],
         )?;
         if has_written {
             Ok(())
@@ -358,29 +358,44 @@ mod test_suite {
     #[cfg(unix)]
     #[test]
     fn an_output_that_stays_open_is_not_waited_for() {
+        // the other program ends when the file goes away, long after any limit of the first one
+        let folder = tempfile::tempdir().unwrap();
+        let held = folder.path().join("held");
+        std::fs::write(&held, "").unwrap();
+        let waits = "i=0; while [ -e \"$1\" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done";
+        let script = format!("echo true; ({waits}) &");
         let executor = ExecutorProcess {
-            deadline: Duration::from_millis(100),
+            deadline: Duration::from_secs(20),
         };
         let start = Instant::now();
+        let answer = executor.execute("sh", &["-c", &script, "sh", held.to_str().unwrap()]);
+        assert!(start.elapsed() < executor.deadline);
+        std::fs::remove_file(&held).unwrap();
         assert_eq!(
-            executor.execute("sh", &["-c", "echo true; sleep 2 &"]),
+            answer,
             Ok(OutputOrder {
                 win: true,
                 output_result: "true\n".to_owned(),
             })
         );
-        assert!(start.elapsed() < Duration::from_secs(1));
         // what comes after an answer is not a part of it, however late it is noticed
         let padded = "printf 'true%252s\\nfalse' ''";
         assert_eq!(
             executor.execute("sh", &["-c", padded]),
             Err(ErrorSettings::Failure)
         );
-        // nobody reads what a program without an answer writes
-        assert_eq!(
-            executor.run("sh", &["-c", "yes | head -c 1000000"]),
-            Ok(true)
-        );
+    }
+
+    // Nobody reads what a program without an answer writes, however much and however late it is.
+    #[cfg(unix)]
+    #[test]
+    fn an_output_that_nobody_wants_has_no_limit() {
+        let executor = ExecutorProcess {
+            deadline: Duration::from_secs(20),
+        };
+        let long = ["-c", "sleep 0.15; yes | head -c 1000000"];
+        assert_eq!(executor.run("sh", &long), Ok(true));
+        assert_eq!(executor.execute("sh", &long), Err(ErrorSettings::Failure));
         assert_eq!(executor.run("false", &[]), Ok(false));
     }
 

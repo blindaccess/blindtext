@@ -332,7 +332,7 @@ mod test_suite {
     use super::write_unit;
     use std::fmt::{self, Write};
 
-    fn spoken_text(token: &str) -> Option<String> {
+    fn expanded(token: &str) -> Option<String> {
         let mut output_result = String::new();
         write_unit(token, &mut output_result)?.ok()?;
         Some(output_result)
@@ -363,7 +363,7 @@ mod test_suite {
             ("-2000000kg", "menos dos millones de kilogramos"),
             ("1000001m", "un millón un metros"),
         ] {
-            assert_eq!(spoken_text(token).as_deref(), Some(anticipated), "{token}");
+            assert_eq!(expanded(token).as_deref(), Some(anticipated), "{token}");
         }
     }
 
@@ -390,10 +390,10 @@ mod test_suite {
             ("2µg", "dos microgramos"),
             ("3μg", "tres microgramos"),
         ] {
-            assert_eq!(spoken_text(token).as_deref(), Some(anticipated), "{token}");
+            assert_eq!(expanded(token).as_deref(), Some(anticipated), "{token}");
         }
         for token in ["1MhZ", "1MS", "2ML", "2hz", "3UG"] {
-            assert_eq!(spoken_text(token), None, "{token}");
+            assert_eq!(expanded(token), None, "{token}");
         }
     }
 
@@ -413,10 +413,10 @@ mod test_suite {
             ("1,5J", "uno coma cinco julios"),
             ("10kJ", "diez kilojulios"),
         ] {
-            assert_eq!(spoken_text(token).as_deref(), Some(anticipated), "{token}");
+            assert_eq!(expanded(token).as_deref(), Some(anticipated), "{token}");
         }
         for token in ["1v", "1Kw", "2MA", "3KΩ", "2WH", "2KWh"] {
-            assert_eq!(spoken_text(token), None, "{token}");
+            assert_eq!(expanded(token), None, "{token}");
         }
     }
 
@@ -424,14 +424,14 @@ mod test_suite {
     #[test]
     fn a_letter_after_a_whole_number_is_not_a_unit() {
         for token in ["5A", "12A", "3B", "-3B", "7J"] {
-            assert_eq!(spoken_text(token), None, "{token}");
+            assert_eq!(expanded(token), None, "{token}");
         }
     }
 
     #[test]
     fn unsupported_limits_and_shapes_are_not_written() {
-        assert!(spoken_text("9223372036854775807m").is_some());
-        assert!(spoken_text("-9223372036854775807m").is_some());
+        assert!(expanded("9223372036854775807m").is_some());
+        assert!(expanded("-9223372036854775807m").is_some());
         for token in [
             "",
             "+",
@@ -464,42 +464,38 @@ mod test_suite {
         struct Destination {
             calls: usize,
             fails: usize,
-            spoken_text: String,
+            written: String,
         }
         impl Write for Destination {
-            fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
                 self.calls += 1;
                 if self.calls == self.fails {
                     return Err(fmt::Error);
                 }
-                self.spoken_text.push_str(spoken_text);
+                self.written.push_str(text);
                 Ok(())
             }
         }
         let mut count_value = Destination {
             calls: 0,
             fails: usize::MAX,
-            spoken_text: String::new(),
+            written: String::new(),
         };
         assert_eq!(write_unit("-1000001kg", &mut count_value), Some(Ok(())));
         for fails in 1..=count_value.calls {
             let mut destination = Destination {
                 calls: 0,
                 fails,
-                spoken_text: String::new(),
+                written: String::new(),
             };
             assert_eq!(
                 write_unit("-1000001kg", &mut destination),
                 Some(Err(fmt::Error))
             );
             assert_eq!(destination.calls, fails);
-            assert!(
-                count_value
-                    .spoken_text
-                    .starts_with(&destination.spoken_text)
-            );
+            assert!(count_value.written.starts_with(&destination.written));
             if fails > 1 {
-                assert_ne!(destination.spoken_text, "");
+                assert_ne!(destination.written, "");
             }
         }
     }

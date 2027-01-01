@@ -22,9 +22,9 @@ fn real_property_description_reaches_generated_code() {
             .unwrap()
             .starts_with("ChildCount: number of")
     );
-    let spoken_text = generate_properties(&interfaces);
+    let code = generate_properties(&interfaces);
     assert!(
-        spoken_text.contains(
+        code.contains(
             "/// description of the reference: ChildCount: number of accessible children"
         )
     );

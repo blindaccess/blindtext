@@ -363,9 +363,7 @@ fn mount_audio(
         Some(samples) => producer.with_lead_maximum(samples)?,
         None => producer,
     };
-    let mark = control
-        .current_item()
-        .ok_or(ErrorSpeakFocus::WithoutMarkAudio)?;
+    let mark = control.current().ok_or(ErrorSpeakFocus::WithoutMarkAudio)?;
     producer.prepare_generation(&mark)?;
     let processor = processor
         .with_fade_cutoff(SAMPLES_FADE)?

@@ -155,13 +155,13 @@ impl ReaderLoop {
     }
 
     fn confirm_copy(&mut self, key_button: Key) -> Result<(), LoopError> {
-        let Some(spoken_text) = self.value_copy.text_confirmed() else {
+        let Some(copied) = self.value_copy.text_confirmed() else {
             self.cancel_copy();
             return Ok(());
         };
         self.desk.phrase.clear();
         let text = EditedText {
-            content: spoken_text,
+            content: copied,
             shortened: false,
         };
         let language = self.desk.language;

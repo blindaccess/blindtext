@@ -49,9 +49,9 @@ fn generated_reply_is_decoded_from_handcrafted_bytes() {
         4, 0, 0, 0, b'h', b'o', b'l', b'a', 0, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0,
     ];
     let mut reader = Reader::new(&message_body, OrderBytes::Small);
-    let (spoken_text, startup_state, end_point) =
+    let (text, startup_state, end_point) =
         read_response_org_a11y_atspi_text_get_string_at_offset(&mut reader).unwrap();
-    assert_eq!((spoken_text, startup_state, end_point), ("hola", 1, 5));
+    assert_eq!((text, startup_state, end_point), ("hola", 1, 5));
 }
 
 #[test]
@@ -67,24 +67,24 @@ fn property_request_writes_interface_and_name() {
     let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
     write_request_get_org_a11y_atspi_accessible_name(&mut output_writer).unwrap();
     let mut anticipated = Vec::new();
-    for spoken_text in ["org.a11y.atspi.Accessible", "Name"] {
+    for name in ["org.a11y.atspi.Accessible", "Name"] {
         while anticipated.len() % 4 != 0 {
             anticipated.push(0);
         }
-        anticipated.extend_from_slice(&u32::try_from(spoken_text.len()).unwrap().to_le_bytes());
-        anticipated.extend_from_slice(spoken_text.as_bytes());
+        anticipated.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+        anticipated.extend_from_slice(name.as_bytes());
         anticipated.push(0);
     }
     assert_eq!(output_writer.written(), anticipated.as_slice());
 }
 
-fn variant_of_string(spoken_text: &str) -> Vec<u8> {
+fn variant_of_string(text: &str) -> Vec<u8> {
     let mut buffer_data = [0_u8; 64];
     let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
     output_writer
         .open_variant(TypeUnique::new(b"s").unwrap())
         .unwrap();
-    output_writer.write_string(spoken_text).unwrap();
+    output_writer.write_string(text).unwrap();
     output_writer.close_variant();
     output_writer.written().to_vec()
 }

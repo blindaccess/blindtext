@@ -15,7 +15,7 @@ use crate::option_flags;
 
 /// The number of a question, which tells its answer from those of the others in flight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Question(u32);
+pub struct Question(u64);
 
 /// What a page that loads again leaves old.
 const OF_A_PAGE: u16 = option_flags::OBSOLETE_ATTRIBUTES
@@ -214,16 +214,16 @@ impl Mirror {
     /// Tells whether an object must not be read although the answer to a question gave it a public
     /// role: it is gone, its role is another one now, or it may be.
     #[must_use]
-    pub fn may_be_protected(&self, question: Question, bus: &str, file_path: &str) -> bool {
-        self.slot_of(bus, file_path)
+    pub fn may_be_protected(&self, question: Question, bus: &str, path: &str) -> bool {
+        self.slot_of(bus, path)
             .is_none_or(|slot| slot.has(option_flags::DEFUNCT) || is_private_since(slot, question))
     }
 
     /// Tells whether an object may have had a private role since a question about it, although it is
     /// public again. One that is gone, as a notice that has closed, keeps the role that it had.
     #[must_use]
-    pub fn took_private_role(&self, question: Question, bus: &str, file_path: &str) -> bool {
-        let slot = self.slot_of(bus, file_path);
+    pub fn took_private_role(&self, question: Question, bus: &str, path: &str) -> bool {
+        let slot = self.slot_of(bus, path);
         let is_same = slot.is_some_and(|slot| slot.late.asked(question) != Asked::Stranger);
         slot.is_some_and(|slot| {
             is_private_since(slot, question) || slot.late.private_at.0 >= question.0
@@ -231,31 +231,31 @@ impl Mirror {
             && self
                 .shared_value
                 .departures
-                .was_private(question.0, bus, file_path)
+                .was_private(question.0, bus, path)
     }
 
     /// The role of an object, if the last thing that was known of it still holds.
     #[must_use]
-    pub fn current_role(&self, bus: &str, file_path: &str) -> Option<Role> {
-        self.slot_of(bus, file_path)
+    pub fn current_role(&self, bus: &str, path: &str) -> Option<Role> {
+        self.slot_of(bus, path)
             .filter(|slot| !slot.has(option_flags::OBSOLETE_ROLE))
             .map(|slot| Role::from_value(slot.role))
     }
 
     /// Tells whether nobody can trust the states of an object until it answers again.
     #[must_use]
-    pub fn doubts_states(&self, bus: &str, file_path: &str) -> bool {
-        self.slot_of(bus, file_path)
+    pub fn doubts_states(&self, bus: &str, path: &str) -> bool {
+        self.slot_of(bus, path)
             .is_none_or(|slot| slot.has(option_flags::OBSOLETE_STATES))
     }
 
-    pub(super) fn slot_of(&self, bus: &str, file_path: &str) -> Option<&Slot> {
-        let (_, table, position) = self.locate(self.id_of(bus, file_path)?)?;
+    pub(super) fn slot_of(&self, bus: &str, path: &str) -> Option<&Slot> {
+        let (_, table, position) = self.locate(self.id_of(bus, path)?)?;
         table.slot_index(position)
     }
 
     /// Starts to note what the events say of an object, right before asking about it.
-    pub fn expect_answers(&mut self, question: Question, bus: &str, file_path: &str) {
+    pub fn expect_answers(&mut self, question: Question, bus: &str, path: &str) {
         let Some((table, shared)) = self
             .application_layer(bus)
             .and_then(|application| self.table_and_shared(application))
@@ -263,7 +263,7 @@ impl Mirror {
             return;
         };
         let order = table.order_clock;
-        if let Ok((position, _)) = table.get_or_create(file_path, None, shared)
+        if let Ok((position, _)) = table.get_or_create(path, None, shared)
             && let Some(slot) = table.slot_mut(position)
         {
             slot.late.expect(question, order);
@@ -272,7 +272,7 @@ impl Mirror {
 }
 
 // The last question of when an object that goes away was private, or may have been.
-pub(super) fn private_until(slot: &Slot, departures: &Departures) -> Option<u32> {
+pub(super) fn private_until(slot: &Slot, departures: &Departures) -> Option<u64> {
     let is_private = if slot.has(option_flags::OBSOLETE_ROLE) {
         slot.late.newer_data(Asked::Before) & option_flags::OBSOLETE_ROLE != 0
     } else {
@@ -584,6 +584,50 @@ mod tests {
                 "{middle:?}"
             );
         }
+    }
+
+    // After four thousand million questions, a public object is public and an old question keeps its answer.
+    #[test]
+    fn the_numbers_of_the_questions_do_not_go_round() {
+        use domain::Role;
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
+        mirror.register_application(BUS).unwrap();
+        mirror
+            .shared_value
+            .departures
+            .skip_to(u64::from(u32::MAX) - 40);
+        let before = mirror.new_question();
+        let mut page = mirror.edit(BUS, "/page").unwrap();
+        page.index_card("", "", 0, None);
+        // many passwords go away, so the first ones are forgotten
+        for number in 0..40 {
+            let path = format!("/secret/{number}");
+            let question = mirror.new_question();
+            mirror.expect_answers(question, BUS, &path);
+            let mut secret = mirror.edit(BUS, &path).unwrap().of_question(question);
+            secret.role(Role::FieldOfPassword.number());
+            secret.index_card("", "", 0, Some((BUS, "/page")));
+            let object = ReferenceObject {
+                sender: BUS,
+                path: &path,
+            };
+            let leaves = Change::Children {
+                adds: Some(false),
+                child: Some(object),
+                index: 0,
+            };
+            apply(&mut mirror, "/page", leaves);
+            assert!(mirror.id_of(BUS, &path).is_none());
+        }
+        for _ in 0..3 {
+            let later = mirror.new_question();
+            mirror.expect_answers(later, BUS, "/label");
+            let mut label = mirror.edit(BUS, "/label").unwrap().of_question(later);
+            label.role(Role::Caption.number());
+            assert!(!mirror.took_private_role(later, BUS, "/label"));
+            assert!(!mirror.took_private_role(later, BUS, "/gone"));
+        }
+        assert!(mirror.took_private_role(before, BUS, "/secret/0"));
     }
 
     // A role that an answer gives as private is remembered too, without any loss.

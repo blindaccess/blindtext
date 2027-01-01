@@ -97,11 +97,11 @@ fn keyevent_decoding_does_not_allocate_memory() {
     let (correct, reservations) = count_reservations(|| {
         let mut correct = true;
         for _ in 0..16 {
-            let input_event = MessageText::decode_message(black_box(bytes))
+            let decoded = MessageText::decode_message(black_box(bytes))
                 .ok()
                 .and_then(|correspondence| decode_message(&correspondence, OWNER).ok().flatten());
-            correct &= input_event == Some(EVENT_EXPECTED);
-            black_box(input_event);
+            correct &= decoded == Some(EVENT_EXPECTED);
+            black_box(decoded);
         }
         correct
     });
@@ -224,8 +224,7 @@ fn virtual_modifiers_preserve_events_without_reserving_measured_paths() {
                 source_code,
             };
             let processed = modifiers.execute_processing(event);
-            correct &= processed
-                .is_ok_and(|one| (one.input_event, one.modifiers_virtual) == (event, held));
+            correct &= processed.is_ok_and(|one| (one.key, one.modifiers_virtual) == (event, held));
             let locks = [
                 event.lock_numeric_active(numeric),
                 event.lock_numeric_active(None),
@@ -266,19 +265,17 @@ fn reader_profiles_prepare_aliases_and_process_without_reserving() {
             };
             let mut correct = prepared_item.symbols_captured() == [base, 0xff9e];
             for (symbol, source_code, released_resource, mask) in black_box(events) {
-                let input_event = KeyEvent {
+                let key = KeyEvent {
                     symbol,
                     source_code,
                     released_resource,
                     ..EVENT_EXPECTED
                 };
-                correct &=
-                    prepared_item
-                        .execute_processing(input_event)
-                        .is_ok_and(|delivered_value| {
-                            delivered_value.input_event == input_event
-                                && delivered_value.modifiers_virtual == mask
-                        });
+                correct &= prepared_item
+                    .execute_processing(key)
+                    .is_ok_and(|delivered_value| {
+                        delivered_value.key == key && delivered_value.modifiers_virtual == mask
+                    });
             }
             prepared_item.restart_service();
             correct && prepared_item.current_items() == 0
@@ -301,8 +298,8 @@ fn per_mode_table_is_prepared_and_resolved_without_allocation() {
         state_xkb: 4,
         reader_command: ReaderCommand::GoToTheCharacterNext,
     }];
-    let input_event = EventWithModifiers {
-        input_event: KeyEvent {
+    let event = EventWithModifiers {
+        key: KeyEvent {
             released_resource: false,
             current_status: 4,
             symbol: 97,
@@ -315,7 +312,7 @@ fn per_mode_table_is_prepared_and_resolved_without_allocation() {
     let (outcome, reservations) = count_reservations(|| {
         TableShortcuts::new(black_box(&associations))
             .unwrap()
-            .resolve_value(OperatingMode::Focus, black_box(input_event))
+            .resolve_value(OperatingMode::Focus, black_box(event))
     });
     assert_eq!(outcome, Some(ReaderCommand::GoToTheCharacterNext));
     assert_eq!(reservations, 0);
@@ -342,12 +339,12 @@ fn check_letter(
     let release = processor
         .execute_processing(black_box(released(LETTER)))
         .unwrap();
-    press.input_event.input_event == LETTER
-        && press.input_event.modifiers_virtual == 1
+    press.event.key == LETTER
+        && press.event.modifiers_virtual == 1
         && press.operation_mode == mode
         && press.reader_command == command
         && release.reader_command.is_none()
-        && release.input_event.modifiers_virtual == 1
+        && release.event.modifiers_virtual == 1
 }
 
 #[test]
@@ -381,7 +378,7 @@ fn consumer_changes_mode_with_held_modifier_without_reservations() {
             ..released(INSERT)
         };
         let release = processor.execute_processing(black_box(release)).unwrap();
-        correct &= release.input_event.modifiers_virtual == 0;
+        correct &= release.event.modifiers_virtual == 0;
         processor.restart_service();
         correct && processor.current_items() == 0 && processor.operation_mode() == Focus
     });

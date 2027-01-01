@@ -137,14 +137,14 @@ impl DocumentLinks {
             return false;
         };
         self.next += 1;
-        let Some((sender, file_path)) = service.mirror().reference(marker.point.object) else {
+        let Some((sender, path)) = service.mirror().reference(marker.point.object) else {
             return true;
         };
         let sender = sender.to_owned();
-        let file_path = file_path.to_owned();
+        let path = path.to_owned();
         let source = ReferenceObject {
             sender: &sender,
-            path: &file_path,
+            path: &path,
         };
         match service.start_link_object_at_offset(&mut self.request, source, marker.offset) {
             Ok(true) => self.current = Some(marker),
@@ -241,7 +241,7 @@ fn has_hypertext(mirror: &Mirror, object: ObjectId) -> bool {
 fn embedded_points(source: &WindowReviewSource) -> impl Iterator<Item = EmbeddedPoint> + '_ {
     source.content.iter().flat_map(move |content| {
         content.fragments.iter().flat_map(move |fragment| {
-            let text = fragment.spoken_text.as_str();
+            let text = fragment.text.as_str();
             let is_wide = fragment.is_wide;
             text.chars()
                 .scan(0, move |place, character| {
@@ -375,11 +375,11 @@ mod tests {
             object.states(StateSet::default());
             object.interfaces(interfaces);
         }
-        let mut spoken_text = TextFixed::new();
-        write!(spoken_text, "one {OBJECT_REPLACEMENT} two").unwrap();
+        let mut text = TextFixed::new();
+        write!(text, "one {OBJECT_REPLACEMENT} two").unwrap();
         let fragment = FragmentReview {
             range_extent: RangeText::new(0, 9, 9).unwrap(),
-            spoken_text,
+            text,
             strip_off: None,
             is_wide: false,
         };
@@ -399,12 +399,12 @@ mod tests {
     fn a_mark_after_an_emoji_is_in_its_place() {
         let (mut mirror, mut source) = paragraph();
         for (length, place, is_wide) in [(3, 2, true), (2, 1, false)] {
-            let mut spoken_text = TextFixed::new();
-            write!(spoken_text, "😀{OBJECT_REPLACEMENT}").unwrap();
+            let mut text = TextFixed::new();
+            write!(text, "😀{OBJECT_REPLACEMENT}").unwrap();
             source.content = Some(Arc::new(WindowReviewContent {
                 fragments: vec![FragmentReview {
                     range_extent: RangeText::new(0, length, length).unwrap(),
-                    spoken_text,
+                    text,
                     strip_off: None,
                     is_wide,
                 }],

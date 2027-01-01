@@ -9,7 +9,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from lib.script_tests import LINUX, ROOT, SCRIPTS, SLEEP, DesktopTests, ScriptTests
 
@@ -36,7 +38,7 @@ class RepositoryTests(ScriptTests):
 
     # The version is written in both files or in none.
     def test_a_version_changes_both_files_or_none(self) -> None:
-        self.copy("version.sh")
+        self.copy("version.sh", "lib/workspace_version.sh")
         manifest = self.folder / "Cargo.toml"
         for heading, line, status in (
             ("[workspace.package]", 'version = "1.8.5"', 0),
@@ -62,7 +64,7 @@ class RepositoryTests(ScriptTests):
 
     # A file with the number of this process in its name is of somebody else.
     def test_the_files_of_others_stay(self) -> None:
-        self.copy("version.sh")
+        self.copy("version.sh", "lib/workspace_version.sh")
         manifest = self.folder / "Cargo.toml"
         manifest.write_text("[package]\n")
         script = self.scripts / "version.sh"
@@ -84,7 +86,7 @@ class RepositoryTests(ScriptTests):
 
     # A copy that was cut never takes the place of the manifest.
     def test_a_cut_copy_does_not_replace_the_manifest(self) -> None:
-        self.copy("version.sh")
+        self.copy("version.sh", "lib/workspace_version.sh")
         manifest = self.folder / "Cargo.toml"
         manifest.write_text('[workspace.package]\nversion = "1.8.5"\n')
         before = manifest.read_text()
@@ -96,7 +98,7 @@ class RepositoryTests(ScriptTests):
 
     # Whatever file cannot be published, both keep what they had.
     def test_a_version_that_cannot_be_published_changes_nothing(self) -> None:
-        self.copy("version.sh")
+        self.copy("version.sh", "lib/workspace_version.sh")
         manifest, version = self.folder / "Cargo.toml", self.folder / "VERSION"
         manifest.write_text('[workspace.package]\nversion = "1.8.5"\n')
         before = manifest.read_text(), version.read_text()
@@ -123,14 +125,26 @@ class FocusSeriesTests(ScriptTests):
 
     # Give the series that a substitute of the benchmark leaves.
     def series(
-        self, said: list[int] | range, heard: list[int], focuses: int = 2, dropped: int = 0
+        self,
+        said: list[int] | range,
+        heard: list[int] | dict[int, int],
+        focuses: int = 2,
+        dropped: int = 0,
     ) -> str:
         # The warning about the audio comes first, and it is not the answer to a focus.
         lines = [f'dicho: causa={cause} frase="x"' for cause in [0, *said]]
         lines += [
-            f"marca: etapa=9 nombre=primer_cuadro_audible causa={cause} nanos=5" for cause in heard
+            f"marca: etapa=9 nombre=primer_cuadro_audible causa={cause} nanos={nanos}"
+            for cause, nanos in (
+                heard if isinstance(heard, dict) else dict.fromkeys(heard, 5)
+            ).items()
         ]
         return "\n".join([*lines, self.END.format(focuses, dropped)]) + "\n"
+
+    # Give how many milliseconds the core took to attend each cause.
+    def woken(self, delays: dict[int, int]) -> str:
+        lines = (f"despertar_bus: causa={c} nanos={ms}000000\n" for c, ms in delays.items())
+        return "".join(lines)
 
     # The last focus is the last one that was said, and it has to be heard.
     def test_the_last_focus_has_to_be_heard(self) -> None:
@@ -145,6 +159,9 @@ class FocusSeriesTests(ScriptTests):
             ([2, 1], [2], 1),
             ([1, 2], [21], 1),
             ([1, 1, 2], [2], 1),
+            # the order of the sounds counts too, and not only the one of the phrases
+            ([1, 2], {1: 5, 2: 10}, 0),
+            ([1, 2], {2: 5, 1: 10}, 1),
         ):
             with self.subTest(said=said, heard=heard):
                 focuses = max(*said, 2)
@@ -158,13 +175,34 @@ class FocusSeriesTests(ScriptTests):
                     status=status,
                 )
 
+    # A run that fails at once does not take the place of what another one left.
+    def test_a_folder_keeps_the_runs_of_before(self) -> None:
+        results = self.folder / "results"
+        for script, child, log in (
+            ("last-focus-tests.sh", "synthetic-benchmark.sh", "30-por-segundo.log"),
+            ("key-cutoff-tests.sh", "speak-focus-tests.sh", "serie-1.log"),
+        ):
+            self.copy(script)
+            self.write(self.scripts / child, "echo refused; exit 1")
+            results.mkdir(exist_ok=True)
+            (results / log).write_text("of before")
+            options = ("--binario", self.binary, "--directorio", results)
+            with self.subTest(script=script):
+                for _ in range(2):
+                    self.run_script(script, *options, status=1)
+                self.assertEqual((results / log).read_text(), "of before")
+                logs = [path.read_text() for path in results.glob(f"*/{log}")]
+                self.assertEqual(logs, ["refused\n"] * 2)
+
     # A load that never ran, or that ended before, proves nothing.
     def test_every_load_runs_through_the_measurement(self) -> None:
         self.copy("overload-tests.sh")
         self.shorten_waits()
         (self.home / "calm").write_text(self.series([39, 40], [40], 40))
-        (self.home / "late").write_text(self.series([39, 40], [40], 40, dropped=1))
-        (self.home / "few").write_text(self.series([2, 3], [3], 3))
+        late = self.series([39, 40], [40], 40, dropped=1)
+        few = self.series([2, 3], [3], 3)
+        (self.home / "late").write_text(late + self.woken({7: 100}))
+        (self.home / "few").write_text(few + self.woken({2: 1, 3: 100}))
         self.write(
             self.scripts / "synthetic-benchmark.sh",
             '''case "$*" in
@@ -209,6 +247,20 @@ echo "afinidad: fijada=1 cpu=${processor##* } porcion_us=100" >>"$2"''',
         self.run_script("overload-tests.sh", *options, status=0)
         self.assertEqual(self.binary.read_text(), reader)
         self.assertEqual((results / "carga-0").read_text(), "mine")
+        # without a focus that came late the overload was not tried, and the last one has to be it
+        for name, series, wakes in (
+            ("late", late, {}),
+            ("late", late, {7: 50}),
+            ("few", few, {}),
+            ("few", few, {3: 1}),
+            ("few", few, {2: 100, 3: 1}),
+        ):
+            before = (self.home / name).read_text()
+            (self.home / name).write_text(series + self.woken(wakes))
+            with self.subTest(name=name, wakes=wakes):
+                output = self.run_script("overload-tests.sh", "--binario", self.binary, status=1)
+                self.assertRegex(output, r"error: .*\blate\b")
+            (self.home / name).write_text(before)
         # a last focus that was only prepared, or a burst that did not arrive whole, is a failure
         for heard, focuses in ((39, 40), (40, 39)):
             (self.home / "whole").write_text(self.series(range(1, focuses + 1), [heard], focuses))
@@ -343,7 +395,7 @@ while :; do {SLEEP} 0.05; done""",
                     status=1,
                     XDG_RUNTIME_DIR=str(runtime),
                 )
-                self.assertIn("no terminó a tiempo", output)
+                self.assertIn("did not end in time", output)
                 self.assert_gone(int((self.home / "reader").read_text()))
 
 
@@ -392,7 +444,7 @@ echo notes >"$2.notas"''',
         ):
             with self.subTest(script=script):
                 output = self.run_script(script, "--binario", self.binary, status=0)
-                self.assertIn(f"salida guardada en {self.folder / name}", output)
+                self.assertIn(f"output saved in {self.folder / name}", output)
                 self.assertEqual((self.folder / name).read_text(), "toolkit=clutter\n")
                 self.assertIn("notes", (self.folder / f"{name}.notas").read_text())
                 self.assertEqual(list(self.folder.glob("blindtext-*")), [])
@@ -413,7 +465,7 @@ echo notes >"$2.notas"''',
             for output in (self.binary, link, copy, functions):
                 with self.subTest(script=script, output=output.name):
                     self.assertIn(
-                        "no puede apuntar",
+                        "cannot point to",
                         self.run_script(
                             script,
                             "--binario",
@@ -436,7 +488,7 @@ echo notes >"$2.notas"''',
         self.addCleanup(canary.kill)
         result = self.start("session-cleanup-tests.sh")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        left = re.search(r"en el grupo (\d+)", result.stderr)
+        left = re.search(r"error: group (\d+) still has", result.stderr)
         self.assertIsNotNone(left, result.stderr)
         command = ["ps", "-eo", "pgid=,stat="]
         listed = subprocess.run(command, check=True, capture_output=True, text=True)
@@ -457,15 +509,25 @@ echo notes >"$2.notas"''',
         original = script.read_text()
         self.run_script("null-audio-tests.sh", status=0)
         for old, new in (
-            ("levanta un pipewire privado y", "tiene un modo interactivo, y levanta un pipewire y"),
+            ("starts a private pipewire and", "has an interactive mode, and starts a pipewire and"),
             ('[ "$#" -gt 0 ] ||', '[ "$#" -gt 0 ] || echo "listo: sumidero"\n[ "$#" -gt 0 ] ||'),
         ):
             with self.subTest(new=new):
                 self.assertEqual(original.count(old), 1)
                 script.write_text(original.replace(old, new))
-                self.assertIn(
-                    "no tenía que estar", self.run_script("null-audio-tests.sh", status=1)
-                )
+                self.assertIn("should not be in", self.run_script("null-audio-tests.sh", status=1))
+
+    # A server that gives another kind of node, or none, does not pass for one with the sink.
+    def test_the_audio_test_notices_a_loose_sink(self) -> None:
+        self.copy("null-audio-tests.sh", "audio-null.sh", "lib/session-isolated.sh")
+        script = self.scripts / "audio-null.sh"
+        original = script.read_text()
+        loose = ' and props.get("media.class") == "Audio/Sink"'
+        for old, new in ((loose, ""), ("if ! timeout -k 1 5 pw-cli create-node", "if ! true")):
+            with self.subTest(old=old):
+                self.assertEqual(original.count(old), 1)
+                script.write_text(original.replace(old, new))
+                self.assertIn("failure:", self.run_script("null-audio-tests.sh", status=1))
 
     # In a language that writes decimals with a comma, `sleep` would refuse the wait.
     def test_the_decimals_do_not_depend_on_the_language(self) -> None:
@@ -476,7 +538,7 @@ echo notes >"$2.notas"''',
 
     # The journal of an earlier run is not the one of a reader that crashed.
     def test_an_old_journal_does_not_pass_for_a_new_one(self) -> None:
-        self.copy("end-to-end-tests.sh")
+        self.copy("end-to-end-tests.sh", "compare-sayings.py")
         expected = self.folder / "expected"
         expected.write_text("uno\n")
         prefix = self.folder / "run"
@@ -486,6 +548,14 @@ echo notes >"$2.notas"''',
                 (
                     'echo 0 >"$2.estado"; printf "0\\tAviso: el audio no tiene tiempo real; la'
                     ' latencia puede subir.\\n1\\tuno\\n2\\tuno\\n" >"$2.dichos"'
+                ),
+                0,
+            ),
+            (
+                (
+                    'echo 0 >"$2.estado"; '
+                    'printf "0\\tModo de depuración. Se registran las frases.\\n'
+                    '1\\tuno\\n2\\tuno\\n" >"$2.dichos"'
                 ),
                 0,
             ),
@@ -509,9 +579,74 @@ echo notes >"$2.notas"''',
                     status=status,
                 )
 
+    # The selection of a row comes before or after the second part of its focus, and only once.
+    def test_a_late_selection_is_said_once(self) -> None:
+        self.copy("compare-sayings.py")
+        first, second = "lista. primera, elemento de lista", "segunda, elemento de lista"
+        whole, late = "segunda, elemento de lista, seleccionado", "seleccionado"
+        for expected, said, status in (
+            ([first, second, "casilla"], [first, second, "casilla"], 0),
+            ([first, second, "casilla"], [first, late, second, late, "casilla"], 0),
+            ([first, second, "casilla"], [first, second, late, "casilla"], 0),
+            ([first, second], [first, late, late, second], 1),
+            ([first, second, "casilla"], [first, second, "casilla", late], 1),
+            ([first, second], [late, first, second], 1),
+            ([first, whole], [first, whole, late], 1),
+            ([first, second], [first, second, "no seleccionado"], 1),
+            ([first, second], [first, late], 1),
+            ([first, second], [first, first, late, second], 1),
+        ):
+            places = (self.folder / "expected", self.folder / "said")
+            for place, phrases in zip(places, (expected, said), strict=True):
+                place.write_text("".join(f"{phrase}\n" for phrase in phrases))
+            with self.subTest(said=said):
+                output = self.run_script(
+                    "compare-sayings.py", *places, status=status, shell=sys.executable
+                )
+                self.assertEqual(bool(output), status == 1)
+
+    # Two runs with the same files take turns, and each one compares what its own reader said.
+    def test_two_runs_do_not_share_their_files(self) -> None:
+        self.copy("end-to-end-tests.sh", "compare-sayings.py")
+        holding, go_on = self.home / "holding", self.home / "go-on"
+        self.write(
+            self.scripts / "measure-text.sh",
+            f"""for voice; do :; done
+echo 0 >"$2.estado"
+if [ "$voice" = espeak ]; then
+  : >"{holding}"
+  while [ ! -e "{go_on}" ]; do {SLEEP} 0.02; done
+fi
+printf "1 tecla-despues-de-salir\\n2 cursor 9\\n" >"$2.pasos"
+printf "1\\t$voice\\n" >"$2.dichos\"""",
+        )
+
+        # One of the runs, which ends well if it finds the name of its voice.
+        def run(voice: str) -> str:
+            expected = self.folder / f"expected-{voice}"
+            expected.write_text(f"{voice}\n")
+            options = ("--binario", self.binary, "--esperado", expected, "--voz", voice)
+            places = ("--salida", self.folder / "run")
+            return self.run_script("end-to-end-tests.sh", *options, *places, status=0)
+
+        with ThreadPoolExecutor() as pool:
+            first = pool.submit(run, "espeak")
+            try:
+                limit = time.monotonic() + 20
+                while not holding.exists():
+                    self.assertLess(time.monotonic(), limit)
+                    time.sleep(0.02)
+                second = pool.submit(run, "daniela")
+                time.sleep(1)
+                self.assertFalse(second.done())
+            finally:
+                go_on.touch()
+            first.result()
+            second.result()
+
     # The reader says the same if the application never gets the key that follows its end.
     def test_a_key_that_is_lost_after_the_end_is_noticed(self) -> None:
-        self.copy("end-to-end-tests.sh")
+        self.copy("end-to-end-tests.sh", "compare-sayings.py")
         expected = self.folder / "expected"
         expected.write_text("uno\n")
         for steps in ("3 cursor 9\\n4 tecla-despues-de-salir\\n", "3 cursor 9\\n"):
@@ -530,7 +665,7 @@ echo notes >"$2.notas"''',
                 self.folder / "run",
                 status=1,
             )
-            self.assertIn("no llegó a la aplicación", output)
+            self.assertIn("did not reach the application", output)
 
     # The layout of the library is compiled from a file that is there.
     def test_the_piper_probe_compiles_the_layout(self) -> None:
@@ -765,7 +900,7 @@ esac""",
         units = self.folder / "manager"
         other = self.write(units / "systemd/user/blindtext-medicion-1.service", "other")
         shutil.copytree(ROOT / "project_data/systemd", self.folder / "project_data/systemd")
-        self.copy("measure-restart.sh", "lib/session_processes.sh")
+        self.copy("measure-restart.sh", "sample_statistics.py", "lib/session_processes.sh")
         installed = self.write(self.home / ".local/bin/blindtext", "installed")
         self.program(
             "systemctl",
@@ -779,7 +914,9 @@ done""",
             f"""case "$1" in
   -c | -) exec {sys.executable} "$@" ;;
   *recording-sink.py) echo listo
-    echo "tramo ns_inicio=9000000000000000000 ns_fin=9000000000200000000" >"$4" ;;
+    trap "exit 0" TERM
+    while :; do {SLEEP} 0.02; done ;;
+  *correlate-phrase.py) echo "inicio_ns=5 correlacion=0.9"; exit ;;
   *test-application-gtk.py) echo "1 texto-ventana" >"$PASO_ARCHIVO" ;;
   *gnome-virtual-keyboard.py)
     trap : USR1
@@ -808,7 +945,7 @@ exec {SLEEP} 60""",
                     KEYBOARD=keyboard,
                     DBUS_SESSION_BUS_ADDRESS="unix:path=/private",
                 )
-                self.assertEqual("la flecha no llegó" in output, status == 1)
+                self.assertEqual("the arrow did not reach" in output, status == 1)
                 orders = (self.home / "manager").read_text()
                 self.assertNotIn("blindtext.service", orders)
                 self.assertNotIn("set-environment", orders)

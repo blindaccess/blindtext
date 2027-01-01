@@ -4,12 +4,12 @@ use accessible_mirror::{ViewObject, option_flags};
 pub(super) fn fields_object<'a>(
     view: &'a ViewObject<'_>,
     bus: &'a str,
-    file_path: &'a str,
+    path: &'a str,
 ) -> Vec<(&'a str, Data)> {
     vec![
         ("id", i64::from(view.id.number()).into()),
         ("bus", bus.into()),
-        ("ruta", file_path.into()),
+        ("ruta", path.into()),
         ("rol", i64::from(view.role.number()).into()),
         ("nombre", view.object_name.unwrap_or("").into()),
         ("estados", format!("{:#x}", view.states.bits()).into()),

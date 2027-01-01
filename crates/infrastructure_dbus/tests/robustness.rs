@@ -40,8 +40,8 @@ fn corrupting_any_byte_with_any_value_never_crashes() {
         let mut project_data = original.clone();
         for item_position in 0..project_data.len() {
             let before = project_data[item_position];
-            for input_value in 0..=u8::MAX {
-                project_data[item_position] = input_value;
+            for byte in 0..=u8::MAX {
+                project_data[item_position] = byte;
                 exercise_decoder(&project_data);
             }
             project_data[item_position] = before;
@@ -93,9 +93,9 @@ proptest! {
         changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8),
     ) {
         let mut project_data = messages_valid()[item_index].clone();
-        for (item_position, input_value) in changes {
+        for (item_position, byte) in changes {
             let item_position = item_position.index(project_data.len());
-            project_data[item_position] = input_value;
+            project_data[item_position] = byte;
         }
         exercise_decoder(&project_data);
     }

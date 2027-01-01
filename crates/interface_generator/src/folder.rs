@@ -72,8 +72,12 @@ const WITHOUT_WAITING: i32 = 0o4000;
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 const WITHOUT_WAITING: i32 = 0x4;
 
-// The path may have changed since it was listed, so the open file is the one that is checked.
-fn read_plain(path: &Path) -> std::io::Result<String> {
+/// Reads a file without waiting for it. The path may have changed since it was listed, so the open file is
+/// the one that is checked.
+///
+/// # Errors
+/// `InvalidInput` for a pipe, a device or a directory, and the errors of the system.
+pub fn read_plain(path: &Path) -> std::io::Result<String> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -94,16 +98,14 @@ fn read_plain(path: &Path) -> std::io::Result<String> {
 pub fn read_files(routes: Vec<PathBuf>) -> Result<Vec<Interface>, ErrorFolder> {
     let mut interfaces = Vec::new();
     for path in routes {
-        let spoken_text = read_plain(&path).map_err(|cause| ErrorFolder::Input {
+        let xml = read_plain(&path).map_err(|cause| ErrorFolder::Input {
             file_path: path.clone(),
             cause,
         })?;
-        interfaces.extend(
-            read_interfaces(&spoken_text).map_err(|cause| ErrorFolder::Reader {
-                file_path: path,
-                cause,
-            })?,
-        );
+        interfaces.extend(read_interfaces(&xml).map_err(|cause| ErrorFolder::Reader {
+            file_path: path,
+            cause,
+        })?);
     }
     Ok(interfaces)
 }

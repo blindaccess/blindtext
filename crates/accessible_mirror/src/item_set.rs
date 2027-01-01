@@ -136,9 +136,9 @@ pub fn sibling_previous(mirror: &Mirror, id: ObjectId) -> Option<ObjectId> {
 
 fn sibling_in_direction(mirror: &Mirror, id: ObjectId, difference: i32) -> Option<ObjectId> {
     let (_, table, item_position) = mirror.locate(id)?;
-    let current_item = table.slot_index(item_position)?;
+    let current_slot = table.slot_index(item_position)?;
     let following = mirror
-        .known_index(current_item)?
+        .known_index(current_slot)?
         .checked_add(difference)
         .filter(|item_index| *item_index >= 0)?;
     let mut candidates = table
@@ -146,7 +146,7 @@ fn sibling_in_direction(mirror: &Mirror, id: ObjectId, difference: i32) -> Optio
         .map(|(_, slot_index)| slot_index)
         .filter(|slot_index| {
             slot_index.occupied()
-                && slot_index.parent_node == current_item.parent_node
+                && slot_index.parent_node == current_slot.parent_node
                 && slot_index.item_index == following
                 && !mirror.index_outdated(slot_index)
         });

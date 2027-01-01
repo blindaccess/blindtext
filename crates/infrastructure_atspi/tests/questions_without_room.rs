@@ -43,7 +43,7 @@ mod linux {
             ServiceMirror::new(session, direction, LimitsMirror::default(), configuration).unwrap();
         service.incorporate(&AccessibleObject {
             sender: application.to_owned(),
-            file_path: TABS.to_owned(),
+            path: TABS.to_owned(),
         });
         service
     }

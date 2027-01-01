@@ -14,12 +14,12 @@ struct FilesTemporary(PathBuf);
 impl FilesTemporary {
     fn new() -> Self {
         let item_index = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-        let file_path = std::env::temp_dir().join(format!(
+        let folder = std::env::temp_dir().join(format!(
             "blindtext-cargas-diccionarios-{}-{item_index}",
             std::process::id()
         ));
-        std::fs::create_dir(&file_path).unwrap();
-        Self(file_path)
+        std::fs::create_dir(&folder).unwrap();
+        Self(folder)
     }
 
     fn author(&self, object_name: &str, contents_value: &[u8]) -> PathBuf {

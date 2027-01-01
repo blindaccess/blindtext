@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepara el codificador y decodificador de Daniela High para transmisión."""
+"""Prepares the encoder and the decoder of Daniela High for streaming."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ ENCODER = f"{SPEECH}.encoder.onnx"
 DECODER = f"{SPEECH}.decoder.onnx"
 BYTES_MODEL = 114199011
 SHA_MODEL = "7ceb1fc0dab349418c5b54a639ae9ee595212d7c9ea422220d8419163d5cc985"
-BYTES_DIVISOR = 3821
-SHA_DIVISOR = "dce790cc8d892b7fee61d5b291f3cb2fe656a0d9edd54a67d80a15c30f7562dd"
+BYTES_SPLITTER = 3821
+SHA_SPLITTER = "dce790cc8d892b7fee61d5b291f3cb2fe656a0d9edd54a67d80a15c30f7562dd"
 VERSION_ONNX = "1.23.2"
 TIMEOUT_SECONDS = 120
 OUTPUT_CEILING = 128 * 1024 * 1024
@@ -41,15 +41,15 @@ import runpy
 import sys
 
 tope = int(sys.argv[1])
-divisor = sys.argv[2]
-sys.argv = [divisor, *sys.argv[3:]]
+splitter = sys.argv[2]
+sys.argv = [splitter, *sys.argv[3:]]
 resource.setrlimit(resource.RLIMIT_FSIZE, (tope, tope))
-raise SystemExit(runpy.run_path(divisor)["main"]())
+raise SystemExit(runpy.run_path(splitter)["main"]())
 """
 
 
 class ErrorPreparation(Exception):
-    """El par de modelos no está listo para publicarse."""
+    """The pair of models is not ready to be published."""
 
 
 def directory_speech() -> Path:
@@ -59,14 +59,14 @@ def directory_speech() -> Path:
     return data / "blindtext" / "voces" / SPEECH
 
 
-def execute_divisor(divisor: Path, model: Path) -> None:
+def execute_splitter(splitter: Path, model: Path) -> None:
     reader_command = [
         sys.executable,
         "-IB",
         "-c",
         LAUNCHER,
         str(OUTPUT_CEILING),
-        str(divisor),
+        str(splitter),
         str(model),
     ]
     try:
@@ -85,7 +85,7 @@ def execute_divisor(divisor: Path, model: Path) -> None:
         raise ErrorPreparation(f"El divisor falló con estado {error.returncode}.") from error
 
 
-# End of execute_divisor.
+# End of execute_splitter.
 
 
 def has_data_external(correspondence: Message, type_tensor: type[onnx.TensorProto]) -> bool:
@@ -159,21 +159,21 @@ def validate_pair(folder: Path) -> None:
 # End of validate_pair.
 
 
-def prepare(divisor: Path, folder: Path) -> Path:
+def prepare(splitter: Path, folder: Path) -> Path:
     destination = folder / "transmision"
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(errno.EEXIST, "Destino existente", destination)
 
     with tempfile.TemporaryDirectory(prefix=".transmision.", dir=folder) as temporary:
         work = Path(temporary)
-        divisor_copied = work / "split_voice_for_streaming.py"
-        verified_copy(divisor, divisor_copied, BYTES_DIVISOR, SHA_DIVISOR)
+        splitter_copied = work / "split_voice_for_streaming.py"
+        verified_copy(splitter, splitter_copied, BYTES_SPLITTER, SHA_SPLITTER)
 
         output_result = work / "modelos"
         output_result.mkdir(mode=0o700)
         model_copied = output_result / MODEL
         verified_copy(folder / MODEL, model_copied, BYTES_MODEL, SHA_MODEL)
-        execute_divisor(divisor_copied, model_copied)
+        execute_splitter(splitter_copied, model_copied)
         model_copied.unlink()
         validate_pair(output_result)
         publish_directory(output_result, destination)
@@ -187,7 +187,9 @@ def main(call_arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Prepara los dos modelos de transmisión de Daniela High."
     )
-    parser.add_argument("divisor", type=Path, help="Ruta al archivo fijado de Piper.")
+    parser.add_argument(
+        "splitter", metavar="divisor", type=Path, help="Ruta al archivo fijado de Piper."
+    )
     args = parser.parse_args(call_arguments)
     try:
         import onnx
@@ -200,7 +202,7 @@ def main(call_arguments: Sequence[str] | None = None) -> int:
 
     folder = directory_speech()
     try:
-        destination = prepare(args.divisor, folder)
+        destination = prepare(args.splitter, folder)
     except FileExistsError as error:
         print(f"Error: ya existe el destino {error.filename}.", file=sys.stderr)
         return 1

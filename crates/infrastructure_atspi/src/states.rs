@@ -87,7 +87,7 @@ pub fn set_from_list(listing: List<'_>) -> Result<StateSet, ErrorCable> {
     let mut integers = [0_u32; 2];
     for (destination, element) in integers.iter_mut().zip(listing) {
         match element? {
-            Amount::U32(input_value) => *destination = input_value,
+            Amount::U32(bits) => *destination = bits,
             _ => {
                 return Err(ErrorCable::TypeUnexpected {
                     anticipated: b'u',
@@ -131,21 +131,21 @@ pub fn value_of_detail(detail: &str) -> Option<u32> {
     if detail.eq_ignore_ascii_case("default") {
         return Some(ALIAS_STATE_DEFAULT.0);
     }
-    TABLE_STATES.iter().find_map(|(input_value, object_name)| {
+    TABLE_STATES.iter().find_map(|(number, object_name)| {
         let short_value = object_name.strip_prefix("ATSPI_STATE_")?;
         let equal = short_value.len() == detail.len()
             && short_value.bytes().zip(detail.bytes()).all(|(a, b)| {
                 let b = if b == b'-' { b'_' } else { b };
                 a.eq_ignore_ascii_case(&b)
             });
-        equal.then_some(*input_value)
+        equal.then_some(*number)
     })
 }
 
 /// known state for a table value; new protocol values give `None`.
 #[must_use]
-pub const fn state_of_value(input_value: u32) -> Option<State> {
-    State::from_value(input_value)
+pub const fn state_of_value(number: u32) -> Option<State> {
+    State::from_value(number)
 }
 
 #[cfg(test)]
@@ -220,11 +220,11 @@ mod tests_detail {
 
     #[test]
     fn recognizes_all_table_names() {
-        for (input_value, object_name) in TABLE_STATES {
+        for (number, object_name) in TABLE_STATES {
             let detail = object_name
                 .strip_prefix("ATSPI_STATE_")
                 .map_or_default(|short_value| short_value.to_lowercase().replace('_', "-"));
-            assert_eq!(value_of_detail(&detail), Some(input_value), "{object_name}");
+            assert_eq!(value_of_detail(&detail), Some(number), "{object_name}");
         }
     }
 }

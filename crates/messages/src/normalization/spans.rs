@@ -38,13 +38,11 @@ impl<'a> Cursor<'a> {
 }
 
 pub(super) fn author(
-    spoken_text: &str,
+    text: &str,
     options: NormalizationOptions<'_>,
     output_result: &mut Output<'_, impl Write>,
 ) -> fmt::Result {
-    let mut cursor = Cursor {
-        remainder: spoken_text,
-    };
+    let mut cursor = Cursor { remainder: text };
     let mut pending = cursor.record();
     while let Some(range_segment) = pending {
         let following = cursor.record();

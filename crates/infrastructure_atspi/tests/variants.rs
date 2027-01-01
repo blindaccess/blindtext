@@ -5,8 +5,8 @@
 use infrastructure_atspi::variants::{DataVariant, PropertiesEvent, classify};
 use infrastructure_dbus::{DirectoryPath, ErrorCable, OrderBytes, Reader, TypeUnique, Writer};
 
-fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-    TypeUnique::new(spoken_text.as_bytes()).unwrap()
+fn value_type(signature: &str) -> TypeUnique<'_> {
+    TypeUnique::new(signature.as_bytes()).unwrap()
 }
 
 fn classify_bytes(bytes: &[u8]) -> Result<DataVariant<'_>, ErrorCable> {
@@ -61,7 +61,7 @@ fn recognizes_only_one_reference() {
     match classify_bytes(e.written()).unwrap() {
         DataVariant::Reference(r) => {
             assert_eq!(r.name_bus, ":1.9");
-            assert_eq!(r.file_path.spoken_text(), "/a/b");
+            assert_eq!(r.path.text(), "/a/b");
         }
         other_item => panic!("{other_item:?}"),
     }

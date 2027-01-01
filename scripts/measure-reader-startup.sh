@@ -4,16 +4,16 @@
 # also leaves the names of the process's threads, read from /proc/PID/task/*/comm (f11.004). Linux
 # only.
 #
-# uso: scripts/measure-reader-startup.sh --salida PREFIJO [--binario RUTA] [--repeticiones N]
+# usage: scripts/measure-reader-startup.sh --salida PREFIX [--binario PATH] [--repeticiones N]
 #        [--espera-ms MS] [--senal TERM|INT] [--prefijo-atspi DIR] [--prefijo-pipewire DIR]
 #
 # per repetition, in a private session of scripts/audio-null.sh: wireplumber, headless gnome-shell,
 # the sink monitor recorder and `blindtext` without subcommand. The monotonic time is recorded just
 # before exec, it is left to run for --espera-ms, the thread names are read, the --senal signal is
 # sent (SIGTERM by default; SIGINT with `--senal INT`), and the recorder is stopped. The reader's
-# exit status is left in PREFIJO-N.estado: with the signal it must exit 0 (clean close).
+# exit status is left in PREFIX-N.estado: with the signal it must exit 0 (clean close).
 #
-# files with the prefix and the repetition number: PREFIJO-N.exec, .bloques, .tramos, .pcm,
+# files with the prefix and the repetition number: PREFIX-N.exec, .bloques, .tramos, .pcm,
 # .pcm.inicio, .hilos, .estado, .interno (reader output), .notas.
 #
 # prints `repeticion N: primera_muestra_ms=X saludo_ms=Y correlacion=Z` and, at the end, `hilos:
@@ -43,19 +43,19 @@ while [ "$#" -gt 0 ]; do
     --prefijo-pipewire) prefix_pipewire=$2; shift 2 ;;
     --interno) internal=1; shift ;;
     --ayuda | -h) sed -n '2,20p' "$0"; exit 0 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
-[ -n "$output_result" ] || { echo "error: falta --salida PREFIJO" >&2; exit 2; }
-case "$event_signal" in TERM | INT) ;; *) echo "error: --senal pide TERM o INT" >&2; exit 2 ;; esac
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
+[ -n "$output_result" ] || { echo "error: --salida PREFIX is missing" >&2; exit 2; }
+case "$event_signal" in TERM | INT) ;; *) echo "error: --senal needs TERM or INT" >&2; exit 2 ;; esac
 case "$repetitions" in '' | *[!0-9]*) repetitions=0 ;; esac
-[ "$repetitions" -gt 0 ] || { echo "error: --repeticiones pide un entero mayor que cero" >&2; exit 2; }
+[ "$repetitions" -gt 0 ] || { echo "error: --repeticiones needs an integer above zero" >&2; exit 2; }
 if [ -z "$binary" ]; then
   binary="$directory_script/../target/release/blindtext"
 fi
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
+[ -x "$binary" ] || { echo "error: the program $binary is missing; build it first" >&2; exit 2; }
 binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 mkdir -p "$(dirname -- "$output_result")" || exit 2
 output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
@@ -109,7 +109,7 @@ groups="$groups $!"
 wait_file /dev/null x 0 2>/dev/null
 wait_period=0
 until pw-metadata -n default 2>/dev/null | grep -q 'default.audio.sink'; do
-  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber no fijó el sumidero por omisión" >&2; exit 1; }
+  [ "$wait_period" -lt 100 ] || { echo "error: wireplumber did not set the default sink" >&2; exit 1; }
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
@@ -121,7 +121,7 @@ while [ ! -S "$XDG_RUNTIME_DIR/wayland-0" ] && [ "$wait_period" -lt 200 ]; do
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
-[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell no abrió wayland-0" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/wayland-0" ] || { echo "error: gnome-shell did not open wayland-0" >&2; exit 1; }
 export WAYLAND_DISPLAY=wayland-0
 sleep 3
 
@@ -137,12 +137,12 @@ while [ "$number" -le "$repetitions" ]; do
   recorder=$!
   groups="$groups $recorder"
   wait_file "$name_prefix.grabador" '^listo' 150 || {
-    echo "error: el grabador no recibió audio del sumidero" >&2
+    echo "error: the recorder got no audio from the sink" >&2
     cat "$name_prefix.grabador.err" >&2
     exit 1
   }
-  # the monotonic time is recorded just before the reader's exec.
-  python3 -c '
+  # the monotonic time is recorded just before the reader's exec, which has a group of its own.
+  setsid python3 -c '
 import os, sys, time
 file_path, binary = sys.argv[1], sys.argv[2]
 with open(file_path, "w") as file_item:
@@ -153,7 +153,7 @@ os.execv(binary, [binary])
   groups="$groups $screen_reader"
   sleep "$(LC_ALL=C awk -v ms="$wait_interval_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
   if ! kill -0 "$screen_reader" 2>/dev/null; then
-    echo "error: el lector terminó solo en la repetición $number" >&2
+    echo "error: the reader ended by itself in repetition $number" >&2
     cat "$name_prefix.interno" >&2
     exit 1
   fi
@@ -161,9 +161,9 @@ os.execv(binary, [binary])
     cat "$task"
   done | sort >"$name_prefix.hilos"
   kill -"$event_signal" "$screen_reader" 2>/dev/null
-  wait_child "$screen_reader" 100 "el lector"
+  wait_child "$screen_reader" 100 "the reader"
   echo "$?" >"$name_prefix.estado"
-  end_child "$recorder" 100 || { echo "error: el grabador falló en la repetición $number" >&2; exit 1; }
+  end_child "$recorder" 100 || { echo "error: the recorder failed in repetition $number" >&2; exit 1; }
   number=$((number + 1))
 done
 
@@ -179,25 +179,34 @@ for number in range(1, repetitions + 1):
     try:
         exec_ns = int(open(name_prefix + ".exec", encoding="utf-8").read().strip())
     except (OSError, ValueError):
-        print(f"repeticion {number}: sin hora de exec")
+        print(f"repetition {number}: no time of exec")
         failed.append(number)
         continue
     with open(name_prefix + ".estado", encoding="utf-8") as file_item:
         status = file_item.read().strip()
     if status != "0":
-        print(f"repeticion {number}: el lector cerró con {status}")
+        print(f"repetition {number}: the reader closed with {status}")
         failed.append(number)
     first_entry = None
+    is_dirty = False
     try:
         for text_line in open(name_prefix + ".tramos", encoding="utf-8"):
             if text_line.startswith("tramo "):
                 data_fields = dict(couple.split("=", 1) for couple in text_line.split()[1:])
-                first_entry = int(data_fields["ns_inicio"])
-                break
+                begin, end = int(data_fields["ns_inicio"]), int(data_fields["ns_fin"])
+                # what ended before the start is of somebody else, and what sounded over it hides the reader
+                is_dirty = is_dirty or begin < exec_ns < end
+                if begin >= exec_ns:
+                    first_entry = begin
+                    break
     except (OSError, KeyError, ValueError):
         pass
+    if is_dirty:
+        print(f"repetition {number}: something already sounded when the reader started")
+        failed.append(number)
+        continue
     if first_entry is None:
-        print(f"repeticion {number}: el sumidero quedó en silencio")
+        print(f"repetition {number}: the sink stayed silent")
         failed.append(number)
         continue
     first_ms = (first_entry - exec_ns) / 1e6
@@ -223,5 +232,5 @@ if greeting_state:
 with open(f"{base}-{repetitions}.hilos", encoding="utf-8") as file_item:
     print("hilos: " + " ".join(file_item.read().split()))
 if failed:
-    sys.exit(f"error: fallaron las repeticiones {sorted(set(failed))}")
+    sys.exit(f"error: failed repetitions: {sorted(set(failed))}")
 PY

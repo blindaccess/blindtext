@@ -20,6 +20,8 @@ pub struct ResultBatch {
     pub replies_received: usize,
     pub expired_items: usize,
     pub faults: usize,
+    /// Answers that brought no data: an error of the application, or something that is not what was asked.
+    pub rejected_items: usize,
     /// Objects that were asked for something.
     pub objects: usize,
     /// The deadline expired: the mirror has what arrived and nothing more.

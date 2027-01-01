@@ -457,6 +457,7 @@ class ProfileMeasurementTests(unittest.TestCase):
             path.unlink()
         home.configuration.write_text(INSTALLED)
         self.check_unrecorded_files(home.package, home.activation, home.environment, home.original)
+        self.check_older_files(home)
         home.configuration.write_text(INSTALLED)
 
         self.check_record_pipes(home.account, home.activation, home.environment, home.original)
@@ -621,6 +622,34 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         for path in account.rglob("*.propio.*"):
             path.unlink()
         self.assertEqual({path: path.read_bytes() for path in original_files}, original_files)
+
+    # An update of a version without a record fails, and what comes back is still of the installer.
+    def check_older_files(self, home: Installation) -> None:
+        older, changed = (
+            home.runtime.with_name("daniela") / name
+            for name in ("sample_statistics.py", "hardware_profile.py")
+        )
+        older.write_bytes(b"of an older version")
+        changed.write_bytes(b"mine")
+        digest = hashlib.sha256(older.read_bytes()).hexdigest()
+        (home.package / "older-files").write_text(f"{digest}  {older.name}\n", encoding="utf-8")
+        record = home.account / ".config/blindtext/daniela-files"
+        record.unlink()
+        reader = home.binary.read_bytes()
+        home.binary.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        result = subprocess.run(
+            home.activation, env=home.environment, capture_output=True, text=True, check=False
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            (older.read_bytes(), changed.read_bytes()), (b"of an older version", b"mine")
+        )
+        noted = record.read_text().splitlines()
+        self.assertIn(f"{digest}  {older}", noted)
+        self.assertNotIn(f"{hashlib.sha256(b'mine').hexdigest()}  {changed}", noted)
+        home.binary.write_bytes(reader)
+        for path in (older, changed):
+            path.write_bytes(home.original[path])
 
     # A record that is a pipe is refused at once and frees the locks, and a draft of the user stays.
     def check_record_pipes(

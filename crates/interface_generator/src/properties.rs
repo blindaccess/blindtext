@@ -18,15 +18,15 @@ fn identifier(interface: &Interface, property: &Property) -> String {
 fn extraction(property: &Property) -> Option<(String, String)> {
     let variant = variant_value(&property.signature)?;
     let (value_type, data_record) = match map_values(&property.signature) {
-        Mapping::ScaleUp { rust, .. } => (rust, "input_value".to_string()),
-        Mapping::StringValue => ("&'a str", "input_value.spoken_text()?".to_string()),
-        Mapping::DirectoryPath => ("DirectoryPath<'a>", "input_value".to_string()),
-        Mapping::MethodSignature => ("MethodSignature<'a>", "input_value".to_string()),
+        Mapping::ScaleUp { rust, .. } => (rust, "value".to_string()),
+        Mapping::StringValue => ("&'a str", "value.text()?".to_string()),
+        Mapping::DirectoryPath => ("DirectoryPath<'a>", "value".to_string()),
+        Mapping::MethodSignature => ("MethodSignature<'a>", "value".to_string()),
         Mapping::Raw => return None,
     };
     Some((
         value_type.to_string(),
-        format!("Amount::{variant}(input_value) => Ok(Some({data_record})),"),
+        format!("Amount::{variant}(value) => Ok(Some({data_record})),"),
     ))
 }
 
@@ -51,11 +51,8 @@ fn property_readable(output_result: &mut String, interface: &Interface, property
         "\n/// reads the reply of `Properties.Get` for `{}.{}`: a variant with signature `{}`.",
         interface.object_name, property.object_name, property.signature
     );
-    if let Some(spoken_text) = &property.details {
-        let _ = writeln!(
-            output_result,
-            "/// description of the reference: {spoken_text}"
-        );
+    if let Some(details) = &property.details {
+        let _ = writeln!(output_result, "/// description of the reference: {details}");
     }
     read_property(output_result, &id, property);
 }
@@ -76,7 +73,7 @@ fn read_property(output_result: &mut String, id: &str, property: &Property) {
         );
         let _ = writeln!(
             output_result,
-            "    let variant = reader.read_variant()?;\n    if variant.value_type().bytes() != b\"{}\" {{\n        return Ok(None);\n    }}\n    match variant.input_value()? {{\n        {branch}\n        _ => Ok(None),\n    }}\n}}",
+            "    let variant = reader.read_variant()?;\n    if variant.value_type().bytes() != b\"{}\" {{\n        return Ok(None);\n    }}\n    match variant.value()? {{\n        {branch}\n        _ => Ok(None),\n    }}\n}}",
             property.signature
         );
     } else {

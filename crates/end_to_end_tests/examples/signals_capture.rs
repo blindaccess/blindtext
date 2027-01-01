@@ -8,7 +8,7 @@ mod virtual_keyboards;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod linux {
-    use super::virtual_keyboards::{file_path, make, wait_node};
+    use super::virtual_keyboards::{device_folder, make, wait_node};
     use ffi_linux::{DeviceInput, Errno, SignalsTermination, WaitEpoll};
     use std::error::Error;
     use std::io::{self, BufRead, BufReader, Write};
@@ -36,7 +36,7 @@ mod linux {
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
         );
         let keyboard = make(&object_name, &(1..=31).collect::<Vec<_>>())?;
-        let item_index = wait_node(&file_path(&keyboard))?;
+        let item_index = wait_node(&device_folder(&keyboard))?;
         for event_signal in ["HUP", "INT", "QUIT", "TERM", "KILL"] {
             inspect_state(item_index, keyboard.sysname(), &object_name, event_signal)?;
         }
@@ -55,10 +55,10 @@ mod linux {
         {
             return Err(io::Error::other("identidad virtual inválida").into());
         }
-        let file_path = Path::new("/sys/devices/virtual/input").join(sysname);
+        let device_folder = Path::new("/sys/devices/virtual/input").join(sysname);
         let event = format!("/sys/class/input/event{item_index}/device");
-        if std::fs::canonicalize(event)? != file_path
-            || std::fs::read_to_string(file_path.join("name"))?.trim_end() != object_name
+        if std::fs::canonicalize(event)? != device_folder
+            || std::fs::read_to_string(device_folder.join("name"))?.trim_end() != object_name
         {
             return Err(io::Error::other("dispositivo ajeno a la sonda").into());
         }
@@ -87,9 +87,7 @@ mod linux {
                 return Err(io::Error::other("plazo de hijo agotado").into());
             }
             let ready_items = wait_period.wait_until_ready(Some(remaining))?;
-            if ready_items.iter().any(|input_event| input_event.token == 1)
-                && signals.receive()?.is_some()
-            {
+            if ready_items.iter().any(|ready| ready.token == 1) && signals.receive()?.is_some() {
                 return Ok(());
             }
         }

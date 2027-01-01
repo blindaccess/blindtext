@@ -36,9 +36,7 @@ fn header_validates(bytes: &[u8], frequency: u32, channels: u8) -> bool {
     if frequency == 0 || frequency > i32::MAX as u32 || bytes.len() > SIZE_MAXIMUM_POD {
         return false;
     }
-    let Some(size_body) =
-        read_u32(bytes, 0).and_then(|input_value| usize::try_from(input_value).ok())
-    else {
+    let Some(size_body) = read_u32(bytes, 0).and_then(|size| usize::try_from(size).ok()) else {
         return false;
     };
     let Some(size_total) = SIZE_POD.checked_add(size_body) else {
@@ -246,8 +244,7 @@ fn read_u32(bytes: &[u8], start: usize) -> Option<u32> {
     ))
 }
 
-pub(super) fn line_up(input_value: usize) -> Option<usize> {
-    input_value
-        .checked_add(ALIGNMENT_POD - 1)
+pub(super) fn line_up(size: usize) -> Option<usize> {
+    size.checked_add(ALIGNMENT_POD - 1)
         .map(|rounded| rounded & !(ALIGNMENT_POD - 1))
 }

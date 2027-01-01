@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""seguimiento con wireplumber real; sólo modifica el servidor privado del ensayo."""
+"""Following with a real wireplumber. It only changes the private server of the test."""
 
 import json
 import os
@@ -38,7 +38,7 @@ class Trial:
 
     def remaining(self, greatest: float = 3) -> float:
         input_value = min(greatest, self.upper_bound - time.monotonic())
-        require(input_value > 0, "venció el plazo global de seguimiento")
+        require(input_value > 0, "the global time limit of the tracking ran out")
         return input_value
 
     def reader_command(self, call_arguments: list[str]) -> bytes:
@@ -46,26 +46,26 @@ class Trial:
             call_arguments, capture_output=True, timeout=self.remaining(), check=False
         )
         require(
-            p.returncode == 0, f"falló {call_arguments[0]}: {p.stderr.decode(errors='replace')}"
+            p.returncode == 0, f"{call_arguments[0]} failed: {p.stderr.decode(errors='replace')}"
         )
-        require(len(p.stdout) <= 4 * 1024 * 1024, "respuesta excesiva")
+        require(len(p.stdout) <= 4 * 1024 * 1024, "the answer is too large")
         return p.stdout
 
     def objects(self) -> list[Any]:
         data = json.loads(self.reader_command(["pw-dump"]))
-        require(isinstance(data, list), "grafo inválido")
+        require(isinstance(data, list), "invalid graph")
         return data
 
     def wait_until_ready(self, search_query: Callable[[], Found], seconds: int = 6) -> Found:
         upper_bound = time.monotonic() + self.remaining(seconds)
         while time.monotonic() < upper_bound:
             for p in self.processes:
-                require(p.poll() is None, f"proceso de ensayo terminó: {p.args}")
+                require(p.poll() is None, f"a process of the test ended: {p.args}")
             outcome = search_query()
             if outcome:
                 return outcome
             time.sleep(min(0.05, self.remaining(0.05)))
-        raise RuntimeError("sin progreso dentro del plazo de seguimiento")
+        raise RuntimeError("no progress within the time limit of the tracking")
 
     def fire(
         self, call_arguments: list[str], object_name: str, stdin: int | None = None
@@ -89,7 +89,7 @@ class Trial:
             if o.get("type") == "PipeWire:Interface:Node"
             and self.props(o).get("node.name") == object_name
         ]
-        require(len(located_state) <= 1, "nombre de nodo ambiguo")
+        require(len(located_state) <= 1, "the name of the node is ambiguous")
         return located_state[0] if located_state else None
 
     def configured_default(self, object_name: str) -> bool:
@@ -114,7 +114,7 @@ class Trial:
         self.reader_command(["wpctl", "set-default", str(node["id"])])
         self.wait_until_ready(lambda: self.configured_default(self.props(node)["node.name"]))
 
-    # Graba un sumidero; si lo sacan, la captura no pasa a otro, que tendría la misma voz.
+    # Records a sink. If it goes away, the capture stays: another sink would have the same voice.
     def capture_record(self, node: dict[str, Any], object_name: str) -> dict[str, Any]:
         serial = str(self.props(node)["object.serial"])
         file_item = self.destination / (object_name + ".f32")
@@ -167,10 +167,10 @@ class Trial:
 
     def read_pcm(self, capture: dict[str, Any], final: bool = False) -> bytes:
         extent = capture["archivo"].stat().st_size
-        require(extent <= MAX_BYTES, "captura pcm excesiva")
+        require(extent <= MAX_BYTES, "the pcm capture is too large")
         with capture["archivo"].open("rb") as file_item:
             data = file_item.read(MAX_BYTES + 1)
-        require(len(data) <= MAX_BYTES, "captura pcm excesiva")
+        require(len(data) <= MAX_BYTES, "the pcm capture is too large")
         if not final:
             data = data[: len(data) // 8 * 8]
         return data
@@ -183,10 +183,10 @@ class Trial:
 
     def get_line(self) -> str:
         while b"\n" not in self.pending:
-            require(len(self.pending) <= 4096, "línea rust excesiva")
-            require(self.selector.select(self.remaining(12)), "venció espera de rust")
+            require(len(self.pending) <= 4096, "a line of rust is too long")
+            require(self.selector.select(self.remaining(12)), "the wait for rust ran out")
             block_segment = os.read(self.child.stdout.fileno(), 4096)
-            require(block_segment, "rust terminó sin completar protocolo")
+            require(block_segment, "rust ended without completing the protocol")
             self.pending.extend(block_segment)
         text_line, _, remainder = self.pending.partition(b"\n")
         self.pending = bytearray(remainder)
@@ -209,7 +209,7 @@ class Trial:
             and int(match_result[1]) == number
             and int(match_result[2]) >= 4
             and int(match_result[3]) >= int(match_result[2]),
-            "confirmación de fase inválida",
+            "invalid confirmation of the phase",
         )
 
     def graph_destination(self, object_name: str, stage: str) -> dict[str, Any] | bool:
@@ -224,17 +224,18 @@ class Trial:
         }
         client = clients.get(props.get("client.id"), {})
         require(
-            int(client.get("pipewire.sec.pid", -1)) == self.child.pid, "pid del stream no coincide"
+            int(client.get("pipewire.sec.pid", -1)) == self.child.pid,
+            "the pid of the stream is another",
         )
-        require(props.get("node.autoconnect") is True, "autoconnect ausente")
+        require(props.get("node.autoconnect") is True, "autoconnect is missing")
         require(
             not props.get("target.object") and not props.get("node.dont-reconnect"),
-            "stream fijado a destino",
+            "the stream is pinned to a destination",
         )
         serial = props["object.serial"]
         if self.serial is None:
             self.serial = serial
-        require(self.serial == serial, "el stream cambió de identidad")
+        require(self.serial == serial, "the stream changed its identity")
         links = [
             o
             for o in data
@@ -254,7 +255,7 @@ class Trial:
             "pid": self.child.pid,
         }
 
-    # Crea un sumidero nulo con ese nombre y espera que aparezca.
+    # Creates a null sink with that name and waits for it to appear.
     def create_sink(self, name: str) -> dict[str, Any]:
         described = (
             f"{{ factory.name=support.null-audio-sink node.name={name} media.class=Audio/Sink "
@@ -263,7 +264,7 @@ class Trial:
         self.reader_command(["pw-cli", "create-node", "adapter", described])
         return self.wait_until_ready(lambda: self.node(name))
 
-    # Lanza la salida del lector y espera que esté lista.
+    # Starts the output of the reader and waits until it is ready.
     def start_output(self) -> None:
         log = (self.destination / "rust.stderr").open("xb")
         self.files.append(log)
@@ -275,27 +276,29 @@ class Trial:
         self.selector.register(self.child.stdout, selectors.EVENT_READ)
         require(
             self.get_line() == f"preparada pid {self.child.pid}",
-            "pid o protocolo inicial incorrecto",
+            "wrong pid or first protocol",
         )
 
-    # La voz de esa fase va a ese sumidero, y se graba ahí.
+    # The voice of that phase goes to that sink, and is recorded there.
     def follow(self, name: str, phase: int, capture: dict[str, Any]) -> dict[str, Any]:
         stage = self.wait_until_ready(lambda: self.graph_destination(name, f"fase{phase}"))
         self.confirm_phase(phase)
         self.wait_until_ready(lambda: self.pcm_phase(capture, phase) >= 512)
         return stage
 
-    # El sumidero que no se eligió no recibe nada. Uno sin enlaces puede no entregar muestras, y
-    # entonces la prueba es que la voz sigue enlazada solo al otro.
+    # The sink that was not chosen gets nothing. One without links may give no samples, and then
+    # the proof is that the voice is still linked only to the other one.
     def check_silent(self, capture: dict[str, Any], chosen: str) -> str:
         samples = self.read_pcm(capture)
-        require(not any(samples), "el sumidero no elegido recibió señal")
+        require(not any(samples), "the sink that was not chosen got signal")
         if len(samples) >= 512 * 8:
-            return "ceros grabados"
-        require(self.graph_destination(chosen, "silencio"), "la voz no sigue solo en el elegido")
-        return "sin enlaces, y sin muestras"
+            return "recorded zeros"
+        require(
+            self.graph_destination(chosen, "silencio"), "the voice is not only in the chosen one"
+        )
+        return "no links, and no samples"
 
-    # Termina una grabación y da lo que se oyó en ella de esa fase.
+    # Ends a recording and gives what was heard of that phase in it.
     def finish_capture(self, capture: dict[str, Any], phase: int) -> int:
         self.halt(capture["proceso"])
         return self.pcm_phase(capture, phase, final=True)
@@ -310,21 +313,21 @@ class Trial:
                 and self.props(o).get("media.class") == "Audio/Sink"
                 for o in without_output
             ),
-            "quedó una salida en el ensayo de ausencia",
+            "an output was left in the test of absence",
         )
         self.destination.joinpath("sin-salidas-grafo.json").write_text(json.dumps(without_output))
 
-    # Cierra la salida y comprueba lo que dice al irse.
+    # Closes the output and checks what it says when it goes.
     def close_output(self) -> None:
         close_out = self.order("cerrar")
         require(
             re.fullmatch(
                 r"cerrada callbacks \d+ rust \d+ positivo [01] callbacks_completos 2", close_out
             ),
-            "cierre incompleto",
+            "incomplete close",
         )
         self.child.wait(timeout=self.remaining())
-        require(self.child.returncode == 0, "rust no cerró correctamente")
+        require(self.child.returncode == 0, "rust did not close well")
         self.processes.remove(self.child)
 
     def execute(self) -> None:
@@ -376,8 +379,8 @@ class Trial:
             )
         )
         print(
-            "seguimiento comprobado: default a, default b, retiro b y retorno a, ausencia y "
-            "salida nueva; mismo stream",
+            "tracking checked: default a, default b, b removed and back to a, absence and "
+            "new output; same stream",
             flush=True,
         )
 
@@ -394,25 +397,25 @@ class Trial:
 
 
 def main() -> None:
-    require(len(sys.argv) == 3, "uso: pipewire-tracking-tests.py binario destino")
+    require(len(sys.argv) == 3, "usage: pipewire-tracking-tests.py PROGRAM DESTINATION")
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     require(
         runtime.is_absolute()
         and runtime.name == "runtime"
         and runtime.parent.name.startswith("blindtext-sesion-audio."),
-        "runtime no privado",
+        "the runtime is not private",
     )
-    require(bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")), "bus no privado")
+    require(bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")), "the bus is not private")
     destination = Path(sys.argv[2])
     require(
         destination.is_absolute() and not destination.exists(),
-        "el destino de evidencia debe estar libre y ser absoluto",
+        "the destination of the evidence has to be free and absolute",
     )
     destination.mkdir(mode=0o700)
     trial = Trial(sys.argv[1], destination)
 
     def event_signal(number: int, _frame: FrameType | None) -> Never:
-        raise RuntimeError(f"ensayo interrumpido por señal {number}")
+        raise RuntimeError(f"test interrupted by signal {number}")
 
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, event_signal)

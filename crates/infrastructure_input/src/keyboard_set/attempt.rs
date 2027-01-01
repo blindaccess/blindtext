@@ -258,7 +258,7 @@ mod tests {
             microseconds,
             value_type: 1,
             source_code: code,
-            input_value: value,
+            value,
         }
     }
 

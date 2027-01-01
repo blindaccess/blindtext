@@ -331,9 +331,9 @@ mod linux {
             let mut without_input = trace_correct();
             without_input[1137..1233].fill(0.03125);
             assert!(analyze_trace(&without_input, 1024).is_err());
-            for input_value in [0.0625, f32::NAN, f32::INFINITY] {
+            for sample in [0.0625, f32::NAN, f32::INFINITY] {
                 let mut corrupt = trace_correct();
-                corrupt[1500] = input_value;
+                corrupt[1500] = sample;
                 assert!(analyze_trace(&corrupt, 1024).is_err());
             }
         }

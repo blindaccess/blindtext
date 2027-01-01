@@ -136,9 +136,10 @@ mod test_suite {
 
     #[test]
     fn the_chosen_thread_gets_the_slice_and_keeps_its_policy() {
-        let found = |_| {
+        // the caller, which is the thread zero, has other attributes
+        let found = |thread| {
             Ok(AttributesScheduling {
-                sched_policy: 3,
+                sched_policy: if thread == 41 { 3 } else { 0 },
                 sched_nice: -5,
                 sched_priority: 7,
                 sched_flags: RESET_ON_FORK | 2,
@@ -157,5 +158,13 @@ mod test_suite {
         });
         assert_eq!(outcome, Ok(()));
         assert_eq!(writes, [(41, (SIZE, 200_000, RESET_ON_FORK), (3, -5, 7))]);
+        // without knowing what the thread has, nothing is written
+        let gone = request_through(
+            41,
+            Duration::from_micros(200),
+            |_| Err(Errno::SRCH),
+            |_, _| panic!("something was written"),
+        );
+        assert_eq!(gone, Err(Errno::SRCH));
     }
 }

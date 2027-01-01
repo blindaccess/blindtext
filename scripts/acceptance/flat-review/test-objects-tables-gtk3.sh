@@ -43,13 +43,13 @@ inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
 buttons = {}
 for label in ("Dos", "Tres"):
     button = Gtk.Button(label=label)
-    button.connect("clicked", lambda _b, name=label: record(f"clic {name}"))
+    button.connect("clicked", lambda _b, name=label: record(f"click {name}"))
     inner.add(button)
     buttons[label] = button
 frame.add(inner)
 wrapper = Gtk.Box()
 last = Gtk.Button(label="Cuatro")
-last.connect("clicked", lambda _b: record("clic Cuatro"))
+last.connect("clicked", lambda _b: record("click Cuatro"))
 wrapper.add(last)
 store = Gtk.ListStore(str, str)
 if os.environ["OBJECTS_SCENARIO"] == "dynamic":
@@ -150,14 +150,16 @@ timeout -k 15s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile
     >"$output/objects.log" 2>&1
 # a reader that fails while it closes has said the same
 grep -Fxq 0 "$output/objects.estado"
-python3 - "$output" "$scenario" <<'PY'
+python3 - "$output" "$scenario" "$code/scripts/acceptance/lib" <<'PY'
 from pathlib import Path
 import re
 import sys
 
 output, scenario = Path(sys.argv[1]), sys.argv[2]
+sys.path.insert(0, sys.argv[3])
+from heard import Session, expect_each
+
 screen = (output / "objects.screen").read_text()
-spoken = [line.partition("\t")[2] for line in (output / "objects.speech").read_text().splitlines()]
 if scenario == "rows":
     expected = [
         "Navegación de tablas activada.",
@@ -195,8 +197,8 @@ elif scenario == "tables":
         "Navegación de tablas desactivada.",
     ]
 else:
-    clicks = [line for line in screen.splitlines() if "clic" in line]
-    assert clicks == ["clic Cuatro"], screen
+    clicks = [line for line in screen.splitlines() if "click" in line]
+    assert clicks == ["click Cuatro"], screen
     expected = [
         "Dos, botón",
         "Tres, botón",
@@ -208,10 +210,14 @@ else:
         "Grupo, panel",
         "relleno",
     ]
-tail = spoken[1:]
 # a cell or a button that nobody expected counts too
 is_place = re.compile(r"[^,.]+, (?:celda|botón)").fullmatch
-heard = [line for line in tail if line in expected or is_place(line)]
-assert heard == expected, spoken
+session = Session.load(output / "objects.speech", output / "objects")
+steps = [step.text for step in session.steps if step.text != "texto-ventana"]
+# only the objects answer to the first key
+if scenario != "objects":
+    steps.remove("take-focus")
+answers = dict(zip(steps, expected, strict=True))
+expect_each(session, answers, lambda text: text in expected or is_place(text))
 print("\n".join(expected))
 PY

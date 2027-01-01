@@ -64,10 +64,10 @@ impl SpeechRestore {
                 ..
             } => {
                 // SAFETY: exclusive owner and live library; it is copied before another C call.
-                let current_item = unsafe { (api.speech_current)() };
+                let current = unsafe { (api.speech_current)() };
                 // SAFETY: the backend guarantees a valid or null espeak_VOICE.
-                let current_item = unsafe { copy_identity(current_item)? };
-                compare_identity(&current_item, object_name, identifier)
+                let current = unsafe { copy_identity(current)? };
+                compare_identity(&current, object_name, identifier)
             }
         }
     }
@@ -188,30 +188,30 @@ unsafe fn copy_text(
     if pointer.is_null() {
         return Err(ErrorIdentitySpeechEspeak::NullValue);
     }
-    let mut spoken_text = TextIdentity {
+    let mut text = TextIdentity {
         bytes: [0; 40],
         sequence_length: 0,
     };
-    for item_index in 0..spoken_text.bytes.len() {
+    for item_index in 0..text.bytes.len() {
         // SAFETY: the caller guarantees valid reading up to NUL or the 40-byte limit. The limit
         // does not guarantee valid memory against a hostile ABI.
         let byte = unsafe { *pointer.cast::<u8>().add(item_index) };
         if byte == 0 {
-            spoken_text.sequence_length = item_index;
-            return Ok(spoken_text);
+            text.sequence_length = item_index;
+            return Ok(text);
         }
-        spoken_text.bytes[item_index] = byte;
+        text.bytes[item_index] = byte;
     }
     Err(ErrorIdentitySpeechEspeak::WithoutTermination)
 }
 
 fn compare_identity(
-    current_item: &Identity,
+    current: &Identity,
     object_name: &str,
     identifier: &str,
 ) -> Result<(), ErrorIdentitySpeechEspeak> {
-    if current_item.object_name.view() == object_name.as_bytes()
-        && current_item.identifier.view() == identifier.as_bytes()
+    if current.object_name.view() == object_name.as_bytes()
+        && current.identifier.view() == identifier.as_bytes()
     {
         Ok(())
     } else {

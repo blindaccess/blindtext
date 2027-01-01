@@ -115,7 +115,7 @@ pub const fn carries_amount_of_children(role: Role) -> bool {
 
 /// Says whether a focus repeats the last announcement.
 ///
-/// `previous` is the last announcement as (window, object) and `current_item` is the new focus as
+/// `previous` is the last announcement as (window, object) and `new_focus` is the new focus as
 /// (window, object, `is_window`). It repeats when:
 ///
 /// - the new object is the same one in the same window: focus left and came back in one movement
@@ -128,17 +128,17 @@ pub const fn carries_amount_of_children(role: Role) -> bool {
 #[must_use]
 pub const fn repeats_focus(
     previous: Option<(ObjectId, ObjectId)>,
-    current_item: (ObjectId, ObjectId, bool),
+    new_focus: (ObjectId, ObjectId, bool),
 ) -> bool {
     match previous {
         Some((pane, accessible_object)) => {
-            if current_item.2 {
+            if new_focus.2 {
                 // The new object is a window: it repeats if it is the window of the last
                 // announcement
-                pane.number() == current_item.0.number()
+                pane.number() == new_focus.0.number()
             } else {
-                pane.number() == current_item.0.number()
-                    && accessible_object.number() == current_item.1.number()
+                pane.number() == new_focus.0.number()
+                    && accessible_object.number() == new_focus.1.number()
             }
         }
         None => false,
@@ -188,7 +188,7 @@ pub fn ancestors_new<'a>(preceding: &[ObjectId], current_items: &'a [ObjectId]) 
     let common = preceding
         .iter()
         .zip(&current_items[start..])
-        .take_while(|(previous, current_item)| previous == current_item)
+        .take_while(|(previous, current)| previous == current)
         .count();
     &current_items[start + common..]
 }
@@ -296,8 +296,8 @@ mod test_suite {
     };
     use crate::{ObjectId, Role, State, StateSet};
 
-    fn id(input_value: u32) -> ObjectId {
-        ObjectId::new(input_value).unwrap()
+    fn id(number: u32) -> ObjectId {
+        ObjectId::new(number).unwrap()
     }
 
     #[test]
@@ -337,12 +337,12 @@ mod test_suite {
 
     #[test]
     fn returns_no_ancestors_without_change_or_focus_parent() {
-        let file_path = [id(1), id(2)];
-        assert_eq!(ancestors_new(&file_path, &file_path), &[]);
+        let ancestors = [id(1), id(2)];
+        assert_eq!(ancestors_new(&ancestors, &ancestors), &[]);
         assert_eq!(ancestors_new(&[], &[]), &[]);
 
         let focus_in_ancestor = [id(1)];
-        assert_eq!(ancestors_new(&file_path, &focus_in_ancestor), &[]);
+        assert_eq!(ancestors_new(&ancestors, &focus_in_ancestor), &[]);
     }
 
     // The list spoke before its window was known, so the next row adds nothing.
@@ -438,17 +438,14 @@ mod test_suite {
     #[test]
     fn reentering_same_window_after_deactivation_is_announced() {
         let pane = ObjectId::new(3).expect("id no nulo");
-        let data_field = ObjectId::new(7).expect("id no nulo");
+        let control = ObjectId::new(7).expect("id no nulo");
         // The user went to another application and came back: the announcement is forgotten and the
         // new focus is not treated as a repeat
         assert!(forgets_announcement(Some(pane), pane, true, false));
         let announcement = None;
-        assert!(!repeats_focus(announcement, (pane, data_field, false)));
+        assert!(!repeats_focus(announcement, (pane, control, false)));
         // And the late focus from the compositor's frame still does not repeat
-        assert!(repeats_focus(
-            Some((pane, data_field)),
-            (pane, data_field, false)
-        ));
+        assert!(repeats_focus(Some((pane, control)), (pane, control, false)));
     }
 
     #[test]

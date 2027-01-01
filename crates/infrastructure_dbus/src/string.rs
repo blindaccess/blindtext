@@ -15,8 +15,8 @@ impl<'a> StringValue<'a> {
 
     /// String built from an owned text, to assemble a message.
     #[must_use]
-    pub fn of_text(spoken_text: &'a str) -> Self {
-        Self::new(spoken_text.as_bytes())
+    pub fn of_text(text: &'a str) -> Self {
+        Self::new(text.as_bytes())
     }
 
     /// The raw bytes, unvalidated. Enough to compare against a known name.
@@ -29,15 +29,14 @@ impl<'a> StringValue<'a> {
     ///
     /// # Errors
     /// [`ErrorCable::Utf8Invalid`] o [`ErrorCable::NulInString`].
-    pub fn spoken_text(self) -> Result<&'a str, ErrorCable> {
-        let spoken_text =
-            core::str::from_utf8(self.bytes).map_err(|error| ErrorCable::Utf8Invalid {
-                valid_until: error.valid_up_to(),
-            })?;
+    pub fn text(self) -> Result<&'a str, ErrorCable> {
+        let text = core::str::from_utf8(self.bytes).map_err(|error| ErrorCable::Utf8Invalid {
+            valid_until: error.valid_up_to(),
+        })?;
         if self.bytes.contains(&0) {
             return Err(ErrorCable::NulInString);
         }
-        Ok(spoken_text)
+        Ok(text)
     }
 }
 
@@ -68,7 +67,7 @@ impl<'a> DirectoryPath<'a> {
 
     /// the path as text.
     #[must_use]
-    pub fn spoken_text(self) -> &'a str {
+    pub fn text(self) -> &'a str {
         // A valid path is pure ASCII, so the default value is never used.
         core::str::from_utf8(self.bytes).unwrap_or_default()
     }
@@ -98,10 +97,7 @@ mod test_suite {
 
     #[test]
     fn valid_text() {
-        assert_eq!(
-            StringValue::new("ñandú".as_bytes()).spoken_text(),
-            Ok("ñandú")
-        );
+        assert_eq!(StringValue::new("ñandú".as_bytes()).text(), Ok("ñandú"));
     }
 
     #[test]
@@ -113,7 +109,7 @@ mod test_suite {
             &[b'a', 0xe2, 0x82],       // cortada
         ] {
             assert!(matches!(
-                StringValue::new(invalid_value).spoken_text(),
+                StringValue::new(invalid_value).text(),
                 Err(ErrorCable::Utf8Invalid { .. })
             ));
         }
@@ -123,7 +119,7 @@ mod test_suite {
     fn noncharacters_are_allowed() {
         let no_character = "\u{fdd0}\u{fffe}\u{10ffff}";
         assert_eq!(
-            StringValue::new(no_character.as_bytes()).spoken_text(),
+            StringValue::new(no_character.as_bytes()).text(),
             Ok(no_character)
         );
     }
@@ -132,36 +128,31 @@ mod test_suite {
     fn embedded_nul_is_detected_when_text_is_requested() {
         let string = StringValue::new(b"a\0b");
         assert_eq!(string.bytes(), b"a\0b");
-        assert_eq!(string.spoken_text(), Err(ErrorCable::NulInString));
+        assert_eq!(string.text(), Err(ErrorCable::NulInString));
     }
 
     #[test]
     fn valid_paths() {
-        for file_path in [
+        for path in [
             "/",
             "/a",
             "/org/a11y/atspi/accessible/root",
             "/A_b/0",
             "/org/a11y/atspi/null",
         ] {
-            assert_eq!(
-                DirectoryPath::new(file_path.as_bytes())
-                    .unwrap()
-                    .spoken_text(),
-                file_path
-            );
+            assert_eq!(DirectoryPath::new(path.as_bytes()).unwrap().text(), path);
         }
     }
 
     #[test]
     fn invalid_paths() {
-        for file_path in [
+        for path in [
             "", "a", "a/b", "//", "/a/", "/a//b", "/a-b", "/ñ", "/a b", "/a.b",
         ] {
             assert_eq!(
-                DirectoryPath::new(file_path.as_bytes()),
+                DirectoryPath::new(path.as_bytes()),
                 Err(ErrorCable::PathInvalidates),
-                "{file_path}"
+                "{path}"
             );
         }
     }
@@ -169,14 +160,14 @@ mod test_suite {
     proptest! {
         #[test]
         fn never_breaks_with_bytes_to_the_random(bytes in prop::collection::vec(any::<u8>(), 0..64)) {
-            let _ = StringValue::new(&bytes).spoken_text();
+            let _ = StringValue::new(&bytes).text();
             let _ = DirectoryPath::new(&bytes);
         }
 
         #[test]
         fn matches_with_the_validation_standard(bytes in prop::collection::vec(any::<u8>(), 0..64)) {
             let anticipated = String::from_utf8(bytes.clone()).is_ok() && !bytes.contains(&0);
-            prop_assert_eq!(StringValue::new(&bytes).spoken_text().is_ok(), anticipated);
+            prop_assert_eq!(StringValue::new(&bytes).text().is_ok(), anticipated);
         }
     }
 }

@@ -39,6 +39,21 @@ fn a_zip_with_a_short_list_is_damaged() {
     }
 }
 
+// A file with the name that the folder of a zip would have is told, and the voice comes when it goes.
+#[test]
+fn a_file_in_the_place_of_a_voice_is_told() {
+    let folder = tempfile::tempdir().unwrap();
+    write(folder.path(), "es/language.info", SPANISH);
+    write(folder.path(), "Ana.zip", zip(&[("voice.info", MATEO)]));
+    write(folder.path(), "Ana", "notes");
+    let look = || look_for_voices(&[folder.path().to_owned()], None);
+    assert_eq!(told(&look()), [("Ana", Some(&Lack::Place))]);
+    let note = folder.path().join("Ana");
+    assert_eq!(fs::read_to_string(&note).unwrap(), "notes");
+    fs::rename(&note, folder.path().join("notes")).unwrap();
+    assert_eq!(told(&look()), [("Mateo", None)]);
+}
+
 // Two parts speak with only one voice, so several people are taken from the whole model, or told apart.
 #[test]
 fn several_speakers_are_taken_from_the_whole_model() {

@@ -58,8 +58,8 @@ impl FactorSpeedPiper {
     }
 }
 
-fn positive_finite(input_value: f32) -> bool {
-    input_value > 0.0 && input_value.is_finite()
+fn positive_finite(number: f32) -> bool {
+    number > 0.0 && number.is_finite()
 }
 
 /// Reusable caller memory for the three input tensors.

@@ -41,8 +41,8 @@ fn control_check(character: char) -> bool {
 }
 
 /// Discards texts that cannot contain an emoji or protected group.
-pub(super) fn can_require_groups(spoken_text: &str) -> bool {
-    spoken_text.chars().any(is_candidate_emoji)
+pub(super) fn can_require_groups(text: &str) -> bool {
+    text.chars().any(is_candidate_emoji)
 }
 
 /// `true` if the character can be part of an emoji group or a protected span, that is, if the full
@@ -59,22 +59,22 @@ pub(super) fn is_candidate_emoji(character: char) -> bool {
 /// An ordinary span, or a sequence that must be considered complete.
 #[derive(Clone, Copy)]
 pub(super) struct ObjectGroup<'a> {
-    pub spoken_text: &'a str,
+    pub text: &'a str,
     pub object_name: Option<&'static str>,
     pub protected: bool,
 }
 
 /// Keeps UTF-8 indices and incremental state, without copying or accumulating graphemes.
 pub(super) struct Groups<'a> {
-    spoken_text: &'a str,
+    text: &'a str,
     leftovers_state: Peekable<GraphemeIndices<'a>>,
 }
 
 impl<'a> Groups<'a> {
-    pub fn new(spoken_text: &'a str) -> Self {
+    pub fn new(text: &'a str) -> Self {
         Self {
-            spoken_text,
-            leftovers_state: spoken_text.grapheme_indices(true).peekable(),
+            text,
+            leftovers_state: text.grapheme_indices(true).peekable(),
         }
     }
 }
@@ -144,21 +144,20 @@ impl<'a> Iterator for Groups<'a> {
             edge.add_to_end(following);
             combined = true;
         }
-        let spoken_text = &self.spoken_text[startup_state..end_point];
-        let object_name = name_emoji(spoken_text);
+        let text = &self.text[startup_state..end_point];
+        let object_name = name_emoji(text);
         Some(ObjectGroup {
-            spoken_text,
+            text,
             object_name,
             protected: object_name.is_none()
-                && (combined || edge.protected || contains_component_emoji(spoken_text)),
+                && (combined || edge.protected || contains_component_emoji(text)),
         })
     }
 }
 
 /// Keeps unknown sequences with components present in emoji-test.
-fn contains_component_emoji(spoken_text: &str) -> bool {
-    spoken_text
-        .chars()
+fn contains_component_emoji(text: &str) -> bool {
+    text.chars()
         .any(|character| belongs(character, component_parts::CANDIDATES_EMOJI))
 }
 
@@ -175,15 +174,11 @@ mod test_suite {
         for first_element in classes {
             for second_item in classes {
                 for third in classes {
-                    let spoken_text: String =
-                        [first_element, second_item, third].into_iter().collect();
-                    let relevant = Groups::new(&spoken_text).any(|object_group| {
+                    let text: String = [first_element, second_item, third].into_iter().collect();
+                    let relevant = Groups::new(&text).any(|object_group| {
                         object_group.object_name.is_some() || object_group.protected
                     });
-                    assert!(
-                        !relevant || can_require_groups(&spoken_text),
-                        "{spoken_text:?}"
-                    );
+                    assert!(!relevant || can_require_groups(&text), "{text:?}");
                 }
             }
         }
@@ -191,22 +186,22 @@ mod test_suite {
 
     #[test]
     fn filter_discards_precomposed_text_and_preserves_boundary_classes() {
-        for spoken_text in ["", "abc123", "canción", "año 123"] {
-            assert!(!can_require_groups(spoken_text), "{spoken_text:?}");
+        for text in ["", "abc123", "canción", "año 123"] {
+            assert!(!can_require_groups(text), "{text:?}");
         }
-        for spoken_text in ["e\u{301}", "a\u{903}", "\u{600}a", "a\u{fe0e}", "😀"] {
-            assert!(can_require_groups(spoken_text), "{spoken_text:?}");
+        for text in ["e\u{301}", "a\u{903}", "\u{600}a", "a\u{fe0e}", "😀"] {
+            assert!(can_require_groups(text), "{text:?}");
         }
     }
 
     #[test]
     fn extensions_preserve_prefix_and_union() {
         let groups: Vec<_> = Groups::new("\u{600}\u{301}😀🚀")
-            .map(|object_group| object_group.spoken_text)
+            .map(|object_group| object_group.text)
             .collect();
         assert_eq!(groups, ["\u{600}\u{301}😀", "🚀"]);
         let groups: Vec<_> = Groups::new("😀‍\u{301}🇦🇷🚀")
-            .map(|object_group| object_group.spoken_text)
+            .map(|object_group| object_group.text)
             .collect();
         assert_eq!(groups, ["😀‍\u{301}🇦🇷", "🚀"]);
     }
@@ -214,11 +209,11 @@ mod test_suite {
     #[test]
     fn controls_prevent_joins_on_both_sides() {
         let groups: Vec<_> = Groups::new("\u{600}\u{301}\u{7}😀")
-            .map(|object_group| object_group.spoken_text)
+            .map(|object_group| object_group.text)
             .collect();
         assert_eq!(groups, ["\u{600}\u{301}", "\u{7}", "😀"]);
         let groups: Vec<_> = Groups::new("😀‍\u{7}🇦🇷")
-            .map(|object_group| object_group.spoken_text)
+            .map(|object_group| object_group.text)
             .collect();
         assert_eq!(groups, ["😀‍", "\u{7}", "🇦🇷"]);
     }

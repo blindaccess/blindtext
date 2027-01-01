@@ -36,18 +36,18 @@ impl FormatProvider {
         }
     }
 
-    fn audio_channel(self, input_value: &str) -> Option<u8> {
+    fn audio_channel(self, value: &str) -> Option<u8> {
         match self {
-            Self::Atspi => input_value.trim().parse().ok(),
+            Self::Atspi => value.trim().parse().ok(),
             Self::Gtk => {
-                let audio_channel: u16 = input_value.trim().parse().ok()?;
+                let audio_channel: u16 = value.trim().parse().ok()?;
                 u8::try_from((u32::from(audio_channel) + 128) / 257).ok()
             }
         }
     }
 
-    fn displacement_vertical(self, input_value: &str) -> Option<f64> {
-        let metric = f64::from(input_value.parse::<i32>().ok()?);
+    fn displacement_vertical(self, value: &str) -> Option<f64> {
+        let metric = f64::from(value.parse::<i32>().ok()?);
         Some(match self {
             Self::Atspi => metric,
             Self::Gtk => metric / UNITS_PANGO_PER_PIXEL,
@@ -177,7 +177,7 @@ pub(super) fn read_position(correspondence: &MessageText<'_>) -> Option<i32> {
     let Amount::Alternative(item_position) = input_values.next()?.ok()? else {
         return None;
     };
-    let Amount::I32(item_position) = item_position.input_value().ok()? else {
+    let Amount::I32(item_position) = item_position.value().ok()? else {
         return None;
     };
     (item_position >= 0 && input_values.next().is_none()).then_some(item_position)
@@ -194,16 +194,15 @@ fn read_format(
         if item_index == MAXIMUM_ATTRIBUTES {
             return None;
         }
-        let (Amount::StringValue(keycode), Amount::StringValue(input_value)) = input_entry.ok()?
-        else {
+        let (Amount::StringValue(keycode), Amount::StringValue(value)) = input_entry.ok()? else {
             return None;
         };
-        let keycode = keycode.spoken_text().ok()?;
-        let input_value = input_value.spoken_text().ok()?.trim();
+        let keycode = keycode.text().ok()?;
+        let value = value.text().ok()?.trim();
         if keycode == "language" {
-            value_format.language = CharacterLanguage::of_label(input_value);
+            value_format.language = CharacterLanguage::of_label(value);
         } else {
-            save_attribute(&mut value_format, keycode, input_value, provider).ok()?;
+            save_attribute(&mut value_format, keycode, value, provider).ok()?;
         }
     }
     Some(SegmentFormat {
@@ -258,42 +257,37 @@ fn range_of_format(startup_state: i32, end_point: i32, item_position: i32) -> Op
 fn save_attribute(
     value_format: &mut CharacterFormat,
     keycode: &str,
-    input_value: &str,
+    value: &str,
     provider: FormatProvider,
 ) -> std::fmt::Result {
     match keycode {
-        "family-name" => save_family(&mut value_format.typography, input_value)?,
+        "family-name" => save_family(&mut value_format.typography, value)?,
         "size" | "scale" | "rise" => {
-            save_measurement_typographic(
-                &mut value_format.typography,
-                keycode,
-                input_value,
-                provider,
-            );
+            save_measurement_typographic(&mut value_format.typography, keycode, value, provider);
         }
-        "weight" => value_format.typography.weight = read_weight(input_value),
-        "style" => value_format.typography.style = read_style(input_value),
-        "underline" => value_format.decoration.underline = read_underline(input_value),
+        "weight" => value_format.typography.weight = read_weight(value),
+        "style" => value_format.typography.style = read_style(value),
+        "underline" => value_format.decoration.underline = read_underline(value),
         "strikethrough" => {
-            value_format.decoration.strike = strike::read_strike(input_value);
+            value_format.decoration.strike = strike::read_strike(value);
         }
-        "bg-color" => value_format.colors.background = read_color(input_value, provider),
-        "fg-color" => value_format.colors.first_flat = read_color(input_value, provider),
-        _ => composition::store_value(value_format, keycode, input_value),
+        "bg-color" => value_format.colors.background = read_color(value, provider),
+        "fg-color" => value_format.colors.first_flat = read_color(value, provider),
+        _ => composition::store_value(value_format, keycode, value),
     }
     Ok(())
 }
 
-fn save_family(typography: &mut CharacterTypography, input_value: &str) -> std::fmt::Result {
-    if input_value.len() <= 128 && !input_value.chars().any(char::is_control) {
+fn save_family(typography: &mut CharacterTypography, value: &str) -> std::fmt::Result {
+    if value.len() <= 128 && !value.chars().any(char::is_control) {
         typography.family.clear();
-        typography.family.write_str(input_value)?;
+        typography.family.write_str(value)?;
     }
     Ok(())
 }
 
-fn read_weight(input_value: &str) -> Option<u16> {
-    input_value
+fn read_weight(value: &str) -> Option<u16> {
+    value
         .parse()
         .ok()
         .filter(|weight| (1..=1_000).contains(weight))
@@ -302,27 +296,26 @@ fn read_weight(input_value: &str) -> Option<u16> {
 fn save_measurement_typographic(
     typography: &mut CharacterTypography,
     keycode: &str,
-    input_value: &str,
+    value: &str,
     provider: FormatProvider,
 ) {
     match keycode {
-        "size" => typography.size_in_points = read_size(input_value),
+        "size" => typography.size_in_points = read_size(value),
         "scale" => {
-            typography.scale_extent = input_value
+            typography.scale_extent = value
                 .parse()
                 .ok()
                 .filter(|scale_extent: &f64| scale_extent.is_finite() && *scale_extent >= 0.0);
         }
         "rise" => {
-            typography.displacement_vertical_in_pixels =
-                provider.displacement_vertical(input_value);
+            typography.displacement_vertical_in_pixels = provider.displacement_vertical(value);
         }
         _ => {}
     }
 }
 
-fn read_color(input_value: &str, provider: FormatProvider) -> Option<CharacterColor> {
-    let mut channels = input_value.split(',');
+fn read_color(value: &str, provider: FormatProvider) -> Option<CharacterColor> {
+    let mut channels = value.split(',');
     let red = provider.audio_channel(channels.next()?)?;
     let green = provider.audio_channel(channels.next()?)?;
     let blue = provider.audio_channel(channels.next()?)?;
@@ -332,18 +325,18 @@ fn read_color(input_value: &str, provider: FormatProvider) -> Option<CharacterCo
     Some(CharacterColor { red, green, blue })
 }
 
-fn read_size(input_value: &str) -> Option<f64> {
-    let points = input_value
+fn read_size(value: &str) -> Option<f64> {
+    let points = value
         .strip_suffix("pt")
-        .unwrap_or(input_value)
+        .unwrap_or(value)
         .trim_end()
         .parse::<f64>()
         .ok()?;
     (points.is_finite() && points > 0.0 && points <= 10_000.0).then_some(points)
 }
 
-fn read_style(input_value: &str) -> Option<FontStyle> {
-    match input_value {
+fn read_style(value: &str) -> Option<FontStyle> {
+    match value {
         "normal" => Some(FontStyle::Normal),
         "italic" => Some(FontStyle::Italic),
         "oblique" => Some(FontStyle::Oblique),
@@ -351,8 +344,8 @@ fn read_style(input_value: &str) -> Option<FontStyle> {
     }
 }
 
-fn read_underline(input_value: &str) -> Option<UnderlineStyle> {
-    match input_value {
+fn read_underline(value: &str) -> Option<UnderlineStyle> {
+    match value {
         "single" => Some(UnderlineStyle::Simple),
         "double" => Some(UnderlineStyle::Double),
         "low" => Some(UnderlineStyle::Low),

@@ -7,11 +7,11 @@ impl TableApplication {
     fn compact(&mut self) -> Result<(), ErrorMirror> {
         let mut new_instance = self.arena.empties_for_compact()?;
         for r in self.slots.iter_mut().filter(|r| r.occupied()) {
-            for spoken_text in r.texts() {
+            for text in r.texts() {
                 // Live content fits by construction; if something failed, the data is left as
                 // unknown.
-                *spoken_text = new_instance
-                    .copy_of(&self.arena, *spoken_text)
+                *text = new_instance
+                    .copy_of(&self.arena, *text)
                     .unwrap_or(TextContent::ABSENT);
             }
         }
@@ -20,10 +20,10 @@ impl TableApplication {
         Ok(())
     }
 
-    fn field_mut(&mut self, slot_index: u32, data_field: Field) -> Option<&mut TextContent> {
+    fn field_mut(&mut self, slot_index: u32, field: Field) -> Option<&mut TextContent> {
         let r = self.slots.get_mut(slot_index as usize)?;
-        Some(match data_field {
-            Field::DirectoryPath => &mut r.file_path,
+        Some(match field {
+            Field::DirectoryPath => &mut r.path,
             Field::Name => &mut r.object_name,
             Field::Description => &mut r.details,
             Field::Attributes => &mut r.attributes,
@@ -39,44 +39,39 @@ impl TableApplication {
     pub(crate) fn place_text(
         &mut self,
         slot_index: u32,
-        data_field: Field,
+        field: Field,
         project_data: &[u8],
         shared_value: &mut Shared,
     ) -> Result<(), ErrorMirror> {
-        self.store((slot_index, data_field), project_data, None, shared_value)
+        self.store((slot_index, field), project_data, None, shared_value)
     }
 
     // Keep a text without evicting its own object nor the protected one.
     pub(super) fn store(
         &mut self,
-        (slot_index, data_field): (u32, Field),
+        (slot_index, field): (u32, Field),
         project_data: &[u8],
         protected: Option<u32>,
         shared_value: &mut Shared,
     ) -> Result<(), ErrorMirror> {
         let kept = [Some(slot_index), protected];
         let previous = *self
-            .field_mut(slot_index, data_field)
+            .field_mut(slot_index, field)
             .ok_or(ErrorMirror::WithoutSpace)?;
-        if let Some(spoken_text) = self.arena.rewrite(previous, project_data) {
-            self.assign(slot_index, data_field, spoken_text);
+        if let Some(text) = self.arena.rewrite(previous, project_data) {
+            self.assign(slot_index, field, text);
             return Ok(());
         }
         if self.arena.in_use().saturating_add(project_data.len()) > self.arena.limit() {
-            self.make_text_room(
-                (slot_index, data_field),
-                project_data.len(),
-                kept,
-                shared_value,
-            )?;
+            self.make_text_room((slot_index, field), project_data.len(), kept, shared_value)?;
         }
-        let spoken_text = self.arena.add_to_end(project_data)?;
+        let text = self.arena.add_to_end(project_data)?;
         // Compaction may have moved the previous text: it is read again.
         let former = self
-            .field_mut(slot_index, data_field)
+            .field_mut(slot_index, field)
             .map_or(TextContent::ABSENT, |t| *t);
         self.arena.release_resource(former);
-        self.assign(slot_index, data_field, spoken_text);
+        self.assign(slot_index, field, text);
         Ok(())
     }
 
@@ -84,13 +79,13 @@ impl TableApplication {
     // for a text that would not fit even alone with what has to stay.
     fn make_text_room(
         &mut self,
-        (slot_index, data_field): (u32, Field),
+        (slot_index, field): (u32, Field),
         length: usize,
         kept: [Option<u32>; 2],
         shared_value: &mut Shared,
     ) -> Result<(), ErrorMirror> {
         let former = *self
-            .field_mut(slot_index, data_field)
+            .field_mut(slot_index, field)
             .ok_or(ErrorMirror::WithoutSpace)?;
         let limit = self.arena.limit().saturating_add(former.length());
         let fits = |living: usize| living.saturating_add(length) <= limit;
@@ -105,7 +100,7 @@ impl TableApplication {
         // the text that is replaced leaves its place too, if it is needed
         if self.arena.living().saturating_add(length) > self.arena.limit() {
             self.arena.release_resource(former);
-            self.assign(slot_index, data_field, TextContent::ABSENT);
+            self.assign(slot_index, field, TextContent::ABSENT);
         }
         self.compact()
     }
@@ -123,9 +118,9 @@ impl TableApplication {
             .sum()
     }
 
-    fn assign(&mut self, slot_index: u32, data_field: Field, spoken_text: TextContent) {
-        if let Some(destination) = self.field_mut(slot_index, data_field) {
-            *destination = spoken_text;
+    fn assign(&mut self, slot_index: u32, field: Field, text: TextContent) {
+        if let Some(destination) = self.field_mut(slot_index, field) {
+            *destination = text;
         }
     }
 }

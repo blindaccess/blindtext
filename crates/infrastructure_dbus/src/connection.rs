@@ -38,7 +38,7 @@ impl ConnectionUnix {
     /// not parse or does not connect is skipped, and the first that opens the socket wins. `upper_bound`
     /// is an absolute instant shared by all attempts, to retry a full queue. The connection may
     /// still be in progress; once the descriptor is ready for writing, it is completed with
-    /// [`confirm_connection`](Self::confirmar_conexion).
+    /// [`confirm_connection`](Self::confirm_connection).
     ///
     /// # Errors
     /// Returns `WithoutAddresses` if the list is empty and, if no address is usable, the error of the
@@ -57,9 +57,9 @@ impl ConnectionUnix {
                 }
             };
             let socket = match &direction_value.transport {
-                TransportUnix::DirectoryPath(file_path) => {
+                TransportUnix::DirectoryPath(socket_path) => {
                     ffi_linux::SocketUnix::establish_connection(
-                        Path::new(OsStr::from_bytes(file_path)),
+                        Path::new(OsStr::from_bytes(socket_path)),
                         upper_bound,
                     )
                 }
@@ -131,11 +131,11 @@ mod test_suite {
     #[test]
     fn connects_escaped_path_and_preserves_guid() -> Result<(), Box<dyn Error>> {
         let folder = tempfile::tempdir()?;
-        let file_path = folder.path().join("a space, 100%.sock");
-        let server = UnixListener::bind(&file_path)?;
+        let socket_path = folder.path().join("a space, 100%.sock");
+        let server = UnixListener::bind(&socket_path)?;
         let direction_value = format!(
             "{},guid=00112233445566778899aabbccddeeff",
-            unix_path_address(&file_path)
+            unix_path_address(&socket_path)
         );
 
         let mut client = ConnectionUnix::establish_connection(&direction_value, deadline())?;

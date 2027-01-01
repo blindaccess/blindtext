@@ -14,6 +14,10 @@ mod armed;
 #[path = "common/private_bus.rs"]
 mod bus;
 
+#[cfg(target_os = "linux")]
+#[path = "../../infrastructure_dbus/tests/common/address.rs"]
+mod address;
+
 #[cfg(not(target_os = "linux"))]
 #[test]
 #[ignore = "requiere linux y dbus-daemon"]
@@ -91,7 +95,7 @@ mod linux {
             ValueEvent::Reference(APP, "/org/a11y/atspi/accessible/root"),
         );
         e.bus = ":1.1";
-        armed::input_event(&e)
+        armed::event_bytes(&e)
     }
 
     /// serves until there is a notice or the deadline expires; gathers the events that arrive.
@@ -190,18 +194,32 @@ mod linux {
         let mut live = open_resource(&address);
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("mute.sock");
-        let _mute = std::os::unix::net::UnixListener::bind(&path).unwrap();
-        *address.lock().unwrap() = format!("unix:path={}", path.display());
+        let mute = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        *address.lock().unwrap() = super::address::unix_path_address(&path);
+        // the bus takes the beginning of the authentication and keeps the connection open
+        let (began, beginning) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = mute.accept().unwrap();
+            let mut first = [0_u8; 6];
+            std::io::Read::read_exact(&mut stream, &mut first).unwrap();
+            let _ = began.send((first, stream));
+        });
         first_bus.terminate_process();
         assert_eq!(until_notice(&mut live, &mut 0), Some(NoticeBus::Lost));
         let limit = Instant::now() + Duration::from_secs(10);
+        let (mut held, mut turns) = (None, 0);
         while live.service_ref().summary_statistics().reconnections_failed == 0 {
             let turn = Instant::now();
             assert!(turn < limit, "it does not try again");
             assert_eq!(live.manage(turn), None);
             assert!(turn.elapsed() < Duration::from_millis(200));
             live.wait_until_ready(turn + Duration::from_millis(20));
+            held = held.or_else(|| beginning.try_recv().ok());
+            turns += u32::from(held.is_some());
         }
+        // the reader went on while the bus had its question and did not answer it
+        assert_eq!(held.expect("nobody connected").0, *b"\0AUTH ");
+        assert!(turns >= 5, "{turns}");
     }
 
     fn assert_attempts_wait_longer(live: &mut Service, lost: Instant) {

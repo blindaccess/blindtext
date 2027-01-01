@@ -12,7 +12,7 @@ pub enum WireFrame {
         sequence_chain: u32,
         device: u32,
         source_code: u16,
-        input_value: u8,
+        value: u8,
         mark_micros: u64,
     },
     Close(u32),
@@ -58,12 +58,12 @@ impl WireFrame {
                 sequence_chain,
                 device,
                 source_code,
-                input_value,
+                value,
                 mark_micros,
             } => {
                 bytes[12..16].copy_from_slice(&device.to_le_bytes());
                 bytes[16..18].copy_from_slice(&source_code.to_le_bytes());
-                bytes[18] = input_value;
+                bytes[18] = value;
                 bytes[20..28].copy_from_slice(&mark_micros.to_le_bytes());
                 (3, sequence_chain)
             }
@@ -121,21 +121,21 @@ fn decode_key(bytes: &[u8; LENGTH]) -> Result<WireFrame, ErrorProtocol> {
     }
     let device = u32::from_le_bytes(extract(bytes, 12));
     let source_code = u16::from_le_bytes(extract(bytes, 16));
-    let input_value = bytes[18];
+    let value = bytes[18];
     if device == 0 {
         return Err(ErrorProtocol::Device);
     }
     if !(1..=767).contains(&source_code) {
         return Err(ErrorProtocol::Code);
     }
-    if input_value > 2 {
+    if value > 2 {
         return Err(ErrorProtocol::Amount);
     }
     Ok(WireFrame::Key {
         sequence_chain,
         device,
         source_code,
-        input_value,
+        value,
         mark_micros: u64::from_le_bytes(extract(bytes, 20)),
     })
 }
@@ -164,7 +164,7 @@ mod test_suite {
             sequence_chain: 0x0403_0201,
             device: 0x0807_0605,
             source_code: 0x0201,
-            input_value: 2,
+            value: 2,
             mark_micros: 0x100f_0e0d_0c0b_0a09,
         };
         let bytes = [
@@ -200,11 +200,11 @@ mod test_suite {
             sequence_chain: 1,
             device: 1,
             source_code: 1,
-            input_value: 0,
+            value: 0,
             mark_micros: 0,
         }
         .serialize()?;
-        for (item_index, input_value, error) in [
+        for (item_index, value, error) in [
             (0, 0, E::Identifier),
             (4, 2, E::Version),
             (5, 1, E::Version),
@@ -220,7 +220,7 @@ mod test_suite {
             (31, 1, E::Reserved),
         ] {
             let mut bytes = base;
-            bytes[item_index] = input_value;
+            bytes[item_index] = value;
             assert_eq!(WireFrame::decode_message(&bytes), Err(error));
         }
         for source_code in [0_u16, 768, 1024, u16::MAX] {
@@ -250,10 +250,10 @@ mod test_suite {
             255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0,
         ];
         for source_code in [1_u16, 767] {
-            for input_value in [0, 1, 2] {
+            for value in [0, 1, 2] {
                 let mut bytes = base;
                 bytes[16..18].copy_from_slice(&source_code.to_le_bytes());
-                bytes[18] = input_value;
+                bytes[18] = value;
                 assert_eq!(WireFrame::decode_message(&bytes)?.serialize()?, bytes);
             }
         }
@@ -262,7 +262,7 @@ mod test_suite {
             sequence_chain: 1,
             device: 1,
             source_code: 768,
-            input_value: 0,
+            value: 0,
             mark_micros: 0,
         };
         assert_eq!(invalidates.serialize(), Err(E::Code));

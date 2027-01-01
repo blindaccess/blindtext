@@ -73,11 +73,11 @@ impl Drop for OutputTest {
     }
 }
 
-fn key_button(source_code: u16, input_value: i32) -> EventInputRaw {
+fn key_button(source_code: u16, value: i32) -> EventInputRaw {
     EventInputRaw {
         value_type: 1,
         source_code,
-        input_value,
+        value,
         ..EventInputRaw::default()
     }
 }
@@ -321,7 +321,7 @@ fn led_rep_metadata_preserves_next_key_and_its_cycle() {
         events.push(EventInputRaw {
             value_type,
             source_code,
-            input_value: 123,
+            value: 123,
             ..EventInputRaw::default()
         });
     }
@@ -329,14 +329,14 @@ fn led_rep_metadata_preserves_next_key_and_its_cycle() {
     events.push(EventInputRaw {
         value_type: 17,
         source_code: 0,
-        input_value: 0,
+        value: 0,
         ..EventInputRaw::default()
     });
     events.push(key_button(48, 2));
     events.push(EventInputRaw {
         value_type: 20,
         source_code: 1,
-        input_value: 30,
+        value: 30,
         ..EventInputRaw::default()
     });
     events.push(key_button(48, 0));

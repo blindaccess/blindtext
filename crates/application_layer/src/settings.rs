@@ -106,9 +106,7 @@ impl<'a, A: SettingsSession, O: AutostartOrca> SettingsAccessibility<'a, A, O> {
 
     fn restore_one(&self, change_event: ChangeSetting) -> ResultRestoration {
         match self.settings.read_from(change_event.keycode) {
-            Ok(current_item) if current_item != change_event.new_item => {
-                ResultRestoration::ChangedPerOther
-            }
+            Ok(found) if found != change_event.new_item => ResultRestoration::ChangedPerOther,
             Ok(_) => match self
                 .settings
                 .author(change_event.keycode, change_event.previous)
@@ -166,15 +164,15 @@ mod test_suite {
             (*self.grid_cell(keycode).borrow()).ok_or(ErrorSettings::NoAvailable)
         }
 
-        fn author(&self, keycode: KeySetting, input_value: bool) -> Result<(), ErrorSettings> {
+        fn author(&self, keycode: KeySetting, is_on: bool) -> Result<(), ErrorSettings> {
             let fails = self.fails.borrow_mut().pop_front().unwrap_or_default();
             if !fails || self.writes_and_fails {
-                *self.grid_cell(keycode).borrow_mut() = Some(input_value);
+                *self.grid_cell(keycode).borrow_mut() = Some(is_on);
             }
             if fails {
                 return Err(ErrorSettings::Failure);
             }
-            self.writes.borrow_mut().push((keycode, input_value));
+            self.writes.borrow_mut().push((keycode, is_on));
             Ok(())
         }
     }

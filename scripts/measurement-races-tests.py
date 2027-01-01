@@ -3,17 +3,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import types
 import unittest
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lib.script_tests import ROOT, SCRIPTS, SLEEP, ScriptTests
 
@@ -45,8 +47,35 @@ class RecorderFailureTests(ScriptTests):
         process = int(child.read_text())
         try:
             self.assert_gone(process)
-        finally:
-            subprocess.run(["kill", "-KILL", str(process)], check=False, capture_output=True)
+        except AssertionError:
+            # only one that is still there is stopped: later its number may be of somebody else
+            os.kill(process, signal.SIGKILL)
+            raise
+
+
+class KeyConfirmationTests(ScriptTests):
+    # A key that the compositor did not take, or did not release, is not one that was sent.
+    def test_only_a_whole_key_is_confirmed(self) -> None:
+        repository = types.ModuleType("gi.repository")
+        repository.Gio = types.SimpleNamespace(DBusCallFlags=types.SimpleNamespace(NONE=0))
+        repository.GLib = types.SimpleNamespace(Variant=lambda *_: None, SOURCE_CONTINUE=True)
+        for refused, confirmed in ((None, 2), (3, 1), (4, 1)):
+            journal = self.folder / f"keys-{refused}"
+            answers = [RuntimeError("refused") if call == refused else None for call in range(1, 5)]
+            connection = Mock(call_sync=Mock(side_effect=answers))
+            modules = {"gi": types.ModuleType("gi"), "gi.repository": repository}
+            with (
+                self.subTest(refused=refused),
+                patch.dict(sys.modules, modules),
+                patch.dict(os.environ, {"TECLADO_EVENTOS": str(journal)}),
+            ):
+                keyboard = runpy.run_path(str(SCRIPTS / "gnome-virtual-keyboard.py"))
+                with contextlib.suppress(RuntimeError):
+                    for _ in range(2):
+                        keyboard["tap"](connection, "", 97)
+                keyboard["events"].close()
+                lines = [line.split()[0] for line in journal.read_text().splitlines()]
+                self.assertEqual((lines.count("tecla"), lines.count("confirmada")), (2, confirmed))
 
 
 class PendingCallTests(unittest.TestCase):
@@ -92,7 +121,7 @@ class PendingCallTests(unittest.TestCase):
             pid=77, returncode=0, stdout=types.SimpleNamespace(close=lambda: None)
         )
         probe.require_name_monitor_free = lambda: None
-        with self.assertRaisesRegex(RuntimeError, "recibió llamadas"):
+        with self.assertRaisesRegex(RuntimeError, "got calls"):
             probe.finish_case()
 
 
@@ -122,7 +151,7 @@ class BenchOutputTests(ScriptTests):
                     output,
                     status=2,
                 )
-                self.assertIn("no puede apuntar", said)
+                self.assertIn("cannot point to", said)
                 self.assertEqual(self.binary.read_bytes(), before)
             if linked:
                 (self.folder / linked).unlink()
@@ -179,6 +208,8 @@ while [ "$#" -gt 1 ]; do cp "${1#*:}" "${last#*:}" || exit 1; shift; done""",
         script = self.local / "scripts/vm/vm.sh"
         environment = {
             "PATH": f"{self.programs}:{os.environ['PATH']}",
+            # the gate that runs these tests has its own reader to compare with
+            "BLINDTEXT_PREVIOUS_READER": "",
             "BLINDTEXT_VM": "test@localhost",
             "HOME": str(self.home),
             "TMPDIR": str(self.folder),
@@ -194,23 +225,64 @@ while [ "$#" -gt 1 ]; do cp "${1#*:}" "${last#*:}" || exit 1; shift; done""",
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
-    # A list or a step of git that fails is a failed copy, and a failed list moves nothing.
+    # A step that fails leaves the tree that was there, and the next copy needs no help.
     def test_a_failed_copy_is_not_a_copy(self) -> None:
         (self.local / "new").write_text("new\n")
         self.at(self.local, "add", "-A")
         self.at(self.local, "commit", "-q", "-m", "two")
         clone = self.remote / "blindtext-claude"
-        for failing in ("ls-files", "add", "commit"):
+        before = self.tree_of(clone)
+        for failing in ("ls-files", "add", "write-tree", "commit-tree", "merge"):
             self.failing_git(failing)
             (self.folder / "asked").write_text("")
             with self.subTest(failing=failing):
                 self.machine("copy", status=1)
                 if failing == "ls-files":
                     self.assertNotIn("tree.sh", (self.folder / "asked").read_text())
+                self.assertTrue((self.folder / "failed").exists())
+                self.assertEqual(self.tree_of(clone), before)
+                self.assertFalse((clone / "new").exists())
             (self.programs / "git").unlink()
-            self.at(clone, "reset", "-q", "--hard", "HEAD")
-            self.at(clone, "clean", "-qfd")
         self.assertIn("has this tree", self.machine("copy", status=0))
+        self.assertEqual((clone / "new").read_text(), "new\n")
+        left = {path.name for path in self.remote.glob("vm-runs/*/tree.*")}
+        self.assertEqual(left, {"tree.sh"})
+
+    # What nobody saved in the machine is not written over, and a cut transfer changes nothing.
+    def test_a_copy_respects_the_machine(self) -> None:
+        clone = self.remote / "blindtext-claude"
+        (self.local / "new").write_text("new\n")
+        (self.local / "scripts/verify_project.sh").write_text("changed\n")
+        self.at(self.local, "add", "-A")
+        self.at(self.local, "commit", "-q", "-m", "two")
+        (clone / "mine").write_text("mine\n")
+        self.assertIn("not saved", self.machine("copy", status=1))
+        self.assertEqual((clone / "mine").read_text(), "mine\n")
+        (clone / "mine").unlink()
+        before = self.tree_of(clone)
+        whole = shutil.which("tar")
+        self.program(
+            "tar",
+            f'case "$*" in *-cf*) {whole} "$@" | head -c 3000 ;; *) exec {whole} "$@" ;; esac',
+        )
+        self.machine("copy", status=1)
+        self.assertEqual(self.tree_of(clone), before)
+        (self.programs / "tar").unlink()
+        self.assertIn("has this tree", self.machine("copy", status=0))
+
+    # The committed tree of a clone, which has to be clean.
+    def tree_of(self, clone: Path) -> str:
+        answers = [
+            subprocess.run(
+                [shutil.which("git"), "-C", str(clone), *question],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            for question in (("status", "--porcelain"), ("rev-parse", "HEAD^{tree}"))
+        ]
+        self.assertEqual(answers[0], "")
+        return answers[1]
 
     # A package that was deleted leaves no folder, which Cargo would take for a broken package.
     def test_a_deleted_package_leaves_no_folder(self) -> None:
@@ -228,32 +300,71 @@ while [ "$#" -gt 1 ]; do cp "${1#*:}" "${last#*:}" || exit 1; shift; done""",
         self.assertEqual([folder.name for folder in crates.iterdir()], ["kept"])
 
     def failing_git(self, step: str) -> None:
-        self.program("git", f'case " $* " in *" {step} "*) exit 1 ;; esac\nexec {self.git} "$@"')
+        failed = self.folder / "failed"
+        refusal = f'case " $* " in *" {step} "*) : >"{failed}"; exit 1 ;; esac'
+        self.program("git", f'{refusal}\nexec {self.git} "$@"')
 
-    # In the machine, a failed step or a list without files ends in failure and moves nothing.
+    # In the machine, a failed step or a transfer without files ends in failure and moves nothing.
     def test_the_machine_does_not_answer_with_an_old_tree(self) -> None:
         clone = self.remote / "blindtext-claude"
         script = self.local / "scripts/vm/tree.sh"
         environment = {"PATH": f"{self.programs}:{os.environ['PATH']}", "HOME": str(self.remote)}
+        tree = self.tree_of(clone)
         every = subprocess.run(
-            [self.git, "-C", str(clone), "ls-files"], check=True, capture_output=True, text=True
+            ["tar", "--exclude=.git", "-cf", "-", "-C", str(clone), "."],
+            check=True,
+            capture_output=True,
         ).stdout
-        for failing, listed in (("add", every), (None, "")):
+        # the last one is the same tree without any failure, so nothing else refuses the others
+        for failing, listed in (("add", every), (None, b"\0" * 10240), (None, every)):
             if failing:
                 self.failing_git(failing)
-            (self.folder / "tree-files.txt").write_text(listed)
-            with self.subTest(failing=failing, listed=listed):
+            with self.subTest(failing=failing, size=len(listed)):
                 result = subprocess.run(
-                    ["bash", str(script), str(self.folder), "any"],
-                    input=b"\0" * 10240,
+                    ["bash", str(script), str(self.folder), tree],
+                    input=listed,
                     check=False,
                     capture_output=True,
                     timeout=30,
                     env=os.environ | environment,
                 )
-                self.assertNotEqual(result.returncode, 0, result.stdout)
+                is_right = failing is None and listed is every
+                self.assertEqual(result.returncode == 0, is_right, result.stdout)
+                self.assertEqual((self.folder / "failed").exists(), failing is not None)
+                (self.folder / "failed").unlink(missing_ok=True)
                 self.assertTrue((clone / "scripts/vm/vm.sh").is_file())
             (self.programs / "git").unlink(missing_ok=True)
+
+    # The speed is compared with the package of the version of the tree, and with no other one.
+    def test_the_gate_measures_against_its_own_version(self) -> None:
+        verify = self.local / "scripts/verify_project.sh"
+        verify.write_text(
+            verify.read_text() + 'echo "reader=$BLINDTEXT_PREVIOUS_READER" >"$HOME/compared"\n'
+        )
+        (self.local / "VERSION").write_text("1.02.03\n")
+        platform = self.local / "project_data/debian/package-platform.sh"
+        platform.parent.mkdir(parents=True)
+        platform.write_text("package_release() { echo here; }\n")
+        self.at(self.local, "add", "-A")
+        self.at(self.local, "commit", "-q", "-m", "two")
+        machine = os.uname().machine
+        own = f"blindtext-1.02.03-here-{machine}"
+        others = (
+            f"{own}.changed.1",
+            f"blindtext-1.02.04-here-{machine}",
+            "blindtext-1.02.03-there",
+        )
+        for number, name in enumerate((*others, own)):
+            reader = self.remote / "paquetes" / name / "blindtext"
+            reader.parent.mkdir(parents=True)
+            reader.write_text("")
+            with self.subTest(name=name):
+                self.machine("gate", self.folder / f"{number}.json", status=0)
+                expected = reader if name == own else ""
+                self.assertEqual((self.remote / "compared").read_text(), f"reader={expected}\n")
+        logs = [path.read_text() for path in self.remote.glob("vm-runs/*/gate.log")]
+        self.assertEqual(sum(f"compared with: {reader}\n" in log for log in logs), 1)
+        self.assertEqual(sum("compared with: nothing" in log for log in logs), len(others))
 
     # Two runs with one name do not share the log, and each brings its own evidence.
     def test_each_gate_has_its_own_log(self) -> None:

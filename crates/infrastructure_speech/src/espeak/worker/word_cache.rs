@@ -40,12 +40,12 @@ impl WordCache {
     // Preserve phrase context and skip keys that would need truncation.
     pub(super) fn phonemize(
         &mut self,
-        spoken_text: &CStr,
+        text: &CStr,
         destination: &mut [u8],
         keep_going: &mut dyn FnMut() -> bool,
         execute: impl FnOnce(&mut [u8], &mut dyn FnMut() -> bool) -> Result<usize, ErrorEspeak>,
     ) -> Result<usize, ErrorEspeak> {
-        let Some(word) = spoken_text.to_str().ok().filter(|word| {
+        let Some(word) = text.to_str().ok().filter(|word| {
             word.len() <= TEXT_MAXIMUM
                 && word.chars().nth(1).is_some()
                 && word.chars().all(char::is_alphabetic)
@@ -140,15 +140,48 @@ mod test_suite {
         assert!(cache.entries.is_empty());
     }
 
-    // Replacement must preserve the most recent distinct words.
+    // Ask for a word whose pronunciation is its own text backwards, and count the native calls.
+    fn ask(cache: &mut WordCache, word: &str, calls: &mut usize) -> String {
+        let own: String = word.chars().rev().collect();
+        let text = std::ffi::CString::new(word).unwrap();
+        let mut destination = [0; 64];
+        let length = cache
+            .phonemize(&text, &mut destination, &mut || true, |bytes, _| {
+                *calls += 1;
+                bytes[..own.len()].copy_from_slice(own.as_bytes());
+                Ok(own.len())
+            })
+            .unwrap();
+        String::from_utf8(destination[..length].to_vec()).unwrap()
+    }
+
+    // Each word keeps its own pronunciation, and only the oldest ones make room.
     #[test]
-    fn bounds_word_storage() {
+    fn each_word_has_its_own_pronunciation() {
+        let letters = ('a'..='z').chain('A'..='Z');
+        let words: Vec<_> = letters.map(|last| format!("pa{last}")).collect();
+        let (kept, more) = words.split_at(ENTRIES);
         let mut cache = WordCache::new();
-        cache.remember("first", "a");
-        for index in 1..=ENTRIES {
-            cache.remember(&index.to_string(), "b");
+        let mut calls = 0;
+        for word in kept {
+            ask(&mut cache, word, &mut calls);
         }
-        assert_eq!(cache.entries.len(), ENTRIES);
-        assert!(cache.entries.iter().all(|entry| entry.ipa.as_str() == "b"));
+        let backwards = |word: &str| word.chars().rev().collect::<String>();
+        for word in kept.iter().rev() {
+            assert_eq!(ask(&mut cache, word, &mut calls), backwards(word));
+        }
+        assert_eq!(calls, ENTRIES);
+        for word in &more[..2] {
+            ask(&mut cache, word, &mut calls);
+        }
+        // what was not evicted is still there, and the two oldest ones are asked again
+        for word in kept[2..].iter().chain(&more[..2]).rev() {
+            assert_eq!(ask(&mut cache, word, &mut calls), backwards(word));
+        }
+        assert_eq!((calls, cache.entries.len()), (ENTRIES + 2, ENTRIES));
+        for word in kept[..2].iter().rev() {
+            assert_eq!(ask(&mut cache, word, &mut calls), backwards(word));
+        }
+        assert_eq!(calls, ENTRIES + 4);
     }
 }

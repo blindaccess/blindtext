@@ -20,10 +20,10 @@
 )]
 
 mod alignment;
+mod amount;
 mod authentication;
 mod direction_value;
 mod faults;
-mod input_value;
 mod jump;
 mod masthead;
 mod names;
@@ -37,6 +37,7 @@ mod string;
 mod validation;
 
 pub use alignment::Alignment;
+pub use amount::{Alternative, Amount, Dictionary, List, Values};
 pub use authentication::{
     ClientAuthentication, LONG_MAXIMUM_GUID, LONG_MAXIMUM_LINE, LONG_OUTPUT_AUTHENTICATION,
     Progress, ReasonFails, StateAuthentication,
@@ -45,7 +46,6 @@ pub use direction_value::{
     AddressesUnix, DirectionUnix, ErrorDirection, TransportUnix, parse_addresses, parse_direction,
 };
 pub use faults::ErrorCable;
-pub use input_value::{Alternative, Amount, Dictionary, List, Values};
 pub use masthead::{
     DataFields, Flags, Header, HeaderFixed, LONG_HEADER_FIXED, LONG_MAXIMUM_MESSAGE, MessageText,
     TypeMessage, VERSION_PROTOCOL,

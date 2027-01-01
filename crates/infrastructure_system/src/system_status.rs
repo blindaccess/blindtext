@@ -16,8 +16,8 @@ pub fn read_battery_level() -> io::Result<Option<BatteryLevel>> {
 /// Variant with an injectable path for tests.
 /// # Errors
 /// Propagates read errors except the folder's absence.
-pub fn read_battery_level_in(file_path: &Path) -> io::Result<Option<BatteryLevel>> {
-    let entries = match fs::read_dir(file_path) {
+pub fn read_battery_level_in(folder: &Path) -> io::Result<Option<BatteryLevel>> {
+    let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),

@@ -83,8 +83,8 @@ mod test_suite {
     use super::{SourcesSpoken, is_text_auxiliary, sources_spoken};
     use crate::{ObjectId, Relation};
 
-    fn id(input_value: u32) -> ObjectId {
-        ObjectId::new(input_value).expect("identificador distinto de cero")
+    fn id(number: u32) -> ObjectId {
+        ObjectId::new(number).expect("identificador distinto de cero")
     }
 
     #[test]

@@ -20,8 +20,8 @@ pub fn read_property_org_a11y_atspi_accessible_version(reader: &mut Reader<'_>) 
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -41,8 +41,8 @@ pub fn read_property_org_a11y_atspi_accessible_name<'a>(reader: &mut Reader<'a>)
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -62,8 +62,8 @@ pub fn read_property_org_a11y_atspi_accessible_description<'a>(reader: &mut Read
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -97,8 +97,8 @@ pub fn read_property_org_a11y_atspi_accessible_child_count(reader: &mut Reader<'
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -118,8 +118,8 @@ pub fn read_property_org_a11y_atspi_accessible_locale<'a>(reader: &mut Reader<'a
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -139,8 +139,8 @@ pub fn read_property_org_a11y_atspi_accessible_accessible_id<'a>(reader: &mut Re
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -160,8 +160,8 @@ pub fn read_property_org_a11y_atspi_accessible_help_text<'a>(reader: &mut Reader
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -181,8 +181,8 @@ pub fn read_property_org_a11y_atspi_action_version(reader: &mut Reader<'_>) -> R
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -202,8 +202,8 @@ pub fn read_property_org_a11y_atspi_action_nactions(reader: &mut Reader<'_>) -> 
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -223,8 +223,8 @@ pub fn read_property_org_a11y_atspi_application_toolkit_name<'a>(reader: &mut Re
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -244,8 +244,8 @@ pub fn read_property_org_a11y_atspi_application_version<'a>(reader: &mut Reader<
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -265,8 +265,8 @@ pub fn read_property_org_a11y_atspi_application_toolkit_version<'a>(reader: &mut
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -286,8 +286,8 @@ pub fn read_property_org_a11y_atspi_application_atspi_version<'a>(reader: &mut R
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -307,8 +307,8 @@ pub fn read_property_org_a11y_atspi_application_interface_version(reader: &mut R
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -328,8 +328,8 @@ pub fn read_property_org_a11y_atspi_application_id(reader: &mut Reader<'_>) -> R
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -349,8 +349,8 @@ pub fn read_property_org_a11y_atspi_cache_version(reader: &mut Reader<'_>) -> Re
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -370,8 +370,8 @@ pub fn read_property_org_a11y_atspi_collection_version(reader: &mut Reader<'_>) 
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -391,8 +391,8 @@ pub fn read_property_org_a11y_atspi_component_version(reader: &mut Reader<'_>) -
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -412,8 +412,8 @@ pub fn read_property_org_a11y_atspi_device_event_controller_version(reader: &mut
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -433,8 +433,8 @@ pub fn read_property_org_a11y_atspi_device_event_listener_version(reader: &mut R
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -454,8 +454,8 @@ pub fn read_property_org_a11y_atspi_document_version(reader: &mut Reader<'_>) ->
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -475,8 +475,8 @@ pub fn read_property_org_a11y_atspi_document_current_page_number(reader: &mut Re
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -496,8 +496,8 @@ pub fn read_property_org_a11y_atspi_document_page_count(reader: &mut Reader<'_>)
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -517,8 +517,8 @@ pub fn read_property_org_a11y_atspi_editable_text_version(reader: &mut Reader<'_
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -538,8 +538,8 @@ pub fn read_property_org_a11y_atspi_event_object_version(reader: &mut Reader<'_>
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -559,8 +559,8 @@ pub fn read_property_org_a11y_atspi_hyperlink_version(reader: &mut Reader<'_>) -
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -580,8 +580,8 @@ pub fn read_property_org_a11y_atspi_hyperlink_nanchors(reader: &mut Reader<'_>) 
     if variant.value_type().bytes() != b"n" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I16(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I16(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -601,8 +601,8 @@ pub fn read_property_org_a11y_atspi_hyperlink_start_index(reader: &mut Reader<'_
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -622,8 +622,8 @@ pub fn read_property_org_a11y_atspi_hyperlink_end_index(reader: &mut Reader<'_>)
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -643,8 +643,8 @@ pub fn read_property_org_a11y_atspi_hypertext_version(reader: &mut Reader<'_>) -
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -664,8 +664,8 @@ pub fn read_property_org_a11y_atspi_image_version(reader: &mut Reader<'_>) -> Re
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -685,8 +685,8 @@ pub fn read_property_org_a11y_atspi_image_image_description<'a>(reader: &mut Rea
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -706,8 +706,8 @@ pub fn read_property_org_a11y_atspi_image_image_locale<'a>(reader: &mut Reader<'
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }
@@ -727,8 +727,8 @@ pub fn read_property_org_a11y_atspi_registry_version(reader: &mut Reader<'_>) ->
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -748,8 +748,8 @@ pub fn read_property_org_a11y_atspi_selection_version(reader: &mut Reader<'_>) -
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -769,8 +769,8 @@ pub fn read_property_org_a11y_atspi_selection_nselected_children(reader: &mut Re
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -790,8 +790,8 @@ pub fn read_property_org_a11y_atspi_socket_version(reader: &mut Reader<'_>) -> R
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -811,8 +811,8 @@ pub fn read_property_org_a11y_atspi_table_version(reader: &mut Reader<'_>) -> Re
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -832,8 +832,8 @@ pub fn read_property_org_a11y_atspi_table_nrows(reader: &mut Reader<'_>) -> Resu
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -853,8 +853,8 @@ pub fn read_property_org_a11y_atspi_table_ncolumns(reader: &mut Reader<'_>) -> R
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -902,8 +902,8 @@ pub fn read_property_org_a11y_atspi_table_nselected_rows(reader: &mut Reader<'_>
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -923,8 +923,8 @@ pub fn read_property_org_a11y_atspi_table_nselected_columns(reader: &mut Reader<
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -944,8 +944,8 @@ pub fn read_property_org_a11y_atspi_table_cell_version(reader: &mut Reader<'_>) 
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -965,8 +965,8 @@ pub fn read_property_org_a11y_atspi_table_cell_column_span(reader: &mut Reader<'
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1000,8 +1000,8 @@ pub fn read_property_org_a11y_atspi_table_cell_row_span(reader: &mut Reader<'_>)
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1035,8 +1035,8 @@ pub fn read_property_org_a11y_atspi_text_version(reader: &mut Reader<'_>) -> Res
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1056,8 +1056,8 @@ pub fn read_property_org_a11y_atspi_text_character_count(reader: &mut Reader<'_>
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1077,8 +1077,8 @@ pub fn read_property_org_a11y_atspi_text_caret_offset(reader: &mut Reader<'_>) -
     if variant.value_type().bytes() != b"i" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::I32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::I32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1098,8 +1098,8 @@ pub fn read_property_org_a11y_atspi_value_version(reader: &mut Reader<'_>) -> Re
     if variant.value_type().bytes() != b"u" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::U32(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::U32(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1119,8 +1119,8 @@ pub fn read_property_org_a11y_atspi_value_minimum_value(reader: &mut Reader<'_>)
     if variant.value_type().bytes() != b"d" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::Double(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::Double(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1140,8 +1140,8 @@ pub fn read_property_org_a11y_atspi_value_maximum_value(reader: &mut Reader<'_>)
     if variant.value_type().bytes() != b"d" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::Double(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::Double(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1161,8 +1161,8 @@ pub fn read_property_org_a11y_atspi_value_minimum_increment(reader: &mut Reader<
     if variant.value_type().bytes() != b"d" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::Double(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::Double(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1182,8 +1182,8 @@ pub fn read_property_org_a11y_atspi_value_current_value(reader: &mut Reader<'_>)
     if variant.value_type().bytes() != b"d" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::Double(input_value) => Ok(Some(input_value)),
+    match variant.value()? {
+        Amount::Double(value) => Ok(Some(value)),
         _ => Ok(None),
     }
 }
@@ -1203,8 +1203,8 @@ pub fn read_property_org_a11y_atspi_value_text<'a>(reader: &mut Reader<'a>) -> R
     if variant.value_type().bytes() != b"s" {
         return Ok(None);
     }
-    match variant.input_value()? {
-        Amount::StringValue(input_value) => Ok(Some(input_value.spoken_text()?)),
+    match variant.value()? {
+        Amount::StringValue(value) => Ok(Some(value.text()?)),
         _ => Ok(None),
     }
 }

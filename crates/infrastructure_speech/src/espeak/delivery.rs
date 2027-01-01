@@ -35,9 +35,9 @@ pub(super) fn send_pcm(
                 shared_value.full_sends.fetch_add(1, Ordering::Release);
             }
         }
-        let current_item = shared_value.consumed_values.load(Ordering::Acquire);
-        if current_item != progress {
-            progress = current_item;
+        let consumed = shared_value.consumed_values.load(Ordering::Acquire);
+        if consumed != progress {
+            progress = consumed;
             from = Instant::now();
         }
         let remaining = deadline.saturating_sub(from.elapsed());

@@ -41,9 +41,9 @@ impl ReaderLoop {
     ) -> bool {
         self.desk.phrase.clear();
         let programming = self.programming_text();
-        let spoken_text = self.cursor_text.buffer.as_str();
+        let text = self.cursor_text.buffer.as_str();
         let written = match granularity {
-            TextGranularity::Character => match spoken_text.chars().next() {
+            TextGranularity::Character => match text.chars().next() {
                 Some(character) => {
                     let (capitals, language) = (self.cursor_text.capitals, self.desk.language);
                     let written =
@@ -59,14 +59,14 @@ impl ReaderLoop {
                 // The place after the last character: End and the last Right arrow stop there.
                 None => self.write_blank().is_ok(),
             },
-            TextGranularity::Word | TextGranularity::Sentence if spoken_text.trim().is_empty() => {
+            TextGranularity::Word | TextGranularity::Sentence if text.trim().is_empty() => {
                 self.write_blank().is_ok()
             }
             TextGranularity::Word | TextGranularity::Sentence => {
                 let language = self.desk.language;
                 write_or_notice(
                     &mut self.desk.phrase,
-                    (spoken_text.trim(), self.cursor_text.buffer.trimmed()),
+                    (text.trim(), self.cursor_text.buffer.trimmed()),
                     text_cut(language),
                     |phrase, part| {
                         if programming {

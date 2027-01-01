@@ -9,75 +9,75 @@ fn friday() -> CivilInstant {
 
 #[test]
 fn says_the_clock_and_the_calendar() {
-    let mut spoken_text = String::new();
-    write_clock(&mut spoken_text, friday()).expect("escritor de cadena");
-    assert_eq!(spoken_text, "12:42");
-    spoken_text.clear();
-    write_calendar(&mut spoken_text, friday(), Spanish).expect("escritor de cadena");
-    assert_eq!(spoken_text, "viernes 11 de diciembre de 2026");
-    spoken_text.clear();
-    write_calendar(&mut spoken_text, friday(), English).expect("escritor de cadena");
-    assert_eq!(spoken_text, "Friday, December 11, 2026");
+    let mut phrase = String::new();
+    write_clock(&mut phrase, friday()).expect("escritor de cadena");
+    assert_eq!(phrase, "12:42");
+    phrase.clear();
+    write_calendar(&mut phrase, friday(), Spanish).expect("escritor de cadena");
+    assert_eq!(phrase, "viernes 11 de diciembre de 2026");
+    phrase.clear();
+    write_calendar(&mut phrase, friday(), English).expect("escritor de cadena");
+    assert_eq!(phrase, "Friday, December 11, 2026");
 }
 
 #[test]
 fn says_the_battery_or_its_absence() {
-    let mut spoken_text = String::new();
+    let mut phrase = String::new();
     let battery = BatteryLevel {
         percent: 80,
         charging: Charging::Charging,
         is_partial: false,
     };
-    write_battery(&mut spoken_text, Some(battery), Spanish).expect("escritor de cadena");
-    assert_eq!(spoken_text, "Batería al 80 por ciento, cargando");
+    write_battery(&mut phrase, Some(battery), Spanish).expect("escritor de cadena");
+    assert_eq!(phrase, "Batería al 80 por ciento, cargando");
     for (charging, expected) in [
         (Charging::Held, "Batería al 80 por ciento, sin cargar"),
         (Charging::Unknown, "Batería al 80 por ciento"),
     ] {
-        spoken_text.clear();
+        phrase.clear();
         let battery = BatteryLevel {
             charging,
             ..battery
         };
-        write_battery(&mut spoken_text, Some(battery), Spanish).expect("escritor de cadena");
-        assert_eq!(spoken_text, expected);
+        write_battery(&mut phrase, Some(battery), Spanish).expect("escritor de cadena");
+        assert_eq!(phrase, expected);
     }
-    spoken_text.clear();
+    phrase.clear();
     // the state of the battery alone does not tell whether the computer is plugged in
     let held = BatteryLevel {
         charging: Charging::Held,
         ..battery
     };
-    write_battery(&mut spoken_text, Some(held), English).expect("escritor de cadena");
-    assert_eq!(spoken_text, "Battery at 80 percent, not charging");
-    spoken_text.clear();
+    write_battery(&mut phrase, Some(held), English).expect("escritor de cadena");
+    assert_eq!(phrase, "Battery at 80 percent, not charging");
+    phrase.clear();
     let partial = BatteryLevel {
         is_partial: true,
         ..battery
     };
-    write_battery(&mut spoken_text, Some(partial), Spanish).expect("escritor de cadena");
+    write_battery(&mut phrase, Some(partial), Spanish).expect("escritor de cadena");
     assert_eq!(
-        spoken_text,
+        phrase,
         "Batería al 80 por ciento, cargando. Puede haber otra que no se pudo leer"
     );
-    spoken_text.clear();
-    write_battery(&mut spoken_text, None, English).expect("escritor de cadena");
-    assert_eq!(spoken_text, "No battery");
+    phrase.clear();
+    write_battery(&mut phrase, None, English).expect("escritor de cadena");
+    assert_eq!(phrase, "No battery");
 }
 
 #[test]
 fn says_the_load_and_the_memory() {
-    let mut spoken_text = String::new();
+    let mut phrase = String::new();
     let usage = SystemUsage {
         load_hundredths: 42,
         memory_percent: 45,
     };
-    write_usage(&mut spoken_text, usage, Spanish).expect("escritor de cadena");
+    write_usage(&mut phrase, usage, Spanish).expect("escritor de cadena");
     assert_eq!(
-        spoken_text,
+        phrase,
         "Carga del procesador 0,42, memoria en uso 45 por ciento"
     );
-    spoken_text.clear();
-    write_usage(&mut spoken_text, usage, English).expect("escritor de cadena");
-    assert_eq!(spoken_text, "Processor load 0.42, memory in use 45 percent");
+    phrase.clear();
+    write_usage(&mut phrase, usage, English).expect("escritor de cadena");
+    assert_eq!(phrase, "Processor load 0.42, memory in use 45 percent");
 }

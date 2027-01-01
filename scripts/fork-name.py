@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Reclama un nombre del bus de sesión y lo sostiene hasta que lo maten.
+"""Claims a name of the session bus and holds it until it is killed.
 
-uso: fork-name.py NOMBRE [ESPERA_MS]
+usage: fork-name.py NAME [WAIT_MS]
 
-Sirve para las pruebas de convivencia con otro lector (f08.002): hace lo mismo
-que Orca al arrancar, `RequestName` sin cola (respuesta 4, DO_NOT_QUEUE). Con
-ESPERA_MS reclama el nombre recién después de esa espera. Al morir el proceso,
-el bus libera el nombre y reparte el `NameOwnerChanged` como con Orca.
+It is for the tests of another reader running at the same time (f08.002). It does what Orca does
+when it starts: `RequestName` without a queue (answer 4, DO_NOT_QUEUE). With WAIT_MS it only claims
+the name after that wait. When the process dies, the bus frees the name and sends
+`NameOwnerChanged`, as with Orca.
 
-Solo para las pruebas; no lo usa el lector.
+Only for the tests: the reader does not use it.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ _bus = None
 
 def main() -> int:
     if len(sys.argv) not in (2, 3):
-        print("uso: fork-name.py NOMBRE [ESPERA_MS]", file=sys.stderr)
+        print("usage: fork-name.py NAME [WAIT_MS]", file=sys.stderr)
         return 2
     object_name = sys.argv[1]
     wait_interval_ms = int(sys.argv[2]) if len(sys.argv) == 3 else 0

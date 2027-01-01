@@ -15,8 +15,8 @@ fn translator() -> TranslatorDistribution {
         .expect("mapa de prueba autocontenido")
 }
 
-fn source_code(input_value: u32) -> CodeXkb {
-    CodeXkb::new(input_value).expect("código XKB válido")
+fn source_code(number: u32) -> CodeXkb {
+    CodeXkb::new(number).expect("código XKB válido")
 }
 
 struct Snapshot {
@@ -215,9 +215,9 @@ fn local_overflow_does_not_replace_resources_or_reuse_number() {
     let greatest = NonZeroU64::new(u64::MAX).expect("máximo no cero");
     translator.generation = GenerationDistribution::new(greatest);
     let previous = Snapshot::record(&translator);
-    for spoken_text in [MAP, &b""[..]] {
+    for map_text in [MAP, &b""[..]] {
         assert!(matches!(
-            translator.replace_map(spoken_text, StateModifiersXkb::default()),
+            translator.replace_map(map_text, StateModifiersXkb::default()),
             Err(ErrorDistribution::GenerationsExhausted),
         ));
         previous.inspect_state(&translator);

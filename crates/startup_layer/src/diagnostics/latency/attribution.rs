@@ -96,8 +96,8 @@ const fn count_for_source(stage: u8) -> bool {
     stage < FIRST_STAGE_CUTOFF || stage > FIRST_STAGE_ECHO
 }
 
-fn integer(input_value: u64) -> Data {
-    Data::Number(i64::try_from(input_value).unwrap_or(i64::MAX))
+fn integer(number: u64) -> Data {
+    Data::Number(i64::try_from(number).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]

@@ -36,13 +36,13 @@ def change(text, old, new):
 
 # The document has a blank paragraph, and one that takes two lines.
 fixture = (code / "scripts/acceptance/writer/fixture-lector-writer.py").read_text(encoding="utf-8")
-fixture = change(fixture, '        texto.String = "abc"\n', f'        texto.String = {chr(13).join(WRITER_PARAGRAPHS)!r}\n')
+fixture = change(fixture, '        text.String = "abc"\n', f'        text.String = {chr(13).join(WRITER_PARAGRAPHS)!r}\n')
 # The start window takes the focus for a moment, so the document takes it back when it is asked.
 fixture = change(fixture, "        while True:\n            time.sleep(1)", '''        request = Path(os.environ["XDG_RUNTIME_DIR"]) / "focus-writer"
         while True:
             if request.exists():
                 request.unlink()
-                controlador.Frame.ComponentWindow.setFocus()
+                controller.Frame.ComponentWindow.setFocus()
             time.sleep(0.1)''')
 (lab / "test-application-gtk.py").write_text(fixture, encoding="utf-8")
 

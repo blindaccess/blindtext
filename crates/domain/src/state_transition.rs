@@ -16,9 +16,9 @@ pub const fn object_current(states: StateSet) -> bool {
     !states.includes(State::Obsolete) && !states.includes(State::Stale)
 }
 
-/// What is said when `current_status` changed on the focused object, or `None` if nothing is said.
+/// What is said when the focused object changes its state `changed`, or `None` if nothing is said.
 ///
-/// `declared_value` is the set the last announcement was built with; `current_item`, the mirror's current one.
+/// `declared_value` is the set the last announcement was built with; `current_states`, the mirror's current one.
 /// Nothing is said if the object is not current or has lost focus, nor if the state is left as
 /// already said. When it is turned on, the state is said, and its text is decided by `messages`
 /// (internal states have none). When it is turned off, it is considered whether a phrase for
@@ -27,56 +27,54 @@ pub const fn object_current(states: StateSet) -> bool {
 pub fn decide_change_state(
     role: Role,
     declared_value: StateSet,
-    current_item: StateSet,
-    current_status: State,
+    current_states: StateSet,
+    changed: State,
 ) -> Option<PresentationData<'static>> {
-    if !object_current(current_item) || !current_item.includes(State::Focused) {
+    if !object_current(current_states) || !current_states.includes(State::Focused) {
         return None;
     }
     // Swing mirrors the check mark in the selection bit.
-    if role == Role::CheckboxOfVerification && current_status == State::Picked {
+    if role == Role::CheckboxOfVerification && changed == State::Picked {
         return None;
     }
-    let is_present = current_item.includes(current_status);
-    if declared_value.includes(current_status) == is_present {
+    let is_present = current_states.includes(changed);
+    if declared_value.includes(changed) == is_present {
         return None;
     }
     if is_present {
-        return (allows_say_state(current_item, current_status)
-            && !contradicts_itself(current_item, current_status))
-        .then_some(PresentationData::State(current_status));
+        return (allows_say_state(current_states, changed)
+            && !contradicts_itself(current_states, changed))
+        .then_some(PresentationData::State(changed));
     }
-    phrase_to_the_be_removed(role, declared_value, current_item, current_status)
+    phrase_to_the_be_removed(role, declared_value, current_states, changed)
 }
 
 /// The opposite phrase of a state that was turned off, if it has one.
 fn phrase_to_the_be_removed(
     role: Role,
     declared_value: StateSet,
-    current_item: StateSet,
-    current_status: State,
+    current_states: StateSet,
+    changed: State,
 ) -> Option<PresentationData<'static>> {
-    match current_status {
+    match changed {
         State::Marked | State::Picked | State::Pressed => {
-            says_per_absence(role, current_item, current_status)
-                .then_some(PresentationData::StateAbsent(current_status))
+            says_per_absence(role, current_states, changed)
+                .then_some(PresentationData::StateAbsent(changed))
         }
-        State::Indeterminate => mark_that_stays(role, declared_value, current_item),
+        State::Indeterminate => mark_that_stays(role, declared_value, current_states),
         // it said both ends and only now tells how it is
-        State::ExpandedState | State::Collapsed
-            if contradicts_itself(declared_value, current_status) =>
-        {
+        State::ExpandedState | State::Collapsed if contradicts_itself(declared_value, changed) => {
             [State::ExpandedState, State::Collapsed]
                 .into_iter()
-                .find(|end| current_item.includes(*end))
-                .filter(|end| allows_say_state(current_item, *end))
+                .find(|end| current_states.includes(*end))
+                .filter(|end| allows_say_state(current_states, *end))
                 .map(PresentationData::State)
         }
         // without its own state nothing is expanded, so losing the opposite one says nothing
-        State::ExpandedState => opposite(current_item, State::Collapsed),
+        State::ExpandedState => opposite(current_states, State::Collapsed),
         State::OnlyReading
             if declared_value.includes(State::Editable)
-                && current_item.includes(State::Editable) =>
+                && current_states.includes(State::Editable) =>
         {
             Some(PresentationData::State(State::Editable))
         }
@@ -88,44 +86,44 @@ fn phrase_to_the_be_removed(
 fn mark_that_stays(
     role: Role,
     declared_value: StateSet,
-    current_item: StateSet,
+    current_states: StateSet,
 ) -> Option<PresentationData<'static>> {
-    let is_marked = current_item.includes(State::Marked);
+    let is_marked = current_states.includes(State::Marked);
     if is_marked != declared_value.includes(State::Marked) {
         return None;
     }
     if is_marked {
         return Some(PresentationData::State(State::Marked));
     }
-    says_per_absence(role, current_item, State::Marked)
+    says_per_absence(role, current_states, State::Marked)
         .then_some(PresentationData::StateAbsent(State::Marked))
 }
 
 /// The opposite state of a pair, if it is not set (if it is, its own event says it) and it can be
 /// said.
-fn opposite(current_item: StateSet, other_item: State) -> Option<PresentationData<'static>> {
-    (!current_item.includes(other_item) && allows_say_state(current_item, other_item))
+fn opposite(current_states: StateSet, other_item: State) -> Option<PresentationData<'static>> {
+    (!current_states.includes(other_item) && allows_say_state(current_states, other_item))
         .then_some(PresentationData::State(other_item))
 }
 
-/// The set of what has been said after handling the change of `current_status`: a copy of `current_item` with
+/// The set of what has been said after handling the state `changed`: a copy of `current_states` with
 /// only that bit. Losing the expanded state already says the opposite one, which may come later.
 #[must_use]
 pub fn remember_state(
     declared_value: StateSet,
-    current_item: StateSet,
-    current_status: State,
+    current_states: StateSet,
+    changed: State,
 ) -> StateSet {
     let mut recalled_state = declared_value;
-    if current_item.includes(current_status) {
-        recalled_state.insert_item(current_status);
+    if current_states.includes(changed) {
+        recalled_state.insert_item(changed);
         // a branch that opens again leaves the end that was only told by the loss of the other state
-        if current_status == State::ExpandedState && !current_item.includes(State::Collapsed) {
+        if changed == State::ExpandedState && !current_states.includes(State::Collapsed) {
             recalled_state.remove_from(State::Collapsed);
         }
     } else {
-        recalled_state.remove_from(current_status);
-        if current_status == State::ExpandedState && declared_value.includes(current_status) {
+        recalled_state.remove_from(changed);
+        if changed == State::ExpandedState && declared_value.includes(changed) {
             recalled_state.insert_item(State::Collapsed);
         }
     }
@@ -157,14 +155,14 @@ mod test_suite {
     fn say(
         role: Role,
         declared_value: &[State],
-        current_item: &[State],
-        current_status: State,
+        current_states: &[State],
+        changed: State,
     ) -> Option<PresentationData<'static>> {
         decide_change_state(
             role,
             focused(declared_value),
-            focused(current_item),
-            current_status,
+            focused(current_states),
+            changed,
         )
     }
 
@@ -513,13 +511,10 @@ mod test_suite {
 
     #[test]
     fn without_opposite_phrase_removed_state_is_silent_and_set_state_is_announced() {
-        let data_field = Role::FieldOfText;
+        let entry = Role::FieldOfText;
+        assert_eq!(say(entry, &[State::Editable], &[], State::Editable), None);
         assert_eq!(
-            say(data_field, &[State::Editable], &[], State::Editable),
-            None
-        );
-        assert_eq!(
-            say(data_field, &[], &[State::Editable], State::Editable),
+            say(entry, &[], &[State::Editable], State::Editable),
             Some(PresentationData::State(State::Editable))
         );
         // Becoming insensitive has no phrase when it changes: when focused, it does say «no

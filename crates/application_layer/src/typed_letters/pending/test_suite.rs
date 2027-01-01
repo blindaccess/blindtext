@@ -41,8 +41,8 @@ fn change<'a>(path: &'a str, kind: ChangeText, text: &'a str) -> WrittenChange<'
 
 fn said(letters: &mut PendingLetters, now: Instant) -> Option<(char, i32, String)> {
     let echo = letters.take_next(now)?;
-    let file_path = echo.source.as_reference().path.to_owned();
-    Some((echo.character, echo.place, file_path))
+    let path = echo.source.as_reference().path.to_owned();
+    Some((echo.character, echo.place, path))
 }
 
 // Two objects write the same letter at once, and the first one turns out to be a password.
@@ -51,7 +51,7 @@ fn a_forbidden_writer_does_not_silence_another_one() {
     let now = Instant::now();
     let mut echo = PendingLetters::default();
     echo.save_key(typed('a', 1, now));
-    let letter = |file_path| change(file_path, ChangeText::Insertion, "a");
+    let letter = |path| change(path, ChangeText::Insertion, "a");
     echo.save_change(letter("/password"), Author::Unknown(0), (now, 0));
     echo.save_change(letter("/paragraph"), Author::Known, (now, 0));
     // the same object repeats its own event

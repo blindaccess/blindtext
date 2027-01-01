@@ -8,6 +8,8 @@ Tell what happened in an [issue](https://github.com/blindaccess/blindtext/issues
 reader said and what you expected. The program, the desktop and the voice help a lot. Please do not paste
 private text.
 
+A problem that somebody could use against others goes in [private](SECURITY.md).
+
 ## If you program
 
 - Code, comments and new documents are in English. The phrases of the reader are in `crates/messages`, in
@@ -23,4 +25,7 @@ private text.
   [checks with real programs](scripts/acceptance/README.md) say what is heard.
 - Try your change without looking at the screen.
 
-By contributing you accept the [GPL 3 or later](LICENSE).
+The [checks of GitHub](.github/workflows/checks.yml) run what needs no desktop, sound or keyboard, so passing them is
+not the whole gate.
+
+We treat each other [with respect](CODE_OF_CONDUCT.md). By contributing you accept the [GPL 3 or later](LICENSE).

@@ -32,13 +32,13 @@ pub const SIGNATURE_REGISTER_EVENT: &str = "sass";
 pub const SIGNATURE_UNREGISTER_EVENT: &str = "ss";
 
 #[cfg(target_os = "linux")]
-pub(crate) const fn request_register_event(input_event: &str) -> RequestBatch<'_> {
+pub(crate) const fn request_register_event(event_name: &str) -> RequestBatch<'_> {
     RequestBatch {
         destination: Some(RECORD_DESTINATION),
-        file_path: RECORD_PATH,
+        path: RECORD_PATH,
         interface: INTERFACE_ORG_A11Y_ATSPI_REGISTRY,
         member: METHOD_ORG_A11Y_ATSPI_REGISTRY_REGISTER_EVENT,
-        call_arguments: ArgumentsBatch::RegisterEvent(input_event),
+        call_arguments: ArgumentsBatch::RegisterEvent(event_name),
     }
 }
 
@@ -49,7 +49,7 @@ pub(crate) fn register_event(bus: &mut SessionBus, event: &str) -> Result<String
     bus.invoke(
         Call {
             destination: Some(RECORD_DESTINATION),
-            file_path: request.file_path,
+            path: request.path,
             interface: request.interface,
             member: request.member,
             signature: request.call_arguments.signature(),
@@ -68,13 +68,13 @@ pub(crate) fn register_event(bus: &mut SessionBus, event: &str) -> Result<String
 /// [`ErrorCable::NulInString`] if any text contains a nul, or [`ErrorCable::BufferInsufficient`].
 pub fn write_register_event(
     output_writer: &mut Writer<'_>,
-    input_event: &str,
+    event_name: &str,
     properties: &[&str],
     name_bus_application: &str,
 ) -> Result<(), ErrorCable> {
     write_request_org_a11y_atspi_registry_register_event(
         output_writer,
-        input_event,
+        event_name,
         |output_writer| {
             let mark = output_writer.open_list(TypeUnique::new(b"s")?)?;
             for property in properties {
@@ -92,7 +92,7 @@ pub fn write_register_event(
 /// [`ErrorCable::NulInString`] if the text contains a nul, or [`ErrorCable::BufferInsufficient`].
 pub fn write_unregister_event(
     output_writer: &mut Writer<'_>,
-    input_event: &str,
+    event_name: &str,
 ) -> Result<(), ErrorCable> {
-    write_request_org_a11y_atspi_registry_deregister_event(output_writer, input_event, "")
+    write_request_org_a11y_atspi_registry_deregister_event(output_writer, event_name, "")
 }

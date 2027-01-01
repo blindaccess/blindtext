@@ -28,10 +28,10 @@ fn response(entries: &[(&str, &str)], startup_state: i32, end_point: i32) -> Vec
     let dictionary = message_body
         .open_list(TypeUnique::new(b"(ss)").unwrap())
         .unwrap();
-    for (keycode, input_value) in entries {
+    for (keycode, value) in entries {
         message_body.open_structure().unwrap();
         message_body.write_string(keycode).unwrap();
-        message_body.write_string(input_value).unwrap();
+        message_body.write_string(value).unwrap();
         message_body.close_structure();
     }
     message_body.close_list(dictionary).unwrap();
@@ -94,12 +94,8 @@ fn collects_segment_attributes_at_requested_position() {
 // A spelling marker can coexist with a separate validity warning.
 #[test]
 fn reads_the_exact_spelling_marker_without_overwriting_validity() {
-    for (input_value, misspelled) in [("misspelled", true), ("false", false), ("unknown", false)] {
-        let bytes = response(
-            &[("text-spelling", input_value), ("invalid", "grammar")],
-            2,
-            4,
-        );
+    for (value, misspelled) in [("misspelled", true), ("false", false), ("unknown", false)] {
+        let bytes = response(&[("text-spelling", value), ("invalid", "grammar")], 2, 4);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
         let layout = read_format(&correspondence, 2, FormatProvider::Atspi)
             .unwrap()
@@ -235,14 +231,14 @@ fn decodes_negative_indent_and_distinguishes_zero_from_missing_margin() {
 
 #[test]
 fn normalizes_offset_according_to_provider() {
-    for (input_value, provider, anticipated) in [
+    for (value, provider, anticipated) in [
         ("1536", FormatProvider::Gtk, Some(1.5)),
         ("-2048", FormatProvider::Gtk, Some(-2.0)),
         ("-2", FormatProvider::Atspi, Some(-2.0)),
         ("0", FormatProvider::Gtk, Some(0.0)),
         ("inf", FormatProvider::Gtk, None),
     ] {
-        let bytes = response(&[("rise", input_value)], 0, 2);
+        let bytes = response(&[("rise", value)], 0, 2);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
         let value_format = read_format(&correspondence, 1, provider)
             .unwrap()

@@ -60,10 +60,10 @@ impl CollectionQueries for ServiceMirror {
         roles: &'static [Role],
         origin: CollectionOrigin,
     ) -> Result<bool, QueryRefusal> {
-        let Some((sender, file_path)) = self.mirror().reference(document) else {
+        let Some((sender, path)) = self.mirror().reference(document) else {
             return Ok(false);
         };
-        let (sender, file_path) = (sender.to_owned(), file_path.to_owned());
+        let (sender, path) = (sender.to_owned(), path.to_owned());
         let anchor = match origin {
             CollectionOrigin::Root => None,
             CollectionOrigin::Relative { object, .. } => {
@@ -83,7 +83,7 @@ impl CollectionQueries for ServiceMirror {
             &mut request.request,
             ReferenceObject {
                 sender: &sender,
-                path: &file_path,
+                path: &path,
             },
             MethodIndividual {
                 interface: INTERFACE_ORG_A11Y_ATSPI_COLLECTION,

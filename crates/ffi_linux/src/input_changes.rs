@@ -76,7 +76,7 @@ impl PathDirectory {
                 openat(devices, "input", FLAGS_DIRECTORY, Mode::empty())
             }
             #[cfg(test)]
-            Self::Test(file_path) => open(file_path, FLAGS_DIRECTORY, Mode::empty()),
+            Self::Test(folder) => open(folder, FLAGS_DIRECTORY, Mode::empty()),
         }
     }
 }
@@ -85,7 +85,7 @@ impl PathDirectory {
 #[derive(Debug)]
 pub struct ObserverChangesInput {
     resources: Option<Resources>,
-    file_path: PathDirectory,
+    directory_path: PathDirectory,
 }
 
 impl ObserverChangesInput {
@@ -101,8 +101,8 @@ impl ObserverChangesInput {
         Self::from_path(PathDirectory::Platform)
     }
 
-    fn from_path(file_path: PathDirectory) -> rustix::io::Result<Self> {
-        let directory = file_path.open_resource()?;
+    fn from_path(directory_path: PathDirectory) -> rustix::io::Result<Self> {
+        let directory = directory_path.open_resource()?;
         let notices =
             inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)?;
         let hyperlink = format!("/proc/self/fd/{}", directory.as_raw_fd());
@@ -113,7 +113,7 @@ impl ObserverChangesInput {
                 directory,
                 monitoring,
             }),
-            file_path,
+            directory_path,
         })
     }
 
@@ -162,8 +162,8 @@ impl ObserverChangesInput {
         let Some(resources) = self.resources.as_ref() else {
             return Ok(false);
         };
-        let current_item = self.file_path.open_resource()?;
-        let state_current = fstat(current_item)?;
+        let reopened = self.directory_path.open_resource()?;
+        let state_current = fstat(reopened)?;
         let state_anchor = fstat(&resources.directory)?;
         Ok(state_current.st_dev == state_anchor.st_dev
             && state_current.st_ino == state_anchor.st_ino)
@@ -175,8 +175,8 @@ impl ObserverChangesInput {
     }
 
     #[cfg(test)]
-    fn open_in(file_path: &std::path::Path) -> rustix::io::Result<Self> {
-        Self::from_path(PathDirectory::Test(file_path.to_path_buf()))
+    fn open_in(folder: &std::path::Path) -> rustix::io::Result<Self> {
+        Self::from_path(PathDirectory::Test(folder.to_path_buf()))
     }
 }
 

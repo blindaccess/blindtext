@@ -20,9 +20,9 @@ const GREETING: &[u8] = b"\0AUTH EXTERNAL 31303030\r\n";
 // The folder goes away with the test, also when it fails.
 fn create_server() -> io::Result<(UnixListener, TempDir, String)> {
     let folder = tempfile::tempdir()?;
-    let file_path = folder.path().join("authentication.sock");
-    let server = UnixListener::bind(&file_path)?;
-    let direction_value = unix_path_address(&file_path);
+    let socket_path = folder.path().join("authentication.sock");
+    let server = UnixListener::bind(&socket_path)?;
+    let direction_value = unix_path_address(&socket_path);
     Ok((server, folder, direction_value))
 }
 

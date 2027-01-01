@@ -9,7 +9,7 @@ mod cutoff_trials;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod linux {
-    use super::cutoff_trials::{Clock, Waits, distance, report, series};
+    use super::cutoff_trials::{Clock, Waits, distance, report, series, while_active};
     use application_layer::CutoffImmediate;
     use domain::PolicyCutoffKeyboard::AnyKeystroke;
     use ffi_linux::{
@@ -126,9 +126,7 @@ mod linux {
             let received = monitor
                 .next_event_with_cutoff(AnyKeystroke, &heard, &Ignored)
                 .map_err(|_| "the desktop monitor failed")?;
-            let symbol = received
-                .as_ref()
-                .map(|received| received.input_event.symbol);
+            let symbol = received.as_ref().map(|received| received.key.symbol);
             clock.take_from(&heard, symbol == Some(SYMBOL));
             if received.is_none() {
                 thread::park_timeout(Duration::from_millis(200));
@@ -166,9 +164,9 @@ mod linux {
         let answered = thread::scope(|scope| -> Outcome<Vec<[Instant; 3]>> {
             let reading = scope.spawn(|| read_passively(reader, &passive, &active));
             let typing = scope.spawn(|| {
-                let answered = type_keys(keyboard, presses, [&passive, &desktop]);
-                active.store(false, Ordering::Release);
-                answered
+                while_active(&active, || {
+                    type_keys(keyboard, presses, [&passive, &desktop])
+                })
             });
             read_monitor(&mut monitor, &desktop, &active)?;
             reading.join().map_err(|_| "the passive thread failed")??;
@@ -203,7 +201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let presses = std::env::args()
         .nth(1)
         .ok_or("usage: cutoff_gain PRESSES")?;
-    linux::measure(presses.parse()?)
+    linux::measure(cutoff_trials::presses_of(&presses)?)
 }
 
 #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]

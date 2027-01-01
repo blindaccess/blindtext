@@ -123,11 +123,8 @@ impl LinkRequest {
         let mirror = service.mirror();
         self.name_mark = mark_of(mirror, link);
         // The beginning of a path that does not fit would be another object.
-        let source = mirror.reference(link).and_then(|(sender, file_path)| {
-            ObjectAddress::from_reference(ReferenceObject {
-                sender,
-                path: file_path,
-            })
+        let source = mirror.reference(link).and_then(|(sender, path)| {
+            ObjectAddress::from_reference(ReferenceObject { sender, path })
         });
         let started = source.is_some_and(|source| {
             let source = source.as_reference();

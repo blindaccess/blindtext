@@ -86,7 +86,7 @@ pub struct ReaderConfig {
     pub package_daniela: Option<VoicePath>,
     /// keeps Daniela's models resident when the system allows it.
     pub block_weights_daniela: bool,
-    /// Daniela's inference threads; zero leaves [`infrastructure_speech::THREADS_PER_OMISSION`].
+    /// Daniela's inference threads; zero leaves `infrastructure_speech::THREADS_PER_OMISSION`.
     pub threads_daniela: u8,
     /// Daniela's pitch adjustment when preparing the voice.
     pub tone_daniela: domain::DanielaPitch,

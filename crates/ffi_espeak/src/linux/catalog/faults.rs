@@ -30,26 +30,26 @@ pub enum CodeErrorCatalogVoices {
 pub enum ErrorCatalogVoices {
     #[error("espeak.catalogo.consulta_anterior_fallida")]
     QueryPreviousFailed,
-    #[error("espeak.catalogo.nulo: {data_field:?}")]
-    NullValue { data_field: FieldCatalogVoices },
-    #[error("espeak.catalogo.vacio: {data_field:?}")]
-    Blank { data_field: FieldCatalogVoices },
-    #[error("espeak.catalogo.limite: {data_field:?}, máximo {greatest}")]
+    #[error("espeak.catalogo.nulo: {field:?}")]
+    NullValue { field: FieldCatalogVoices },
+    #[error("espeak.catalogo.vacio: {field:?}")]
+    Blank { field: FieldCatalogVoices },
+    #[error("espeak.catalogo.limite: {field:?}, máximo {greatest}")]
     Limit {
-        data_field: FieldCatalogVoices,
+        field: FieldCatalogVoices,
         greatest: usize,
     },
-    #[error("espeak.catalogo.sin_terminacion: {data_field:?}")]
-    WithoutTermination { data_field: FieldCatalogVoices },
-    #[error("espeak.catalogo.utf8: {data_field:?}")]
+    #[error("espeak.catalogo.sin_terminacion: {field:?}")]
+    WithoutTermination { field: FieldCatalogVoices },
+    #[error("espeak.catalogo.utf8: {field:?}")]
     Utf8 {
-        data_field: FieldCatalogVoices,
+        field: FieldCatalogVoices,
         #[source]
         source_object: Utf8Error,
     },
-    #[error("espeak.catalogo.reserva: {data_field:?}")]
+    #[error("espeak.catalogo.reserva: {field:?}")]
     Reserve {
-        data_field: FieldCatalogVoices,
+        field: FieldCatalogVoices,
         #[source]
         source_object: TryReserveError,
     },

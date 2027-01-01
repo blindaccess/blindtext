@@ -89,7 +89,7 @@ impl LevelLogical {
         self.pending
     }
 
-    pub(super) const fn input_value(&self) -> Option<usize> {
+    pub(super) const fn value(&self) -> Option<usize> {
         self.tier
     }
 

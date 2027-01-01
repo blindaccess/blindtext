@@ -24,24 +24,24 @@ impl SocketUnix {
     /// If the server has its connection queue full, the kernel responds `EAGAIN`; it is retried
     /// with short waits until `upper_bound`, an absolute instant. The connection may remain in progress.
     /// After the socket is ready for writing, it is checked with
-    /// [`confirm_connection`](Self::confirmar_conexion).
+    /// [`confirm_connection`](Self::confirm_connection).
     ///
     /// # Errors
     /// Returns the system error if the socket cannot be created or the connection cannot start, and
     /// `ETIMEDOUT` if the queue stayed full when `upper_bound` expired.
     pub fn establish_connection(
-        file_path: &Path,
+        socket_path: &Path,
         upper_bound: Instant,
     ) -> rustix::io::Result<Self> {
-        let direction_value = SocketAddrUnix::new(file_path)?;
+        let direction_value = SocketAddrUnix::new(socket_path)?;
         Self::connect_direction(&direction_value, upper_bound)
     }
 
     /// Opens a socket and starts the connection to a Linux abstract name.
     ///
     /// The name does not include the leading null byte; it creates no files. It retries `EAGAIN`
-    /// until `upper_bound`, as [`establish_connection`](Self::conectar) does, and the connection may remain in
-    /// progress: it is completed with [`confirm_connection`](Self::confirmar_conexion).
+    /// until `upper_bound`, as [`establish_connection`](Self::establish_connection) does, and the connection may remain in
+    /// progress: it is completed with [`confirm_connection`](Self::confirm_connection).
     ///
     /// # Errors
     /// Returns the system error if the name exceeds the limit or the connection fails, and
@@ -55,13 +55,14 @@ impl SocketUnix {
         direction_value: &SocketAddrUnix,
         upper_bound: Instant,
     ) -> rustix::io::Result<Self> {
-        Self::connect_noticing(direction_value, upper_bound, || {})
+        Self::connect_noticing(direction_value, upper_bound, Instant::now, || {})
     }
 
-    /// Connects, and tells each rejection before waiting for the next attempt.
+    /// Connects with the clock given, and tells each rejection before waiting for the next attempt.
     fn connect_noticing(
         direction_value: &SocketAddrUnix,
         upper_bound: Instant,
+        now: impl Fn() -> Instant,
         mut rejected: impl FnMut(),
     ) -> rustix::io::Result<Self> {
         let descriptor = socket_with(
@@ -73,7 +74,7 @@ impl SocketUnix {
 
         let mut wait_period = WAIT_INITIAL;
         // a connection made once the time is over would take a place that nobody waits for
-        if Instant::now() >= upper_bound {
+        if now() >= upper_bound {
             return Err(Errno::TIMEDOUT);
         }
         let connection_in_progress = loop {
@@ -82,14 +83,14 @@ impl SocketUnix {
                 Err(Errno::INPROGRESS) => break true,
                 // Connection queue full: the same socket serves to retry.
                 Err(Errno::AGAIN | Errno::INTR) => {
-                    let remaining = upper_bound.saturating_duration_since(Instant::now());
+                    let remaining = upper_bound.saturating_duration_since(now());
                     if remaining.is_zero() {
                         return Err(Errno::TIMEDOUT);
                     }
                     rejected();
                     std::thread::sleep(wait_period.min(remaining));
                     // a busy computer may wake this thread much later
-                    if Instant::now() >= upper_bound {
+                    if now() >= upper_bound {
                         return Err(Errno::TIMEDOUT);
                     }
                     wait_period = wait_period.saturating_mul(2).min(WAIT_MAXIMUM);
@@ -163,13 +164,13 @@ mod test_suite {
 
     #[test]
     fn connects_to_local_server_with_required_flags() -> Result<(), Box<dyn Error>> {
-        let file_path = std::env::temp_dir().join(format!(
+        let socket_path = std::env::temp_dir().join(format!(
             "blindtext-socket-{}-{}.sock",
             std::process::id(),
             COUNTER_PATHS.fetch_add(1, Ordering::Relaxed)
         ));
-        let server = UnixListener::bind(&file_path)?;
-        let mut client = SocketUnix::establish_connection(&file_path, in_a_second())?;
+        let server = UnixListener::bind(&socket_path)?;
+        let mut client = SocketUnix::establish_connection(&socket_path, in_a_second())?;
 
         assert!(fcntl_getfd(client.as_fd())?.contains(FdFlags::CLOEXEC));
         assert!(fcntl_getfl(client.as_fd())?.contains(OFlags::NONBLOCK));
@@ -179,7 +180,7 @@ mod test_suite {
         assert!(client.is_connected());
 
         drop(server);
-        std::fs::remove_file(file_path)?;
+        std::fs::remove_file(socket_path)?;
         Ok(())
     }
 
@@ -188,25 +189,25 @@ mod test_suite {
     }
 
     fn server_with_the_queue_full() -> Result<(UnixListener, std::path::PathBuf), Box<dyn Error>> {
-        let file_path = std::env::temp_dir().join(format!(
+        let socket_path = std::env::temp_dir().join(format!(
             "blindtext-socket-backlog-{}-{}.sock",
             std::process::id(),
             COUNTER_PATHS.fetch_add(1, Ordering::Relaxed)
         ));
-        let server = UnixListener::bind(&file_path)?;
+        let server = UnixListener::bind(&socket_path)?;
         rustix::net::listen(&server, 0)?;
-        Ok((server, file_path))
+        Ok((server, socket_path))
     }
 
     #[test]
     fn full_queue_deadline_expires_with_etimedout() -> Result<(), Box<dyn Error>> {
-        let (server, file_path) = server_with_the_queue_full()?;
-        let _first_client = SocketUnix::establish_connection(&file_path, in_a_second())?;
+        let (server, socket_path) = server_with_the_queue_full()?;
+        let _first_client = SocketUnix::establish_connection(&socket_path, in_a_second())?;
 
         let startup_state = Instant::now();
         let deadline = Duration::from_millis(60);
         assert!(matches!(
-            SocketUnix::establish_connection(&file_path, startup_state + deadline),
+            SocketUnix::establish_connection(&socket_path, startup_state + deadline),
             Err(rustix::io::Errno::TIMEDOUT)
         ));
         let elapsed_time = startup_state.elapsed();
@@ -220,7 +221,7 @@ mod test_suite {
         );
 
         drop(server);
-        std::fs::remove_file(file_path)?;
+        std::fs::remove_file(socket_path)?;
         Ok(())
     }
 
@@ -228,14 +229,14 @@ mod test_suite {
     fn retries_eagain_and_connects_when_server_queue_has_space() -> Result<(), Box<dyn Error>> {
         // Regression: before, EAGAIN came out as an immediate error even when the server accepted
         // right away.
-        let (server, file_path) = server_with_the_queue_full()?;
-        let _first_client = SocketUnix::establish_connection(&file_path, in_a_second())?;
+        let (server, socket_path) = server_with_the_queue_full()?;
+        let _first_client = SocketUnix::establish_connection(&socket_path, in_a_second())?;
         // The queue gets its place back only after the first rejection.
         let mut rejections = 0;
         let mut accepted = Ok(());
         let limit = Instant::now() + Duration::from_secs(5);
-        let address = SocketAddrUnix::new(&file_path)?;
-        let mut client = SocketUnix::connect_noticing(&address, limit, || {
+        let address = SocketAddrUnix::new(&socket_path)?;
+        let mut client = SocketUnix::connect_noticing(&address, limit, Instant::now, || {
             if rejections == 0 {
                 accepted = server.accept().map(|_| ());
             }
@@ -246,45 +247,53 @@ mod test_suite {
         let _ = server.accept()?;
         assert!(client.confirm_connection()?);
 
-        std::fs::remove_file(file_path)?;
+        std::fs::remove_file(socket_path)?;
         Ok(())
     }
 
     // A place that comes after the deadline is not taken.
     #[test]
     fn a_late_place_is_not_taken() -> Result<(), Box<dyn Error>> {
-        let (server, file_path) = server_with_the_queue_full()?;
-        let _first_client = SocketUnix::establish_connection(&file_path, in_a_second())?;
-        let limit = Instant::now() + Duration::from_millis(50);
-        let address = SocketAddrUnix::new(&file_path)?;
+        let (server, socket_path) = server_with_the_queue_full()?;
+        let _first_client = SocketUnix::establish_connection(&socket_path, in_a_second())?;
+        let start = Instant::now();
+        let limit = start + Duration::from_millis(50);
+        let clock = std::cell::Cell::new(start);
+        let address = SocketAddrUnix::new(&socket_path)?;
         let mut accepted = None;
-        let late = SocketUnix::connect_noticing(&address, limit, || {
-            while Instant::now() < limit {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            accepted.get_or_insert_with(|| server.accept().map(|_| ()));
-        });
+        // whatever this process waits, the time only goes on with the first rejection
+        std::thread::sleep(Duration::from_millis(60));
+        let late = SocketUnix::connect_noticing(
+            &address,
+            limit,
+            || clock.get(),
+            || {
+                assert!(accepted.is_none(), "it tried again after the deadline");
+                accepted = Some(server.accept().map(|_| ()));
+                clock.set(limit);
+            },
+        );
         assert!(matches!(late, Err(rustix::io::Errno::TIMEDOUT)));
         assert!(matches!(accepted, Some(Ok(()))));
-        std::fs::remove_file(file_path)?;
+        std::fs::remove_file(socket_path)?;
         Ok(())
     }
 
     // With the time already over, a free server does not get a connection that nobody waits for.
     #[test]
     fn nothing_is_connected_once_the_time_is_over() -> Result<(), Box<dyn Error>> {
-        let file_path = std::env::temp_dir().join(format!(
+        let socket_path = std::env::temp_dir().join(format!(
             "blindtext-socket-late-{}-{}.sock",
             std::process::id(),
             COUNTER_PATHS.fetch_add(1, Ordering::Relaxed)
         ));
-        let server = UnixListener::bind(&file_path)?;
+        let server = UnixListener::bind(&socket_path)?;
         server.set_nonblocking(true)?;
-        let late = SocketUnix::establish_connection(&file_path, Instant::now());
+        let late = SocketUnix::establish_connection(&socket_path, Instant::now());
         assert!(matches!(late, Err(rustix::io::Errno::TIMEDOUT)));
         let waiting = server.accept().map_err(|error| error.kind());
         assert!(matches!(waiting, Err(std::io::ErrorKind::WouldBlock)));
-        std::fs::remove_file(file_path)?;
+        std::fs::remove_file(socket_path)?;
         Ok(())
     }
 

@@ -53,8 +53,8 @@ impl ArgumentsBatch<'_> {
                 output_writer.write_string(one)?;
                 output_writer.write_string(two)
             }
-            Self::RegisterEvent(input_event) => {
-                write_register_event(output_writer, input_event, &PROPERTIES_REQUESTED, "")
+            Self::RegisterEvent(event_name) => {
+                write_register_event(output_writer, event_name, &PROPERTIES_REQUESTED, "")
             }
             Self::Integer(integer) | Self::DisplacementWithDefaults(integer) => {
                 self.write_integer(output_writer, *integer)

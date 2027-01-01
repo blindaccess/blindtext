@@ -1,7 +1,7 @@
 #!/bin/sh
 # installs or uninstalls the reader as a service of the user's graphical session. Linux only.
 #
-# uso: scripts/install-service.sh [--binario RUTA] [--unidad RUTA] [--recompilar]
+# usage: scripts/install-service.sh [--binario PATH] [--unidad PATH] [--recompilar]
 #        scripts/install-service.sh --desinstalar
 #
 # copies the binary to ~/.local/bin/blindtext and the unit to

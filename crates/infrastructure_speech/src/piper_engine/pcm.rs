@@ -127,7 +127,7 @@ impl WriterPcm {
     pub(super) fn pending_items(&self, mark: MarkGeneration) -> u64 {
         // When the generation changes, any old PCM still left precedes the new one.
         match self.start_generation {
-            Some((current_item, startup_state)) if current_item == mark => self
+            Some((counted, startup_state)) if counted == mark => self
                 .total_pending()
                 .min(self.written_records.wrapping_sub(startup_state)),
             _ => 0,
@@ -141,7 +141,7 @@ pub(super) struct ReaderPcm {
     pub(super) replaced: Arc<Replaced>,
     /// The order of the messages that are arriving.
     order: u64,
-    current_item: Option<MessagePcm>,
+    front: Option<MessagePcm>,
     /// Failures that came before the next audio, which are still to be told.
     failures: Vec<MessagePcm>,
     from: usize,
@@ -154,7 +154,7 @@ pub(super) struct ReaderPcm {
 impl ReaderPcm {
     /// Includes the frame removed halfway and, until drained, the frames of an old generation.
     pub(super) fn has_pending_items(&self) -> bool {
-        self.current_item.is_some() || !self.failures.is_empty() || self.ring.there_is_pending()
+        self.front.is_some() || !self.failures.is_empty() || self.ring.there_is_pending()
     }
 
     pub(super) fn writer_wait(&self) -> bool {
@@ -175,13 +175,13 @@ impl ReaderPcm {
     pub(super) fn front_order(&mut self, current_state: MarkGeneration) -> Option<u64> {
         self.search_current(current_state);
         while let Some(failure) = self
-            .current_item
+            .front
             .take_if(|message| matches!(message, MessagePcm::Failure { .. }))
         {
             self.failures.push(failure);
             self.search_current(current_state);
         }
-        let is_audio = matches!(self.current_item, Some(MessagePcm::ProcessingBlock(_)));
+        let is_audio = matches!(self.front, Some(MessagePcm::ProcessingBlock(_)));
         is_audio.then_some(self.order)
     }
 
@@ -213,7 +213,7 @@ impl ReaderPcm {
         let mut copied_items = 0;
         while copied_items < destination.len() {
             self.search_current(current_state);
-            match self.current_item.as_ref() {
+            match self.front.as_ref() {
                 Some(MessagePcm::ProcessingBlock(_)) => {
                     let Some(quantity) = self.copy_block(destination, copied_items) else {
                         break;
@@ -222,7 +222,7 @@ impl ReaderPcm {
                 }
                 Some(MessagePcm::Failure { .. }) if copied_items > 0 => break,
                 Some(MessagePcm::Failure { .. }) => {
-                    if let Some(MessagePcm::Failure { error, .. }) = self.current_item.take() {
+                    if let Some(MessagePcm::Failure { error, .. }) = self.front.take() {
                         return Err(error);
                     }
                 }
@@ -237,7 +237,7 @@ impl ReaderPcm {
 
     /// Copies the current block or stops reading upon another order.
     fn copy_block(&mut self, destination: &mut [f32], copied_items: usize) -> Option<usize> {
-        let Some(MessagePcm::ProcessingBlock(block_segment)) = self.current_item.as_ref() else {
+        let Some(MessagePcm::ProcessingBlock(block_segment)) = self.front.as_ref() else {
             return None;
         };
         if self.separate
@@ -260,11 +260,11 @@ impl ReaderPcm {
 
     fn search_current(&mut self, current_state: MarkGeneration) {
         loop {
-            if self.current_item.is_none() {
+            if self.front.is_none() {
                 match self.ring.receive() {
                     Reading::Element(correspondence) => {
                         self.order = correspondence.order().unwrap_or(self.order);
-                        self.current_item = Some(correspondence);
+                        self.front = Some(correspondence);
                     }
                     Reading::Blank => return,
                     Reading::Disconnected => {
@@ -275,17 +275,17 @@ impl ReaderPcm {
             }
             let wanted = !self.replaced.drops(self.order);
             if self
-                .current_item
+                .front
                 .as_ref()
                 .is_some_and(|correspondence| wanted && correspondence.mark() == current_state)
             {
                 return;
             }
-            match self.current_item.as_ref() {
+            match self.front.as_ref() {
                 Some(MessagePcm::ProcessingBlock(_)) => {
                     self.consume(SAMPLES_PER_FRAME - self.from);
                 }
-                Some(MessagePcm::Failure { .. }) => self.current_item = None,
+                Some(MessagePcm::Failure { .. }) => self.front = None,
                 None => return,
             }
         }
@@ -294,7 +294,7 @@ impl ReaderPcm {
     fn consume(&mut self, quantity: usize) {
         self.from += quantity;
         if self.from == SAMPLES_PER_FRAME {
-            self.current_item = None;
+            self.front = None;
             self.from = 0;
         }
         let read_items = self
@@ -323,7 +323,7 @@ pub(super) fn create_pcm() -> Result<(WriterPcm, ReaderPcm), ErrorCreationRing> 
             consumption,
             replaced: Arc::default(),
             order: 0,
-            current_item: None,
+            front: None,
             failures: Vec::with_capacity(USUAL_FAILURES),
             from: 0,
             startup_state: None,

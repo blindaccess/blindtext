@@ -7,59 +7,51 @@ use messages::{
 
 pub struct Input {
     pub keycode: String,
-    pub spoken_text: String,
+    pub text: String,
 }
-fn add_to_end(rows: &mut Vec<Input>, keycode: String, spoken_text: impl Into<String>) {
+fn add_to_end(rows: &mut Vec<Input>, keycode: String, text: impl Into<String>) {
     rows.push(Input {
         keycode,
-        spoken_text: spoken_text.into(),
+        text: text.into(),
     });
 }
 fn letters(rows: &mut Vec<Input>) -> std::fmt::Result {
     for c in LETTERS_PACKAGE_DANIELA.chars() {
         for letter in std::iter::once(c).chain(c.to_uppercase()) {
-            let mut spoken_text = String::new();
-            write_character(&mut spoken_text, letter)?;
-            add_to_end(
-                rows,
-                KeyClipCharacter::Letter(letter).to_string(),
-                spoken_text,
-            );
+            let mut name = String::new();
+            write_character(&mut name, letter)?;
+            add_to_end(rows, KeyClipCharacter::Letter(letter).to_string(), name);
         }
     }
     Ok(())
 }
 fn digits_and_signs(rows: &mut Vec<Input>) -> std::fmt::Result {
     for numeral in 0_u8..=9 {
-        let mut spoken_text = String::new();
-        write_cardinal(i64::from(numeral), &mut spoken_text)?;
-        add_to_end(
-            rows,
-            KeyClipCharacter::Digit(numeral).to_string(),
-            spoken_text,
-        );
+        let mut words = String::new();
+        write_cardinal(i64::from(numeral), &mut words)?;
+        add_to_end(rows, KeyClipCharacter::Digit(numeral).to_string(), words);
     }
     // All Unicode scalars are queried, without copying the internal catalog.
     for n in 0..=0x0010_ffff {
         if let Some(c) = char::from_u32(n)
-            && let Some(spoken_text) = name_symbol(c, PunctuationLevel::Everyone)
+            && let Some(name) = name_symbol(c, PunctuationLevel::Everyone)
         {
-            add_to_end(rows, KeyClipCharacter::Sign(c).to_string(), spoken_text);
+            add_to_end(rows, KeyClipCharacter::Sign(c).to_string(), name);
         }
     }
     Ok(())
 }
 fn roles(rows: &mut Vec<Input>) {
-    for input_value in 0..=130 {
-        let role = Role::from_value(input_value);
+    for role_number in 0..=130 {
+        let role = Role::from_value(role_number);
         if !matches!(role, Role::NoRecognized(_)) {
-            add_to_end(rows, format!("rol/{input_value:03}"), text_role(role));
+            add_to_end(rows, format!("rol/{role_number:03}"), text_role(role));
         }
     }
 }
 fn states(rows: &mut Vec<Input>) {
-    for input_value in 0..=43 {
-        let Some(current_status) = State::from_value(input_value) else {
+    for state_number in 0..=43 {
+        let Some(current_status) = State::from_value(state_number) else {
             continue;
         };
         if text_state(current_status).is_none() {
@@ -70,29 +62,29 @@ fn states(rows: &mut Vec<Input>) {
             if matches!(role, Role::NoRecognized(_)) {
                 continue;
             }
-            if let Some(spoken_text) = text_state_for_role(current_status, role) {
+            if let Some(label) = text_state_for_role(current_status, role) {
                 add_to_end(
                     rows,
-                    format!("estado/presente/{input_value:02}/rol/{role_value:03}"),
-                    spoken_text,
+                    format!("estado/presente/{state_number:02}/rol/{role_value:03}"),
+                    label,
                 );
             }
         }
     }
-    for input_value in 0..=130 {
-        let role = Role::from_value(input_value);
+    for role_number in 0..=130 {
+        let role = Role::from_value(role_number);
         if matches!(role, Role::NoRecognized(_)) {
             continue;
         }
         for current_status in (0..=43).filter_map(State::from_value) {
-            if let Some(spoken_text) = text_state_absent_for_role(current_status, role) {
+            if let Some(label) = text_state_absent_for_role(current_status, role) {
                 add_to_end(
                     rows,
                     format!(
-                        "estado/ausente/{:02}/rol/{input_value:03}",
+                        "estado/ausente/{:02}/rol/{role_number:03}",
                         current_status.item_index()
                     ),
-                    spoken_text,
+                    label,
                 );
             }
         }

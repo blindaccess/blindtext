@@ -17,21 +17,34 @@ printf 'name=Half\nlanguage=Nowhere\n' >"$home/BlindText/half/voice.info"
 if [ -n "${3:-}" ]; then
     cp -R -- "$3"/. "$home/BlindText/"
     ln -s "${BLINDTEXT_LIBRARIES:?}" "$home/.local/lib/blindtext"
-    # the whole turn has eSpeak, the half voice and each speaker, and then the first one again
-    VOICE_PRESSES=$(python3 -I - "$home/BlindText" <<'PY'
+    python3 -I - "$home/BlindText" >"$lab/voices" <<'PY'
 import json
 from pathlib import Path
+import re
 import sys
 
-folder, turn = Path(sys.argv[1]), 2
-for card in folder.rglob("*.onnx.json"):
-    speakers = json.loads(card.read_text(encoding="utf-8")).get("num_speakers", 1)
-    # after Daniela comes her mix with eSpeak
-    turn += min(speakers, 8) + (card.name == "es_AR-daniela-high.onnx.json")
-turn += len([path for path in folder.rglob("*.zip") if "-voice-" in path.name])
-print(turn + 1)
+# The name of each voice as the reader says it, in the same way as it looks for them.
+for card in Path(sys.argv[1]).rglob("*.onnx.json"):
+    data = json.loads(card.read_text(encoding="utf-8"))
+    file = card.name.removesuffix(".onnx.json")
+    parts = file.split("-")
+    name = parts[1] if len(parts) == 3 and "_" in parts[0] else file
+    speakers = data.get("speaker_id_map") or {}
+    if file == "es_AR-daniela-high":
+        # after Daniela comes her mix with eSpeak
+        print("Daniela\nmixta")
+    elif data.get("num_speakers", 1) < 2:
+        print(name)
+    else:
+        for speaker in sorted(speakers, key=speakers.get)[:8]:
+            print(name, speaker)
+for package in Path(sys.argv[1]).rglob("*.zip"):
+    if found := re.search(r"-voice-[^-]+-([^-]+)", package.name):
+        print(found[1])
 PY
-)
+    export VOICE_INVENTORY="$lab/voices"
+    # the whole turn has eSpeak, the half voice and the ones of the folder, and then the first one again
+    VOICE_PRESSES=$(($(wc -l <"$lab/voices") + 3))
 fi
 for source in "$code"/scripts/*; do
     case "${source##*/}" in
@@ -77,7 +90,8 @@ def steps(fifo, steps_file, _interval_ms):
 driver.steps = steps
 raise SystemExit(driver.main())
 PY
-timeout -k 10s 220s "$lab/measure-text.sh" --modo pasos --tecla-lector insert --binario "$lab/reader" \
+# each press waits four and a half seconds, and the rest is the start, the end and a slow computer
+timeout -k 10s "$((60 + VOICE_PRESSES * 6))s" "$lab/measure-text.sh" --modo pasos --tecla-lector insert --binario "$lab/reader" \
     --salida "$lab/live" >"$lab/live.log" 2>&1 || { tail -5 "$lab/live.log"; exit 1; }
 rm -rf -- "$home/BlindText"
 cat "$output"/*.speech | cut -f2- | tee "$output/said.txt"

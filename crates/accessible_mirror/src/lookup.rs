@@ -12,9 +12,9 @@ use super::{option_flags, web_role};
 impl Mirror {
     /// The identifier of an object by its bus name and its path.
     #[must_use]
-    pub fn id_of(&self, bus: &str, file_path: &str) -> Option<ObjectId> {
+    pub fn id_of(&self, bus: &str, path: &str) -> Option<ObjectId> {
         let table = self.table(self.application_layer(bus)?)?;
-        let slot_index = table.look_up(file_path)?;
+        let slot_index = table.look_up(path)?;
         ObjectId::new(table.slot_index(slot_index)?.id)
     }
 
@@ -45,10 +45,7 @@ impl Mirror {
     #[must_use]
     pub fn reference(&self, id: ObjectId) -> Option<(&str, &str)> {
         let (_, table, slot_index) = self.locate(id)?;
-        Some((
-            table.bus(),
-            table.spoken_text(slot_index, Field::DirectoryPath)?,
-        ))
+        Some((table.bus(), table.text(slot_index, Field::DirectoryPath)?))
     }
 
     /// The data of an object, or `None` if it is not there or only its path is known. Marks the
@@ -67,8 +64,8 @@ impl Mirror {
             application_layer,
             role: web_role::role_in(table, item_position, r),
             states: StateSet::from_bits(r.states),
-            object_name: table.arena().spoken_text(r.object_name),
-            details: table.arena().spoken_text(r.details),
+            object_name: table.arena().text(r.object_name),
+            details: table.arena().text(r.details),
             parent_node: ObjectId::new(r.parent_node),
             amount_children: u32::try_from(r.children)
                 .ok()

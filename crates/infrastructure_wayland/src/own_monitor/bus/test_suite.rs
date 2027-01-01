@@ -81,7 +81,7 @@ fn anybody_may_check_that_the_service_is_alive() {
     let mut buffer = [0; MESSAGE];
     let ping = infrastructure_dbus::ObjectDiagnostic {
         destination: Some(MANAGER),
-        file_path: DirectoryPath::new(MANAGER_PATH).unwrap(),
+        path: DirectoryPath::new(MANAGER_PATH).unwrap(),
     }
     .ping(&mut buffer, OrderBytes::Small, 5)
     .unwrap();

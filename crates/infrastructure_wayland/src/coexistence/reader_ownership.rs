@@ -73,7 +73,7 @@ pub(super) fn lost_reader_name(message: &MessageText<'_>) -> bool {
     let header = message.masthead();
     let fields = &header.data_fields;
     if header.fixed.value_type != TypeMessage::Signal
-        || fields.file_path.map(DirectoryPath::bytes) != Some(b"/org/freedesktop/DBus")
+        || fields.path.map(DirectoryPath::bytes) != Some(b"/org/freedesktop/DBus")
         || fields.interface.map(StringValue::bytes) != Some(b"org.freedesktop.DBus")
         || fields.sender.map(StringValue::bytes) != Some(b"org.freedesktop.DBus")
         || fields.member.map(StringValue::bytes) != Some(b"NameLost")
@@ -82,6 +82,6 @@ pub(super) fn lost_reader_name(message: &MessageText<'_>) -> bool {
         return false;
     }
     let mut body = message.message_body();
-    let name = body.read_string().and_then(StringValue::spoken_text);
+    let name = body.read_string().and_then(StringValue::text);
     name.ok() == Some(READER_NAME) && body.remaining() == 0
 }

@@ -150,6 +150,7 @@ bash scripts/verify_project.sh
 
 - [Arquitectura](docs/arquitectura.md), [decisiones](docs/decisiones.md) y [estado](docs/plan/estado.md)
 - [Cómo colaborar](CONTRIBUTING.md) y [pruebas con programas reales](scripts/acceptance/README.md)
+- [Cómo nos tratamos](CODE_OF_CONDUCT.md) y [cómo avisar en privado de un problema de seguridad](SECURITY.md)
 
 Toda ayuda sirve: código, traducciones y, sobre todo, contar cómo te va usándolo.
 

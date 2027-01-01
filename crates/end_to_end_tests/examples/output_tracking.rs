@@ -64,8 +64,8 @@ mod linux {
 
         fn execute_processing(&mut self, output_result: &mut [f32]) {
             let mut _guard_measurement = self.measurement.guard_unwind();
-            let input_value = self.counters.amplitudes.load(Ordering::Acquire);
-            let [izq0, izq1, izq2, izq3, der0, der1, der2, der3] = input_value.to_le_bytes();
+            let packed = self.counters.amplitudes.load(Ordering::Acquire);
+            let [izq0, izq1, izq2, izq3, der0, der1, der2, der3] = packed.to_le_bytes();
             let left = f32::from_bits(u32::from_le_bytes([izq0, izq1, izq2, izq3]));
             let right = f32::from_bits(u32::from_le_bytes([der0, der1, der2, der3]));
             for frame_state in output_result.as_chunks_mut::<2>().0 {
@@ -76,7 +76,7 @@ mod linux {
                     .measurement
                     .before_of_process(&self.counters.life.measurement, self.positive);
                 for (&(left, right), count) in PHASES.iter().zip(&self.counters.per_phase) {
-                    if input_value == amplitudes(left, right) {
+                    if packed == amplitudes(left, right) {
                         count.fetch_add(1, Ordering::Release);
                     }
                 }

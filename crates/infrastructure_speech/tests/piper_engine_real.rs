@@ -112,18 +112,18 @@ mod linux {
         let pane = FREQUENCY / 200;
         let threshold = 10.0_f32.powf(-50.0 / 20.0);
         let mut greater = 0;
-        let mut current_item = 0;
+        let mut gap = 0;
         for audio_chunk in pcm.chunks(pane) {
             let energy =
                 audio_chunk.iter().map(|m| m * m).sum::<f32>() / audio_chunk.len().max(1) as f32;
             if energy.sqrt() < threshold {
-                current_item += audio_chunk.len();
+                gap += audio_chunk.len();
             } else {
-                greater = greater.max(current_item);
-                current_item = 0;
+                greater = greater.max(gap);
+                gap = 0;
             }
         }
-        greater.max(current_item)
+        greater.max(gap)
     }
 
     fn engine() -> Piper {
@@ -185,13 +185,36 @@ mod linux {
 
     // The model works on one sentence at a time, and a cut does not wait for it.
     fn a_long_text_starts_and_stops_like_a_short_one(engine: &mut Piper) {
-        let long_form = [PHRASE; 40].join(" ");
-        let short = first_sound(engine, "Los documentos están listos.");
-        let long = first_sound(engine, &long_form);
-        assert!(long < short * 4, "{short:?} y {long:?}");
-        let after_cut = first_sound(engine, "El correo llegó esta mañana.");
-        assert!(after_cut < short * 4, "{short:?} y {after_cut:?}");
+        let [mut short, mut long, mut after_cut] = [const { Vec::new() }; 3];
+        // each round has words of its own, so that no answer comes from what is remembered
+        for name in ["Ana", "Bruno", "Carla", "Dardo", "Elena"] {
+            short.push(first_sound(engine, &format!("{name} llegó temprano.")));
+            let text = format!("{name} cerró la ventana. {}", [PHRASE; 40].join(" "));
+            long.push(first_sound(engine, &text));
+            after_cut.push(first_sound(engine, &format!("{name} salió tarde.")));
+        }
         engine.cancel().expect("cancelar");
+        let [short, long, after_cut] = [short, long, after_cut].map(median);
+        assert!(long < short * 4, "{short:?} y {long:?}");
+        assert!(after_cut < short * 4, "{short:?} y {after_cut:?}");
+    }
+
+    // The one in the middle, which a pause of the computer in one of them does not change.
+    fn median(mut times: Vec<Duration>) -> Duration {
+        times.sort_unstable();
+        times[times.len() / 2]
+    }
+
+    #[test]
+    fn a_single_pause_does_not_change_the_median() {
+        let usual = Duration::from_millis(20);
+        for place in 0..5 {
+            let mut times = vec![usual; 5];
+            times[place] += Duration::from_millis(300);
+            assert_eq!(median(times), usual);
+        }
+        // a delay of every cut is not a pause
+        assert!(median(vec![usual * 15; 5]) >= usual * 4);
     }
 
     // Time from an urgent order to its first sample.

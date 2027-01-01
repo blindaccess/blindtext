@@ -38,12 +38,12 @@ pub fn execute() -> Outcome<()> {
 fn phase(
     voice: &mut Espeak,
     object_name: &str,
-    spoken_text: &str,
+    text: &str,
     operation_mode: SpellingMode,
 ) -> Outcome<()> {
     println!("BT_PHASE_BEGIN {object_name}");
     io::stdout().flush()?;
-    start_spelling(voice, spoken_text, Priority::Enqueue, operation_mode)?;
+    start_spelling(voice, text, Priority::Enqueue, operation_mode)?;
     let (samples, no_zero) = consume(voice)?;
     if samples == 0 || !no_zero {
         return Err(io::Error::other("deletreo.sin_pcm").into());

@@ -11,10 +11,6 @@ workspace = true
 
 [dependencies]
 
-[[test]]
-name = "failed_start"
-harness = false
-
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 libloading.workspace = true

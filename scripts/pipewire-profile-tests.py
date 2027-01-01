@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""pruebas de los helpers python del lanzador de pipewire.
+"""Tests of the Python helpers of the pipewire launcher.
 
-uso: python3 pipewire-profile-tests.py /ruta/al/scripts/pipewire-output-tests.sh
-extrae el heredoc Python, compila solo las dos funciones puras y no ejecuta
-el cuerpo del heredoc, el shell ni procesos externos.
+usage: python3 pipewire-profile-tests.py /path/to/scripts/pipewire-output-tests.sh
+It extracts the Python heredoc, compiles only the two pure functions, and runs neither the body of
+the heredoc, the shell nor external processes.
 """
 
 import ast
@@ -23,7 +23,7 @@ def load_functions(path_script: str) -> dict[str, Any]:
     spoken_text = Path(path_script).read_text(encoding="utf-8")
     heredoc = re.search(r"(?ms)^cat > .*? <<'PY'\n(.*?)^PY\s*$", spoken_text)
     if heredoc is None:
-        raise RuntimeError("no se encontró el heredoc Python")
+        raise RuntimeError("the Python heredoc was not found")
     tree = ast.parse(heredoc.group(1))
     mandatory_state = {"validate_profile_path", "is_descendant"}
     functions = {
@@ -32,9 +32,9 @@ def load_functions(path_script: str) -> dict[str, Any]:
     missing_items = mandatory_state - functions.keys()
     if missing_items:
         raise RuntimeError(
-            "faltan helpers extraídos del heredoc: "
+            "helpers missing in the heredoc: "
             + ", ".join(sorted(missing_items))
-            + "; extraer la validación inline a validate_profile_path(ruta: str) -> Path"
+            + "; take the inline check out to validate_profile_path(path: str) -> Path"
         )
     piece = ast.Module(body=[functions[n] for n in sorted(mandatory_state)], type_ignores=[])
     ast.fix_missing_locations(piece)
@@ -47,7 +47,7 @@ class TestsHelpersPipeWire(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         if PATH_SCRIPT is None:
-            raise RuntimeError("uso: pipewire-profile-tests.py /ruta/al/script-shell")
+            raise RuntimeError("usage: pipewire-profile-tests.py /path/to/the/shell-script")
         cls.functions = load_functions(PATH_SCRIPT)
 
     def test_pid_equal_and_child_controlled_accepted(self) -> None:
@@ -128,7 +128,7 @@ class TestsHelpersPipeWire(unittest.TestCase):
                 raise FileNotFoundError(str(self))
             if str(self) == "/proc/501/status":
                 return "Name:\tworker\nPPid: desconocido\n"
-            raise AssertionError("lectura inesperada: " + str(self))
+            raise AssertionError("unexpected reading: " + str(self))
 
         with patch.object(Path, "read_text", autospec=True, side_effect=reading):
             self.assertFalse(is_descendant(500, 99))
@@ -137,7 +137,10 @@ class TestsHelpersPipeWire(unittest.TestCase):
     def test_pid_zero_and_one_rejected_without_query_proc(self) -> None:
         is_descendant = self.functions["is_descendant"]
         with patch.object(
-            Path, "read_text", autospec=True, side_effect=AssertionError("no debe consultar /proc")
+            Path,
+            "read_text",
+            autospec=True,
+            side_effect=AssertionError("it should not look at /proc"),
         ):
             for pid, ancestor in ((0, 99), (1, 99), (99, 0), (99, 1)):
                 with self.subTest(pid=pid, ancestor=ancestor):

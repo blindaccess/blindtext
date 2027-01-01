@@ -3,21 +3,21 @@
 set -eu
 
 [ "$#" -eq 1 ] || {
-  printf 'uso: scripts/pipewire-output-tests.sh /ruta/absoluta/salida_nula\n' >&2
+  printf 'usage: scripts/pipewire-output-tests.sh /absolute/path/output_null\n' >&2
   exit 2
 }
 case "$1" in
   /*) ;;
-  *) printf 'error: se requiere ruta absoluta del ejecutable\n' >&2; exit 2 ;;
+  *) printf 'error: the absolute path of the program is needed\n' >&2; exit 2 ;;
 esac
 [ -f "$1" ] && [ -x "$1" ] || {
-  printf 'error: el binario de prueba no es ejecutable\n' >&2
+  printf 'error: the test program cannot be run\n' >&2
   exit 2
 }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 name_prefix=${BLINDTEXT_PIPEWIRE_PREFIX:-$HOME/.local/opt/blindtext-pipewire-1.6.11}
 [ -d "$name_prefix/lib/spa-0.2" ] && [ -f "$name_prefix/share/pipewire/pipewire.conf" ] || {
-  printf 'error: falta prefijo privado pipewire 1.6.11\n' >&2
+  printf 'error: the private prefix of pipewire 1.6.11 is missing\n' >&2
   exit 2
 }
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-prueba-salida.XXXXXXXX")
@@ -28,14 +28,14 @@ trap 'exit 143' TERM
 # the helper is copied next to the extracted driver so it does not depend on the cwd.
 if [ "${BLINDTEXT_MEDIR_CONSUMO:-0}" = 1 ]; then
   [ -f "$root/scripts/proc_cpu.py" ] || {
-    printf 'error: falta scripts/proc_cpu.py para medir consumo\n' >&2
+    printf 'error: scripts/proc_cpu.py, which measures the consumption, is missing\n' >&2
     exit 2
   }
   cp "$root/scripts/proc_cpu.py" "$temporary/proc_cpu.py" || exit 2
 fi
 # the parser belongs to the same private temporary as the driver.
-cat > "$temporary/estereo_parser.py" <<'PY_ESTEREO'
-"""Parser estricto de captura PCM estéreo float32 little-endian."""
+cat > "$temporary/stereo_parser.py" <<'PY_STEREO'
+"""Strict parser of a little-endian float32 stereo PCM capture."""
 import math
 import struct
 
@@ -45,24 +45,24 @@ MAX_FRAMES, MAX_ZEROS = 480000, 131072
 
 def analyze_stereo(data: bytes, final: bool = True) -> tuple[int, int]:
     if len(data) % 8:
-        raise ValueError("longitud no alineada a cuadros estéreo")
+        raise ValueError("the length is not of whole stereo frames")
     if len(data) // 8 > MAX_FRAMES:
-        raise ValueError("captura demasiado larga")
+        raise ValueError("the capture is too long")
     phase, count_a, count_b, name_prefix, suffix = 0, 0, 0, 0, 0
     for couple in struct.iter_unpack("<ff", data):
         if not all(math.isfinite(x) for x in couple):
-            raise ValueError("muestra no finita")
+            raise ValueError("a sample is not finite")
         if couple == (0.0, 0.0):
             if phase == 0:
                 name_prefix += 1
                 if name_prefix > MAX_ZEROS:
-                    raise ValueError("prefijo excesivo")
+                    raise ValueError("the prefix is too long")
             elif phase in (1, 2):
                 phase, suffix = 3, 1
             else:
                 suffix += 1
                 if suffix > MAX_ZEROS:
-                    raise ValueError("sufijo excesivo")
+                    raise ValueError("the suffix is too long")
             continue
         if phase == 0 and couple == A:
             phase, count_a = 1, 1
@@ -73,12 +73,12 @@ def analyze_stereo(data: bytes, final: bool = True) -> tuple[int, int]:
         elif phase == 2 and couple == B:
             count_b += 1
         else:
-            raise ValueError("secuencia estéreo inesperada")
+            raise ValueError("unexpected stereo sequence")
     if final and (phase not in (2, 3) or count_a < 512 or count_b < 512):
-        raise ValueError("fases A/B incompletas")
+        raise ValueError("phases A/B are not complete")
     return count_a, count_b
 
-PY_ESTEREO
+PY_STEREO
 # the launcher runs a child in the background: do not pass the program through stdin.
 cat > "$temporary/verificar.py" <<'PY'
 import json
@@ -91,7 +91,7 @@ import subprocess
 import sys
 import time
 
-from estereo_parser import analyze_stereo, MAX_FRAMES
+from stereo_parser import analyze_stereo, MAX_FRAMES
 if os.environ.get('BLINDTEXT_MEDIR_CONSUMO') == '1':
     from proc_cpu import analyze_stat, delta_cpu, MAX_STAT_BYTES
 
@@ -102,16 +102,16 @@ def require(condition, correspondence):
 
 
 def interrupt(number, _frame):
-    raise RuntimeError(f'la prueba recibió señal {number}')
+    raise RuntimeError(f'the test got signal {number}')
 
 
 for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     signal.signal(number, interrupt)
 runtime = Path(os.environ.get('XDG_RUNTIME_DIR', ''))
 require(runtime.is_absolute() and runtime.name == 'runtime'
-       and runtime.parent.name.startswith('blindtext-sesion-audio.'), 'runtime no privado')
-require(bool(os.environ.get('DBUS_SESSION_BUS_ADDRESS')), 'falta bus privado')
-require('PIPEWIRE_CONFIG_NAME' not in os.environ, 'PIPEWIRE_CONFIG_NAME no permitido en clientes')
+       and runtime.parent.name.startswith('blindtext-sesion-audio.'), 'the runtime is not private')
+require(bool(os.environ.get('DBUS_SESSION_BUS_ADDRESS')), 'the private bus is missing')
+require('PIPEWIRE_CONFIG_NAME' not in os.environ, 'PIPEWIRE_CONFIG_NAME is not allowed in clients')
 limit_total = time.monotonic() + (180 if os.environ.get("BLINDTEXT_MEDIR_CONSUMO") == "1"
                                         else 90 if os.environ.get("BLINDTEXT_HEAPTRACK_LOG") else 30)
 child = None
@@ -124,7 +124,7 @@ captures_verified = set()
 
 def remaining(greatest):
     seconds = min(greatest, limit_total - time.monotonic())
-    require(seconds > 0, 'venció el plazo global de salida')
+    require(seconds > 0, 'the global time limit of the output ran out')
     return seconds
 
 
@@ -132,14 +132,14 @@ def reader_command(call_arguments, greatest=2):
     outcome = subprocess.run(call_arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                timeout=remaining(greatest), check=False)
     require(outcome.returncode == 0,
-           f'falló {call_arguments[0]}: {outcome.stderr.decode(errors="replace")}')
-    require(len(outcome.stdout) <= 4 * 1024 * 1024, 'respuesta de herramienta excesiva')
+           f'{call_arguments[0]} failed: {outcome.stderr.decode(errors="replace")}')
+    require(len(outcome.stdout) <= 4 * 1024 * 1024, 'the answer of a tool is too large')
     return outcome.stdout
 
 
 def objects(greatest=2):
     outcome = json.loads(reader_command(['pw-dump'], greatest))
-    require(isinstance(outcome, list), 'pw-dump no devolvió lista')
+    require(isinstance(outcome, list), 'pw-dump gave no list')
     return [accessible_object for accessible_object in outcome if isinstance(accessible_object, dict)]
 
 
@@ -160,35 +160,35 @@ def validate_profile_path(file_path: str) -> Path:
     user_profile = Path(file_path)
     if (not user_profile.is_absolute() or str(user_profile) != file_path
             or not user_profile.parent.is_dir() or user_profile.parent.resolve() != user_profile.parent):
-        raise ValueError('el perfil requiere ruta absoluta normalizada con padre canónico')
+        raise ValueError('the profile needs a normalized absolute path with a canonical parent')
     for candidate in (user_profile, Path(str(user_profile) + '.gz'), Path(str(user_profile) + '.zst')):
         if candidate.exists() or candidate.is_symlink():
-            raise ValueError('el destino del perfil debe estar libre')
+            raise ValueError('the destination of the profile has to be free')
     return user_profile
 
 
 def configure_consumption(environment):
     measure = environment.get('BLINDTEXT_MEDIR_CONSUMO') == '1'
     if not measure:
-        require('BLINDTEXT_ORDEN_CONSUMO' not in environment, 'orden consumo solo permitido al medir')
+        require('BLINDTEXT_ORDEN_CONSUMO' not in environment, 'the order of consumption is only allowed when measuring')
         return False, '10', 20, None
-    require(environment.get('BLINDTEXT_PROBAR_DESPIERTA') == '1', 'consumo requiere prueba despierta')
-    require(not environment.get('BLINDTEXT_HEAPTRACK_LOG'), 'consumo incompatible con heaptrack')
+    require(environment.get('BLINDTEXT_PROBAR_DESPIERTA') == '1', 'the consumption needs the awake test')
+    require(not environment.get('BLINDTEXT_HEAPTRACK_LOG'), 'the consumption cannot go with heaptrack')
     order = environment.get('BLINDTEXT_ORDEN_CONSUMO', '10')
-    require(order in ('10', '01'), 'orden consumo debe ser 10 o 01')
+    require(order in ('10', '01'), 'the order of consumption has to be 10 or 01')
     seconds_text = environment.get('BLINDTEXT_CONSUMO_SEGUNDOS', '20')
-    require(seconds_text.isdecimal(), 'segundos consumo deben ser enteros')
+    require(seconds_text.isdecimal(), 'the seconds of consumption have to be integers')
     seconds = int(seconds_text)
-    require(10 <= seconds <= 60, 'segundos consumo fuera de 10..60')
+    require(10 <= seconds <= 60, 'the seconds of consumption are not in 10..60')
     name_prefix = environment.get('BLINDTEXT_CONSUMO_SALIDA')
-    require(isinstance(name_prefix, str) and bool(name_prefix), 'falta prefijo de salida consumo')
+    require(isinstance(name_prefix, str) and bool(name_prefix), 'the output prefix of the consumption is missing')
     for cycle in (1, 2):
         validate_profile_path(name_prefix + f'-{cycle}.json')
     return True, order, seconds, name_prefix
 
 
 def expected_active(cycle):
-    require(cycle in (1, 2), 'ciclo inválido')
+    require(cycle in (1, 2), 'invalid cycle')
     starting = order_consumption[cycle - 1] == '1'
     return active_dynamic.get(cycle, starting) if test_battery else starting
 
@@ -197,42 +197,42 @@ def read_cpu_process(pid):
     start_ns = time.monotonic_ns()
     with Path(f'/proc/{pid}/stat').open('rb') as file_item:
         gross = file_item.read(MAX_STAT_BYTES + 1)
-    require(len(gross) <= MAX_STAT_BYTES, 'stat excesivo')
+    require(len(gross) <= MAX_STAT_BYTES, 'stat is too large')
     spoken_text = gross.decode('utf-8', errors='strict')
     stat = analyze_stat(spoken_text, pid)
-    require(stat.current_status not in ('Z', 'X', 'x'), 'proceso muerto durante medición')
+    require(stat.current_status not in ('Z', 'X', 'x'), 'a process died during the measurement')
     end_ns = time.monotonic_ns()
     return dict(stat=stat, bruto=spoken_text, inicio_ns=start_ns, fin_ns=end_ns)
 
 
 def pid_server_private():
     spoken_text = os.environ.get('BLINDTEXT_PIPEWIRE_PID', '')
-    require(spoken_text.isdecimal(), 'falta pid del servidor privado')
+    require(spoken_text.isdecimal(), 'the pid of the private server is missing')
     pid = int(spoken_text)
-    require(pid > 1 and pid not in (pid_rust, os.getpid()), 'pid del servidor inválido')
+    require(pid > 1 and pid not in (pid_rust, os.getpid()), 'invalid pid of the server')
     with Path(f'/proc/{pid}/status').open('rb') as file_item:
         status = file_item.read(65537)
-    require(len(status) <= 65536, 'status del servidor excesivo')
+    require(len(status) <= 65536, 'the status of the server is too large')
     parent_node = re.search(rb'^PPid:\s*(\d+)\s*$', status, re.MULTILINE)
     require(parent_node is not None and int(parent_node.group(1)) == os.getpid(),
-           'el servidor no es hijo del lanzador privado')
+           'the server is not a child of the private launcher')
     require(Path(os.readlink(f'/proc/{pid}/exe')).name == 'pipewire',
-           'el pid privado no corresponde a pipewire')
+           'the private pid is not of pipewire')
     return pid
 
 
 def verify_graph_consumption(cycle):
     listing = objects()
     node, serial = awake_source(listing, cycle)
-    require(not node_links(listing, node), 'reaparecieron enlaces durante medición')
+    require(not node_links(listing, node), 'links came back during the measurement')
     return dict(nodo=node, serial=serial, objetos=listing)
 
 
 def validate_consumption_request(cycle, active):
     require(measure_consumption and cycle in awake_verified and cycle in detached
            and cycle not in closed_items and cycle not in consumptions_verified,
-           'petición consumo fuera de orden o repetida')
-    require(active == int(expected_active(cycle)), 'modo consumo distinto al esperado')
+           'request of consumption out of order or repeated')
+    require(active == int(expected_active(cycle)), 'the mode of the consumption is not the expected one')
 
 
 def measure_cycle_consumption(cycle, active):
@@ -242,8 +242,8 @@ def measure_cycle_consumption(cycle, active):
     pids = dict(rust=pid_rust, pipewire=server_pid)
     identities = {object_name: read_cpu_process(pid)['stat'].starttime for object_name, pid in pids.items()}
     clk_tck = os.sysconf('SC_CLK_TCK')
-    require(isinstance(clk_tck, int) and clk_tck > 0, 'CLK_TCK inválido')
-    require(remaining(180) >= seconds_consumption + 2, 'plazo global insuficiente para el intervalo')
+    require(isinstance(clk_tck, int) and clk_tck > 0, 'invalid CLK_TCK')
+    require(remaining(180) >= seconds_consumption + 2, 'the global time limit is too short for the interval')
     warmup_start_ns = time.monotonic_ns()
     time.sleep(2)
     warmup_end_ns = time.monotonic_ns()
@@ -254,16 +254,16 @@ def measure_cycle_consumption(cycle, active):
     results = {}
     for object_name in pids:
         prior_state, later = before[object_name], after[object_name]
-        require(prior_state['stat'].starttime == identities[object_name], 'pid cambiado durante warmup')
+        require(prior_state['stat'].starttime == identities[object_name], 'the pid changed during the warm-up')
         elapsed_ns = later['fin_ns'] - prior_state['fin_ns']
-        require(elapsed_ns >= seconds_consumption * 1_000_000_000, 'intervalo consumo demasiado corto')
+        require(elapsed_ns >= seconds_consumption * 1_000_000_000, 'the interval of consumption is too short')
         calculation = delta_cpu(prior_state['stat'], later['stat'], elapsed_ns, clk_tck)
         results[object_name] = dict(pid=pids[object_name], elapsed_ns=elapsed_ns, calculo=calculation,
                                  antes={**prior_state, 'stat': prior_state['stat']._asdict()},
                                  despues={**later, 'stat': later['stat']._asdict()})
-    require(pid_server_private() == server_pid, 'cambió el pid del servidor privado')
+    require(pid_server_private() == server_pid, 'the pid of the private server changed')
     graph_after = verify_graph_consumption(cycle)
-    require(graph_before['serial'] == graph_after['serial'], 'cambió identidad del nodo durante medición')
+    require(graph_before['serial'] == graph_after['serial'], 'the identity of the node changed during the measurement')
     sum_fields = ('cpu_percent', 'user_seconds', 'system_seconds',
                   'quantization_error_seconds', 'quantization_error_percent')
     summed_total = {data_field: sum(outcome['calculo'][data_field] for outcome in results.values())
@@ -275,7 +275,7 @@ def measure_cycle_consumption(cycle, active):
                        procesos=results, suma=summed_total, grafo_antes=graph_before, grafo_despues=graph_after),
                   file_item, ensure_ascii=False)
         file_item.write('\n')
-    require(child.poll() is None and child.stdin is not None, 'el hijo terminó antes de liberar consumo')
+    require(child.poll() is None and child.stdin is not None, 'the child ended before the consumption was released')
     # how long ago the interval began and ended, for the child to look at its own callbacks
     told_ns = time.monotonic_ns()
     ago = [told_ns - before['rust']['fin_ns'], told_ns - after['rust']['inicio_ns']]
@@ -328,10 +328,10 @@ def select_ports(listing, cycle, upper_bound=None):
     if test_awake:
         awake_source(listing, cycle)
     frequency = frequencies_speech[cycle] if test_speech else 48000
-    require(props.get('node.latency') == f'{128 * cycle}/{frequency}', 'latencia solicitada distinta')
+    require(props.get('node.latency') == f'{128 * cycle}/{frequency}', 'another latency was requested')
     require(props.get('media.name') == 'blindtext' and props.get('media.category') == 'Playback'
-           and props.get('media.role') == 'Accessibility', 'identidad de medios distinta')
-    require(props.get('node.autoconnect') is True, 'falta intención de conexión automática')
+           and props.get('media.role') == 'Accessibility', 'the identity of the media is another')
+    require(props.get('node.autoconnect') is True, 'the intention to connect automatically is missing')
     source_object, output_sink = source_items[0]['id'], sinks[0]['id']
     ports = [accessible_object for accessible_object in listing
                if accessible_object.get('type', '').startswith('PipeWire:Interface:Port')]
@@ -362,7 +362,7 @@ def select_ports(listing, cycle, upper_bound=None):
             if upper_bound is None:
                 return reader_command(call_arguments)
             budget = min(2, upper_bound - time.monotonic())
-            require(budget > 0, 'venció el plazo de configuración de puertos')
+            require(budget > 0, 'the time limit to configure the ports ran out')
             return reader_command(call_arguments, budget)
 
         # without a session manager only the nodes identified by this trial are configured.
@@ -407,17 +407,17 @@ def awake_source(listing, cycle, validate_property=True):
         pid = integer(client.get('pipewire.sec.pid', client.get('application.process.id')))
         if props.get('node.name') == 'blindtext' and pid == pid_rust:
             source_items.append(accessible_object)
-    require(len(source_items) == 1, 'falta nodo único propio durante prueba despierta')
-    require(len(drivers) == 1, 'falta Dummy-Driver único en el servidor privado')
+    require(len(source_items) == 1, 'its own single node is missing during the awake test')
+    require(len(drivers) == 1, 'the private server has no single Dummy-Driver')
     source_object = source_items[0]
     props = properties(source_object)
     if validate_property:
-        require(boolean_property(props.get('node.always-process')) is expected_active(cycle), 'always-process distinto al ciclo')
-    require(boolean_property(props.get('node.pause-on-idle')) is True, 'pause-on-idle no está activado')
+        require(boolean_property(props.get('node.always-process')) is expected_active(cycle), 'always-process is not that of the cycle')
+    require(boolean_property(props.get('node.pause-on-idle')) is True, 'pause-on-idle is not on')
     serial = integer(props.get('object.serial'))
-    require(serial is not None and serial > 0, 'falta object.serial del nodo propio')
+    require(serial is not None and serial > 0, 'its own node has no object.serial')
     previous = serials_awake.setdefault(cycle, serial)
-    require(serial == previous, 'el nodo propio fue sustituido durante el ensayo')
+    require(serial == previous, 'its own node was replaced during the test')
     return source_object['id'], serial
 
 
@@ -438,9 +438,9 @@ def node_links(listing, node):
         if input_node_item is None:
             input_node_item = owners.get(input_entry)
         require(output_node_item is not None and input_node_item is not None,
-               'enlace sin extremos identificables: no se puede probar cero aristas')
+               'a link without known ends: that there are no edges cannot be proved')
         if node in (output_node_item, input_node_item):
-            require(output_result is not None and input_entry is not None, 'enlace propio sin puertos')
+            require(output_result is not None and input_entry is not None, 'its own link has no ports')
             links.append((output_result, input_entry))
     return links
 
@@ -450,7 +450,7 @@ def save_awake_evidence(listing, cycle, stage, node, serial):
     if name_prefix is None:
         file_path = runtime.parent / f'despierta-{cycle}-{stage}.json'
     else:
-        require(bool(name_prefix), 'prefijo de evidencia despierta vacío')
+        require(bool(name_prefix), 'empty prefix of the awake evidence')
         file_path = validate_profile_path(name_prefix + f'-{cycle}-{stage}.json')
     with file_path.open('x') as file_item:
         json.dump(dict(ciclo=cycle, etapa=stage, pid=pid_rust, nodo=node, serial=serial,
@@ -460,17 +460,17 @@ def save_awake_evidence(listing, cycle, stage, node, serial):
 
 
 def disconnect_links(cycle):
-    require(cycle in serials_awake, 'desenlace sin identidad previa del nodo propio')
+    require(cycle in serials_awake, 'unlinking without a previous identity of its own node')
     upper_bound = time.monotonic() + remaining(10)
     before = True
     last_error = None
     while time.monotonic() < upper_bound:
-        require(child.poll() is None, 'el ejemplo terminó antes de desenlazar')
+        require(child.poll() is None, 'the example ended before unlinking')
         listing = objects(min(2, upper_bound - time.monotonic()))
         node, serial = awake_source(listing, cycle)
         links = node_links(listing, node)
         if before:
-            require(bool(links), 'el nodo propio ya estaba sin enlaces antes del pedido')
+            require(bool(links), 'its own node already had no links before the request')
             save_awake_evidence(listing, cycle, 'antes', node, serial)
             before = False
         if not links:
@@ -486,28 +486,28 @@ def disconnect_links(cycle):
         # re-enumerate also after an error: negotiation or destruction may change the IDs.
         time.sleep(min(0.05, max(0, upper_bound - time.monotonic()), remaining(0.05)))
     if last_error is not None:
-        print(f'último error al desenlazar: {last_error}', file=sys.stderr, flush=True)
-    raise RuntimeError('el nodo propio conserva enlaces tras diez segundos')
+        print(f'last error when unlinking: {last_error}', file=sys.stderr, flush=True)
+    raise RuntimeError('its own node still has links after ten seconds')
 
 
 def validate_awake_control(cycle, active, panes, increment):
     require(test_awake and cycle in prepared_items and cycle in detached
            and cycle not in closed_items and cycle not in awake_verified,
-           'control despierta fuera de orden o repetido')
-    require(active == int(expected_active(cycle)) and panes == 5, 'control despierta con modo/ventanas incorrectos')
+           'awake check out of order or repeated')
+    require(active == int(expected_active(cycle)) and panes == 5, 'awake check with a wrong mode or wrong windows')
     require((active == 1 and increment > 0) or (active == 0 and increment == 0),
-           'callbacks despierta no coinciden con el control positivo/negativo')
+           'the awake callbacks are not those of the positive/negative check')
     awake_verified.add(cycle)
 
 
 def configure_battery(environment, consumption):
     test_operation = environment.get('BLINDTEXT_PROBAR_BATERIA') == '1'
     if test_operation:
-        require(environment.get('BLINDTEXT_PROBAR_DESPIERTA') == '1', 'batería requiere prueba despierta')
-        require(not consumption, 'batería incompatible con medir consumo')
+        require(environment.get('BLINDTEXT_PROBAR_DESPIERTA') == '1', 'battery needs the awake test')
+        require(not consumption, 'battery cannot go with measuring the consumption')
         name_prefix = environment.get('BLINDTEXT_EVIDENCIA_BATERIA')
         if name_prefix is not None:
-            require(bool(name_prefix), 'prefijo de evidencia batería vacío')
+            require(bool(name_prefix), 'empty prefix of the battery evidence')
             for cycle in (1, 2):
                 for step in (1, 2):
                     validate_profile_path(name_prefix + f'-{cycle}-{step}.json')
@@ -515,7 +515,7 @@ def configure_battery(environment, consumption):
 
 
 def expected_battery_change(cycle, step):
-    require(cycle in (1, 2) and step in (1, 2), 'ciclo o paso batería inválido')
+    require(cycle in (1, 2) and step in (1, 2), 'invalid cycle or step of the battery')
     starting = order_consumption[cycle - 1] == '1'
     return not starting if step == 1 else starting
 
@@ -525,18 +525,18 @@ def request_battery_change(cycle, step, active):
     require(test_battery and cycle in awake_verified and cycle in detached
            and cycle in serials_awake
            and cycle not in closed_items and keycode not in battery_requested,
-           'solicitud batería fuera de orden o repetida')
-    require(step == 1 or (cycle, 1) in battery_verified, 'paso dos antes de comprobar el primero')
-    require(active == int(expected_battery_change(cycle, step)), 'estado batería distinto al paso esperado')
+           'battery request out of order or repeated')
+    require(step == 1 or (cycle, 1) in battery_verified, 'step two before the first one was checked')
+    require(active == int(expected_battery_change(cycle, step)), 'the battery state is not that of the expected step')
     battery_requested.add(keycode)
     active_dynamic[cycle] = bool(active)
     upper_bound = time.monotonic() + remaining(10)
     while time.monotonic() < upper_bound:
-        require(child.poll() is None, 'el ejemplo terminó durante cambio batería')
+        require(child.poll() is None, 'the example ended during the battery change')
         listing = objects(min(2, upper_bound - time.monotonic()))
         # allow the previous value to stay visible; identity, pause and edges are invariants.
         node, serial = awake_source(listing, cycle, validate_property=False)
-        require(not node_links(listing, node), 'reaparecieron enlaces durante cambio batería')
+        require(not node_links(listing, node), 'links came back during the battery change')
         source_object = next(accessible_object for accessible_object in listing if accessible_object.get('id') == node)
         if boolean_property(properties(source_object).get('node.always-process')) is bool(active):
             name_prefix = os.environ.get('BLINDTEXT_EVIDENCIA_BATERIA')
@@ -550,28 +550,28 @@ def request_battery_change(cycle, step, active):
             print(f'bateria propiedad comprobada ciclo {cycle} paso {step} activa {active} archivo {file_path}', flush=True)
             return
         time.sleep(min(0.05, max(0, upper_bound - time.monotonic()), remaining(0.05)))
-    raise RuntimeError('la propiedad batería no cambió dentro de diez segundos')
+    raise RuntimeError('the battery property did not change in ten seconds')
 
 
 def validate_battery_control(cycle, step, active, panes, increment):
     keycode = (cycle, step)
     require(test_battery and keycode in battery_requested and keycode not in battery_verified
-           and cycle not in closed_items, 'control batería fuera de orden o repetido')
-    require(step == 1 or (cycle, 1) in battery_verified, 'control paso dos antes del primero')
+           and cycle not in closed_items, 'battery check out of order or repeated')
+    require(step == 1 or (cycle, 1) in battery_verified, 'check of step two before the first one')
     require(active == int(expected_battery_change(cycle, step)) == int(expected_active(cycle))
-           and panes == 5, 'control batería con modo o ventanas incorrectos')
+           and panes == 5, 'battery check with a wrong mode or wrong windows')
     require((active == 1 and increment > 0) or (active == 0 and increment == 0),
-           'callbacks batería distintos al estado solicitado')
+           'the battery callbacks are not those of the requested state')
     battery_verified.add(keycode)
 
 
 def start_capture(cycle):
     global capture
-    require(capture is None, 'captura anterior todavía activa')
-    require(os.access('/usr/bin/pw-cat', os.X_OK), 'falta pw-cat nativo')
+    require(capture is None, 'the previous capture is still active')
+    require(os.access('/usr/bin/pw-cat', os.X_OK), 'the native pw-cat is missing')
     capture_prefix = os.environ.get('BLINDTEXT_CAPTURA_ESTEREO')
     if capture_prefix is not None:
-        require(bool(capture_prefix), 'prefijo de captura vacío')
+        require(bool(capture_prefix), 'empty prefix of the capture')
         file_path = validate_profile_path(capture_prefix + f'-{cycle}.f32')
         path_record = validate_profile_path(capture_prefix + f'-{cycle}.log')
     else:
@@ -597,7 +597,7 @@ def start_capture(cycle):
 
 
 def show_capture_error(current_item):
-    print(f'captura estéreo: datos {current_item["ruta"]}; registro {current_item["registro"].name}',
+    print(f'stereo capture: data {current_item["ruta"]}; log {current_item["registro"].name}',
           file=sys.stderr, flush=True)
     try:
         with open(current_item['registro'].name, 'rb') as file_item:
@@ -605,7 +605,7 @@ def show_capture_error(current_item):
             file_item.seek(max(0, file_item.tell() - 4096))
             pending_queue = file_item.read(4096)
     except OSError as error:
-        print(f'no se pudo leer el registro de captura: {error}', file=sys.stderr, flush=True)
+        print(f'the log of the capture could not be read: {error}', file=sys.stderr, flush=True)
         return
     if pending_queue:
         print(pending_queue.decode(errors='replace'), file=sys.stderr, flush=True)
@@ -616,14 +616,14 @@ def capture_data():
         return b''
     with capture['ruta'].open('rb') as file_item:
         data = file_item.read(MAX_FRAMES * 8 + 1)
-    require(len(data) <= MAX_FRAMES * 8, 'captura estéreo excesiva')
+    require(len(data) <= MAX_FRAMES * 8, 'the stereo capture is too large')
     return data
 
 
 def probe_capture():
     if capture is None:
         return
-    require(capture['proceso'].poll() is None, 'pw-cat terminó antes del cierre de la salida')
+    require(capture['proceso'].poll() is None, 'pw-cat ended before the output closed')
     data = capture_data()
     # a write may split a frame; the final parser requires all the bytes.
     complete_values = len(data) - len(data) % 8
@@ -633,7 +633,7 @@ def probe_capture():
         (runtime / f'estereo-fase-a-{cycle}').touch(exist_ok=False)
         capture['fase_a'] = True
     if b >= 512 and not capture['fase_b']:
-        require(capture['fase_a'], 'fase b sin captura de fase a')
+        require(capture['fase_a'], 'phase b without a capture of phase a')
         (runtime / f'estereo-fase-b-{cycle}').touch(exist_ok=False)
         capture['fase_b'] = True
 
@@ -653,13 +653,13 @@ def close_capture(validate_value=False):
             except subprocess.TimeoutExpired:
                 procedure.kill()
                 procedure.wait(timeout=2)
-                require(not validate_value, 'pw-cat no cerró dentro del plazo')
+                require(not validate_value, 'pw-cat did not close in time')
         if validate_value:
-            require(current_item['fase_a'] and current_item['fase_b'], 'captura sin ambas compuertas')
-            require(interrupted, 'pw-cat terminó antes de la interrupción controlada')
+            require(current_item['fase_a'] and current_item['fase_b'], 'capture without both gates')
+            require(interrupted, 'pw-cat ended before the controlled interruption')
             # pw-cat 1.4.2 returns 1 when recording is interrupted: only drain returns 0.
             require(procedure.returncode in (0, 1, -signal.SIGINT),
-                   f'pw-cat terminó con estado inesperado: {procedure.returncode}')
+                   f'pw-cat ended with an unexpected status: {procedure.returncode}')
             print(f'estereo cierre captura ciclo {current_item["ciclo"]} sigint propio estado {procedure.returncode}', flush=True)
             a, b = analyze_stereo(capture_data())
             print(f'estereo transportado ciclo {current_item["ciclo"]} fase_a {a} fase_b {b}', flush=True)
@@ -688,7 +688,7 @@ def current_links(listing):
         if output_result is None or input_entry is None:
             continue
         couple = (output_result, input_entry)
-        require(couple not in links, 'enlaces duplicados para los mismos puertos')
+        require(couple not in links, 'repeated links for the same ports')
         links[couple] = info.get('state')
     return links
 
@@ -703,7 +703,7 @@ def associate(cycle):
     while time.monotonic() < upper_bound:
         if child.poll() is not None:
             print(json.dumps(last_item, ensure_ascii=False), file=sys.stderr, flush=True)
-            raise RuntimeError('el ejemplo terminó antes de enlazar')
+            raise RuntimeError('the example ended before linking')
         if test_stereo:
             probe_capture()
         last_item = objects(min(2, upper_bound - time.monotonic()))
@@ -712,7 +712,7 @@ def associate(cycle):
             source_object, output_sink, desired = selection
             current_items = current_links(last_item)
             faults = [couple for couple in desired if current_items.get(couple) == 'error']
-            require(not faults, f'enlaces rechazados por pipewire: {faults}')
+            require(not faults, f'links that pipewire refused: {faults}')
             if all(current_items.get(couple) in ('paused', 'active') for couple in desired):
                 print(f'enlazado ciclo {cycle}: pid {pid_rust}, nodos {source_object}->{output_sink}, '
                       f'puertos actuales {desired}', flush=True)
@@ -730,9 +730,9 @@ def associate(cycle):
                     last_error = str(error)
         time.sleep(min(0.05, max(0, upper_bound - time.monotonic()), remaining(0.05)))
     if last_error is not None:
-        print(f'último error al enlazar: {last_error}', file=sys.stderr, flush=True)
+        print(f'last error when linking: {last_error}', file=sys.stderr, flush=True)
     print(json.dumps(last_item, ensure_ascii=False), file=sys.stderr, flush=True)
-    raise RuntimeError('faltan enlaces actuales negociados tras diez segundos')
+    raise RuntimeError('the negotiated links are missing after ten seconds')
 
 
 def text_line(selector):
@@ -740,14 +740,14 @@ def text_line(selector):
     line_limit = time.monotonic() + remaining(10)
     while b'\n' not in pending:
         probe_capture()
-        require(time.monotonic() < line_limit, 'el ejemplo no publicó marcador a tiempo')
+        require(time.monotonic() < line_limit, 'the example did not publish its marker in time')
         if not selector.select(min(0.02, remaining(10))):
             continue
         block_segment = os.read(child.stdout.fileno(), 4096)
         if not block_segment:
             return None
         total_output += len(block_segment)
-        require(total_output <= 65536, 'salida del ejemplo excesiva')
+        require(total_output <= 65536, 'the output of the example is too large')
         pending.extend(block_segment)
     spoken_text, _, remainder = pending.partition(b'\n')
     pending[:] = remainder
@@ -778,18 +778,18 @@ try:
     test_awake = os.environ.get('BLINDTEXT_PROBAR_DESPIERTA') == '1'
     if test_awake and 'BLINDTEXT_EVIDENCIA_DESPIERTA' in os.environ:
         awake_prefix = os.environ['BLINDTEXT_EVIDENCIA_DESPIERTA']
-        require(bool(awake_prefix), 'prefijo de evidencia despierta vacío')
+        require(bool(awake_prefix), 'empty prefix of the awake evidence')
         for evidence_cycle in (1, 2):
             for stage in ('antes', 'despues'):
                 validate_profile_path(awake_prefix + f'-{evidence_cycle}-{stage}.json')
-    require(not test_stereo or sys.byteorder == 'little', 'parser estéreo requiere f32 little-endian')
+    require(not test_stereo or sys.byteorder == 'little', 'the stereo parser needs little-endian f32')
     if test_stereo and 'BLINDTEXT_CAPTURA_ESTEREO' in os.environ:
         capture_prefix = os.environ['BLINDTEXT_CAPTURA_ESTEREO']
-        require(bool(capture_prefix), 'prefijo de captura vacío')
+        require(bool(capture_prefix), 'empty prefix of the capture')
         for capture_cycle in (1, 2):
             for suffix in ('.f32', '.log'):
                 validate_profile_path(capture_prefix + f'-{capture_cycle}' + suffix)
-    require(sum((test_cutoff, test_fade, normal_speech, test_speech_cutoff, test_mix, test_stereo, test_awake)) <= 1, 'elegir un solo ensayo de salida')
+    require(sum((test_cutoff, test_fade, normal_speech, test_speech_cutoff, test_mix, test_stereo, test_awake)) <= 1, 'choose only one output test')
     checked_mixes = set()
     awake_verified = set()
     battery_requested = set()
@@ -829,7 +829,7 @@ try:
             if remove_links:
                 cycle = int(remove_links.group(1))
                 require(test_awake and cycle in prepared_items and cycle not in closed_items
-                       and cycle not in detached, 'pedido de desenlace fuera de orden o repetido')
+                       and cycle not in detached, 'request of unlinking out of order or repeated')
                 disconnect_links(cycle)
                 detached.add(cycle)
             if awake_control:
@@ -847,7 +847,7 @@ try:
                 require(test_speech_cutoff and cycle in prepared_items and cycle not in closed_items
                        and cycle not in checked_speech_cutoffs and pending_items > 0 and dropped_items > 0
                        and copied_items + dropped_items == accepted_items,
-                       'corte de voz sin descarte o conservación de datos antiguos')
+                       'cut of the voice without discarding, or that keeps old data')
                 checked_speech_cutoffs.add(cycle)
             stereo = re.fullmatch(r'estereo nativo comprobado ciclo ([12]) fase_a (\d+) fase_b (\d+) voz_consumida (\d+) sonidos_consumidos (\d+)', spoken_text)
             if stereo:
@@ -855,7 +855,7 @@ try:
                 require(test_stereo and cycle in prepared_items and cycle not in closed_items
                        and cycle not in checked_stereos and a >= 512 and b >= 512
                        and consumed_speech == consumed_sounds == a + b,
-                       'estéreo sin fases o consumo independiente')
+                       'stereo without phases or without its own consumption')
                 checked_stereos.add(cycle)
             mix = re.fullmatch(r'mezcla nativa comprobada ciclo ([12]) mezcladas (\d+) post_mute (\d+) voz_consumida (\d+) sonidos_consumidos (\d+)', spoken_text)
             if mix:
@@ -863,84 +863,84 @@ try:
                 require(test_mix and cycle in prepared_items and cycle not in closed_items
                        and cycle not in checked_mixes and mixed >= 512
                        and later_items > 0 and consumed_speech == consumed_sound == later_items,
-                       'mezcla sin consumo independiente o sin salida posterior')
+                       'mix without its own consumption or without later output')
                 checked_mixes.add(cycle)
             if speech_frequency:
                 frequency, cycle = map(int, speech_frequency.groups())
                 require(test_speech and 0 < frequency <= 2147483647
                        and cycle == len(prepared_items) + 1 and cycle not in frequencies_speech,
-                       'frecuencia de voz inválida o repetida')
+                       'the rate of the voice is invalid or repeated')
                 frequencies_speech[cycle] = frequency
             if voice:
                 cycle, frequency, synthesized, accepted_items, copied_items, no_zero = map(int, voice.groups())
                 require(test_speech and cycle in prepared_items and cycle not in checked_voices
                        and frequency == frequencies_speech.get(cycle)
                        and synthesized == accepted_items == copied_items > 0 and 0 < no_zero <= copied_items,
-                       'voz sin entrega completa o frecuencia distinta')
-                require(not test_speech_cutoff or cycle in checked_speech_cutoffs, 'falta prueba de corte de voz')
+                       'the voice was not wholly delivered or has another rate')
+                require(not test_speech_cutoff or cycle in checked_speech_cutoffs, 'the test of the cut of the voice is missing')
                 checked_voices.add(cycle)
             if fade:
                 cycle = int(fade.group(1))
                 require(test_fade and cycle in prepared_items and cycle not in checked_fades,
-                       'fundido fuera de orden o sin modo de ensayo')
+                       'fade out of order or without its test mode')
                 checked_fades.add(cycle)
             if cutoff:
                 cycle = int(cutoff.group(1))
                 require(test_cutoff and cycle in prepared_items and cycle not in checked_cutoffs,
-                       'corte fuera de orden o sin modo de ensayo')
+                       'cut out of order or without its test mode')
                 checked_cutoffs.add(cycle)
             if measurement:
                 cycle, reservations = map(int, measurement.groups())
-                require(cycle in prepared_items and cycle not in closed_items and cycle not in checked_fallbacks, 'medición fuera de orden')
-                require((cycle == 1 and reservations > 0) or (cycle == 2 and reservations == 0), 'control de reservas incorrecto')
+                require(cycle in prepared_items and cycle not in closed_items and cycle not in checked_fallbacks, 'measurement out of order')
+                require((cycle == 1 and reservations > 0) or (cycle == 2 and reservations == 0), 'wrong check of the allocations')
                 checked_fallbacks.add(cycle)
             if prepared_item:
                 pid, cycle = map(int, prepared_item.groups())
                 if pid_rust is None:
                     pid_rust = pid
-                require(pid == pid_rust and cycle not in prepared_items, 'marcador de stream inválido')
+                require(pid == pid_rust and cycle not in prepared_items, 'invalid marker of the stream')
                 require((heaptrack_path and is_descendant(pid_rust, child.pid))
                        or (not heaptrack_path and pid_rust == child.pid),
-                       'pid rust no pertenece al lanzador privado')
-                require(cycle == len(prepared_items) + 1, 'ciclos fuera de orden')
+                       'the pid of rust is not of the private launcher')
+                require(cycle == len(prepared_items) + 1, 'cycles out of order')
                 if cycle == 2:
-                    require(1 in closed_items, 'segundo stream antes de cerrar el primero')
-                require(not test_speech or cycle in frequencies_speech, 'falta frecuencia de voz')
+                    require(1 in closed_items, 'a second stream before the first one closed')
+                require(not test_speech or cycle in frequencies_speech, 'the rate of the voice is missing')
                 prepared_items.add(cycle)
                 associate(cycle)
             elif closed_item:
                 cycle, callbacks, processed_items, samples = map(int, closed_item.groups())
-                require(cycle in prepared_items and cycle not in closed_items, 'cierre sin stream o repetido')
-                require(callbacks >= 4 and processed_items > 0 and samples > 0, 'sin callbacks de audio reales')
-                require(not test_cutoff or cycle in checked_cutoffs, 'falta prueba del corte nativo')
-                require(not test_fade or cycle in checked_fades, 'falta prueba del fundido nativo')
-                require(not test_speech or cycle in checked_voices, 'falta prueba de voz nativa')
-                require(not test_mix or cycle in checked_mixes, 'falta prueba de mezcla nativa')
-                require(not test_awake or cycle in awake_verified, 'falta prueba despierta nativa')
-                require(not measure_consumption or cycle in consumptions_verified, 'falta medición consumo del ciclo')
+                require(cycle in prepared_items and cycle not in closed_items, 'close without a stream or repeated')
+                require(callbacks >= 4 and processed_items > 0 and samples > 0, 'there were no real audio callbacks')
+                require(not test_cutoff or cycle in checked_cutoffs, 'the native test of the cut is missing')
+                require(not test_fade or cycle in checked_fades, 'the native test of the fade is missing')
+                require(not test_speech or cycle in checked_voices, 'the native test of the voice is missing')
+                require(not test_mix or cycle in checked_mixes, 'the native test of the mix is missing')
+                require(not test_awake or cycle in awake_verified, 'the native awake test is missing')
+                require(not measure_consumption or cycle in consumptions_verified, 'the measurement of the consumption of the cycle is missing')
                 require(not test_battery or {(cycle, 1), (cycle, 2)} <= battery_verified,
-                       'faltan ambos pasos batería antes del cierre')
+                       'both battery steps are missing before the close')
                 if test_stereo:
-                    require(cycle in checked_stereos, 'falta prueba estéreo nativa')
+                    require(cycle in checked_stereos, 'the native stereo test is missing')
                     close_capture(validate_value=True)
                 closed_items.add(cycle)
             elif spoken_text == 'salida nula comprobada ciclos 2; reservas rust medidas, sin latencia ni malloc c':
-                require(closed_items == checked_fallbacks == {1, 2}, 'resumen antes de comprobar ciclos y reservas')
+                require(closed_items == checked_fallbacks == {1, 2}, 'summary before the cycles and the allocations were checked')
                 complete_item = True
-    require(child.wait(timeout=remaining(2)) == 0, 'el ejemplo terminó con error')
-    require(complete_item and prepared_items == closed_items == {1, 2}, 'prueba incompleta')
-    require(not test_stereo or captures_verified == {1, 2}, 'faltan capturas estéreo transportadas')
+    require(child.wait(timeout=remaining(2)) == 0, 'the example ended with an error')
+    require(complete_item and prepared_items == closed_items == {1, 2}, 'the test is not complete')
+    require(not test_stereo or captures_verified == {1, 2}, 'the carried stereo captures are missing')
     require(not test_awake or awake_verified == detached == {1, 2},
-           'faltan controles positivo/negativo de salida despierta')
-    require(not measure_consumption or consumptions_verified == {1, 2}, 'faltan intervalos consumo')
+           'the positive/negative checks of the awake output are missing')
+    require(not measure_consumption or consumptions_verified == {1, 2}, 'the intervals of consumption are missing')
     require(not test_battery or battery_verified == battery_requested == {(1, 1), (1, 2), (2, 1), (2, 2)},
-           'faltan cambios batería de ambos ciclos')
+           'the battery changes of both cycles are missing')
     if heaptrack_path:
         # an absent, empty, ambiguous or linked profile does not certify the capture.
         candidates = [Path(heaptrack_path + suffix) for suffix in ('', '.gz', '.zst')]
         profiles = [p for p in candidates if p.is_file() and not p.is_symlink()
                     and p.stat().st_size > 0]
-        require(len(profiles) == 1, 'heaptrack no dejó un único perfil regular no vacío')
+        require(len(profiles) == 1, 'heaptrack did not leave one regular profile that is not empty')
     Path(sys.argv[2]).write_text('dos ciclos comprobados\n')
 finally:
     try:
@@ -984,10 +984,10 @@ PY
   unset PIPEWIRE_CONFIG_NAME PIPEWIRE_RUNTIME_DIR PIPEWIRE_REMOTE
   for reader_command in pw-link pw-dump python3; do
     command -v "$reader_command" >/dev/null 2>&1 || {
-      printf 'error: falta %s\n' "$reader_command" >&2
+      printf 'error: %s is missing\n' "$reader_command" >&2
       exit 2
     }
   done
   exec "$root/scripts/audio-null.sh" -- python3 "$temporary/verificar.py" "$1" "$temporary/aceptado"
 )
-[ -f "$temporary/aceptado" ] || { printf 'error: el driver no confirmó ambos ciclos\n' >&2; exit 1; }
+[ -f "$temporary/aceptado" ] || { printf 'error: the driver did not confirm both cycles\n' >&2; exit 1; }

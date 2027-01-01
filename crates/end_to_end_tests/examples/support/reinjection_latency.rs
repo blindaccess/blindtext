@@ -1,6 +1,6 @@
 //! The same thread observes both paths; `Instant` is not mixed with `input_event`.
 use crate::virtual_keyboards::{
-    Outcome, failure, file_path, make, open_monotonic, receive, transmit_message, wait_node,
+    Outcome, device_folder, failure, make, open_monotonic, receive, transmit_message, wait_node,
 };
 use ffi_linux::{
     CaptureInput, Errno, ErrorReadingInput, EventInputRaw, KeyboardVirtual, StateKeyVirtual,
@@ -32,7 +32,8 @@ impl Traversal {
     fn new(object_name: &str, reinject: bool) -> Outcome<Self> {
         let codes: Vec<_> = (1..=31).chain([42, 48]).collect();
         let source_object = make(object_name, &codes)?;
-        let capture = open_monotonic(wait_node(&file_path(&source_object))?)?.capture_record()?;
+        let capture =
+            open_monotonic(wait_node(&device_folder(&source_object))?)?.capture_record()?;
         let (transport, observer) = if reinject {
             prepare_destination(object_name, &codes, capture)?
         } else {
@@ -85,7 +86,7 @@ fn prepare_destination(
     capture: CaptureInput,
 ) -> Outcome<(Transport, CaptureInput)> {
     let destination = make(&format!("{object_name}-salida"), codes)?;
-    let observer = open_monotonic(wait_node(&file_path(&destination))?)?.capture_record()?;
+    let observer = open_monotonic(wait_node(&device_folder(&destination))?)?.capture_record()?;
     let engine = ReinjectorKeyboard::from_source_in_idle(
         capture,
         destination,
@@ -113,7 +114,7 @@ struct Record {
     couple: u32,
     reinjected: bool,
     source_code: u16,
-    input_value: i32,
+    value: i32,
     interval: Interval,
 }
 
@@ -150,7 +151,7 @@ pub fn execute() -> Outcome<()> {
                     couple,
                     reinjected: rein,
                     source_code,
-                    input_value: current_status as i32,
+                    value: current_status as i32,
                     interval,
                 });
             }
@@ -187,7 +188,7 @@ fn author(rows: &[Record]) -> Outcome<()> {
             phase,
             traversal,
             r.source_code,
-            r.input_value,
+            r.value,
             r.interval.start_ns,
             r.interval.end_ns,
             r.interval.end_ns - r.interval.start_ns
@@ -219,7 +220,7 @@ fn validate_report(
     if events
         .iter()
         .zip(anticipated)
-        .any(|(e, x)| (e.value_type, e.source_code, e.input_value) != x)
+        .any(|(e, x)| (e.value_type, e.source_code, e.value) != x)
     {
         return Err(failure("medicion.informe_distinto").into());
     }

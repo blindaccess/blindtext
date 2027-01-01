@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from itertools import pairwise
+from pathlib import Path
 
 from heard import CLOSED, SECOND, Session, Wrong, expect, require
 
@@ -61,7 +63,7 @@ def states(session: Session) -> None:
 # The notice comes while the text is read, and the reading goes on after it.
 def notification(session: Session) -> None:
     start, _ = session.span("say-all")
-    shown, _ = session.span("notify")
+    shown, leaves = session.span("notify")
     first = [phrase for phrase in session.phrases if "El tren sale a las ocho," in phrase.text]
     notices = [phrase for phrase in session.phrases if "Descarga terminada" in phrase.text]
     require(first and start <= first[0].at, "the reading did not begin")
@@ -74,7 +76,8 @@ def notification(session: Session) -> None:
     before = session.heard(first[0].at, notices[0].at)
     require(before > SECOND // 10, f"only {before / SECOND:.2f} s were heard before the notice")
     # the first line alone takes about eight seconds, and the notice comes at its beginning
-    after = session.heard(notices[0].at, notices[0].at + 30 * SECOND)
+    # and what the next steps say is not the reading
+    after = session.heard(notices[0].at, min(leaves, notices[0].at + 30 * SECOND))
     require(after > 8 * SECOND, f"only {after / SECOND:.1f} s were heard after the notice")
 
 
@@ -127,7 +130,8 @@ def password_gtk(session: Session) -> None:
 def refuse_secret(said: list[str]) -> None:
     words = re.findall(r"[^\W_]+", " ".join(said).lower())
     letters = "".join(word for word in words if len(word) == 1)
-    require("ab" not in letters, f"the secret was spelled in several phrases: {said}")
+    is_spelled = any(part in letters for part in ("ab", "bc"))
+    require(not is_spelled, f"the secret was spelled in several phrases: {said}")
     for text in said:
         words = re.findall(r"[^\W_]+", text.lower())
         require(not {"ab", "abc", "bc"} & set(words), f"the secret was said: {text!r}")
@@ -195,6 +199,11 @@ def writer_lines(session: Session) -> list[str]:
 def lost_bus(session: Session) -> None:
     require("antes" in session.during("ask-antes"), "nothing was said before the cut")
     require("después" in session.during("ask-después"), "nothing was said after the cut")
+    # without the bus the desktop gives no keys to the reader, which has to tell it at once
+    lost, back = session.span("bus-lost")[0], session.span("bus-back")[0]
+    told = [phrase.text for phrase in session.phrases if lost <= phrase.at < back]
+    notice = "Los atajos del lector no están disponibles en este escritorio."
+    require(notice in told, f"the lack of the keys was not told: {told}")
     used = session.during("use-c")
     require("c" in used and any("Notas" in text for text in used), f"after the cut: {used}")
 
@@ -211,8 +220,7 @@ def orca_leaves(session: Session) -> None:
 def orca_first(session: Session) -> None:
     start, _ = session.span("use-a")
     left, _ = session.span("orca-left")
-    # the driver looks for the end of Orca twice in a second, so the reader may already have begun
-    beside = session.heard(start, left - SECOND)
+    beside = session.heard(start, left)
     require(beside == 0, f"the reader sounded over Orca for {beside / SECOND:.2f} s")
     used = session.during("use-b")
     require("b" in used and any("Notas" in text for text in used), f"after Orca: {used}")
@@ -278,7 +286,7 @@ def echo_of_each_press(session: Session) -> None:
 def slow_menu(session: Session) -> None:
     keys = [step for step in session.steps if step.text.startswith("key-")]
     require(keys, "no key was pressed")
-    answered, spaced = [], 0
+    answered, spaced, silent = [], 0, []
     for key, following in pairwise([*keys, None]):
         end = following.at if following else sys.maxsize
         said = [phrase.text for phrase in session.phrases if key.at <= phrase.at < end]
@@ -286,9 +294,35 @@ def slow_menu(session: Session) -> None:
         if end - key.at >= SECOND:
             spaced += 1
             answered += said[-1:]
+            silent += [] if said else [key.text]
     changes = 1 + sum(before != after for before, after in pairwise(answered))
     wanted = min(4, spaced)
     require(answered and changes >= wanted, f"the menu answered to {spaced} keys with {answered}")
+    require(not silent, f"the menu was silent after {silent}")
+
+
+# The draft is said once when it is selected, and once more when the key of the selection asks for
+# it.
+def mail_asked_selection(session: Session) -> None:
+    pattern = re.compile(r"Seleccionado, (?:hell?lo )?abc$")
+    for step in ("select-draft", "ask-selection"):
+        said = session.during(step)
+        found = [text for text in said if pattern.search(text)]
+        require(len(found) == 1, f"{step}: the selection was not said once: {said}")
+
+
+# Each arrow says a row, and the first one also enters the list.
+def thunar_rows(session: Session) -> None:
+    rows = ("alfa", "beta", "nota.txt")
+
+    def named(step: str) -> list[str]:
+        said = session.during(step)
+        pairs = ((row, text) for text in said for row in rows)
+        return [row for row, text in pairs if re.search(rf"(^|\. ){re.escape(row)}, ", text)]
+
+    for step, row in zip(("first", "second", "third", "close"), (*rows, None), strict=True):
+        found = list(dict.fromkeys(named(step)))
+        require(found == ([row] if row else []), f"{step}: {session.during(step)}")
 
 
 # Each turn says its selection and then how much leaves it: with the letter d and without it.
@@ -344,9 +378,16 @@ def lock_keys(session: Session) -> None:
     require(session.during("close")[-1:] == [CLOSED], "the reader did not say that it closed")
 
 
+# The voices of the folder by the names that they have to be said with, one in each line of a file.
+def voices_of_folder() -> set[str]:
+    path = os.environ.get("VOICE_INVENTORY")
+    require(path, "nobody told which voices are in the folder")
+    return set(Path(str(path)).read_text(encoding="utf-8").splitlines())
+
+
 # Each press says another voice, and only the one that is half there says its lack. The last press
 # goes round to the first one.
-def voice_key(session: Session) -> None:
+def go_round(session: Session, folder: set[str]) -> None:
     presses = [step.text for step in session.steps if step.text.startswith("press-")]
     require(presses, "no key was pressed")
     about = re.compile(r"(Voz .+\.|A la voz .+ le falta .+\.)$")
@@ -361,7 +402,14 @@ def voice_key(session: Session) -> None:
     lacks = [text for text in turn if "le falta" in text]
     require(lacks == [HALF_VOICE], f"these voices are not whole: {lacks}")
     require("Voz eSpeak." in turn, f"eSpeak did not come back: {answers}")
+    expected = {f"Voz {name}." for name in folder} | {"Voz eSpeak.", HALF_VOICE}
+    require(set(turn) == expected, f"these voices are not the ones: {set(turn) ^ expected}")
     require(session.during("close")[-1:] == [CLOSED], "the reader did not say that it closed")
+
+
+# With real voices, every one of the folder comes.
+def voice_key(session: Session) -> None:
+    go_round(session, voices_of_folder())
 
 
 # The only voice of the folder lacks its language, and eSpeak goes on speaking.
@@ -369,7 +417,7 @@ def voice_key_alone(session: Session) -> None:
     lack = HALF_VOICE
     for press, answer in (("press-0", lack), ("press-1", "Voz eSpeak."), ("press-2", lack)):
         expect(session, press, answer)
-    voice_key(session)
+    go_round(session, set())
 
 
 CHECKS = {
@@ -380,6 +428,7 @@ CHECKS = {
     "information-bar": information_bar,
     "lock-keys": lock_keys,
     "lost-bus": lost_bus,
+    "mail-asked-selection": mail_asked_selection,
     "mail-selection": mail_selection,
     "notification": notification,
     "orca-first": orca_first,
@@ -388,6 +437,7 @@ CHECKS = {
     "slow-menu": slow_menu,
     "states": states,
     "value-slider": value_slider,
+    "thunar-rows": thunar_rows,
     "voice-key": voice_key,
     "voice-key-alone": voice_key_alone,
     "windows-open": windows,

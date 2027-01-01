@@ -1,12 +1,13 @@
 #!/usr/bin/python3
-"""Resume las corridas de `measure-toolkit-round-trips.sh` (f06.030 y f06.031).
+"""Sums up the runs of `measure-toolkit-round-trips.sh` (f06.030 and f06.031).
 
-uso: scripts/summarize-toolkit-trips.py DIRECTORIO [--blindtext RUTA_AL_BINARIO]
+usage: scripts/summarize-toolkit-trips.py DIRECTORY [--blindtext PATH_TO_THE_PROGRAM]
 
-Por cada toolkit y recorrido escribe una línea con: para blindtext, los focos y los viajes del
-cierre de `hablar-foco`, los aciertos del espejo del toolkit, de la tecla al primer cuadro audible
-medido desde afuera (tramos del sumidero) y de evento recibido a primer cuadro audible medido por
-las marcas internas; para orca, solo la medición externa. Los percentiles usan el rango más cercano.
+For each toolkit and traversal it writes a line. For blindtext it has the focuses and the round
+trips of the end of `hablar-foco`, the hits of the mirror of the toolkit, from the key to the first
+audible frame measured from outside (spans of the sink), and from the received event to the first
+audible frame measured by the internal marks. For Orca it only has the external measurement. The
+percentiles use the nearest rank.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ AUDIBLE = "primer_cuadro_audible"
 
 
 class MissingMeasure(Exception):
-    """Una corrida no tiene la medición que se pidió."""
+    """A run does not have the measurement that was asked for."""
 
 
 # An analysis takes a few seconds. One that hangs does not hide the other runs.
@@ -37,10 +38,10 @@ def analyzed(command: list[str]) -> str:
             command, capture_output=True, text=True, check=False, timeout=ANALYSIS_SECONDS
         )
     except subprocess.TimeoutExpired as error:
-        raise MissingMeasure(f"el analizador no terminó en {ANALYSIS_SECONDS} s") from error
+        raise MissingMeasure(f"the analyzer did not end in {ANALYSIS_SECONDS} s") from error
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
-        raise MissingMeasure(f"el analizador salió con {result.returncode}: {detail}")
+        raise MissingMeasure(f"the analyzer ended with {result.returncode}: {detail}")
     return result.stdout
 
 
@@ -62,13 +63,13 @@ def external_item(name_prefix: Path, traversal: str) -> str:
     try:
         figures = json.loads(output)["sujetos"]["x"]
         if figures["n"] <= 0:
-            raise MissingMeasure("la medición externa no tiene ninguna muestra")
+            raise MissingMeasure("the external measurement has no samples")
         return (
             "n={n} p50 {p50_ms:.2f} p95 {p95_ms:.2f} p99 {p99_ms:.2f} "
             "max {max_ms:.2f} min {min_ms:.2f} (ms)"
         ).format_map(figures)
     except (KeyError, TypeError, ValueError) as error:
-        raise MissingMeasure("la medición externa no dio un informe legible") from error
+        raise MissingMeasure("the external measurement gave no readable report") from error
 
 
 def internal(name_prefix: Path, binary: str | None) -> list[str]:
@@ -76,12 +77,12 @@ def internal(name_prefix: Path, binary: str | None) -> list[str]:
     if not file_path.exists():
         # Only blindtext leaves this journal, and here its diagnostic was asked for.
         if binary and name_prefix.name.endswith("-blindtext"):
-            raise MissingMeasure("falta el registro interno de blindtext")
+            raise MissingMeasure("the internal record of blindtext is missing")
         return []
     spoken_text = file_path.read_text(encoding="utf-8", errors="replace")
     end_point = re.search(r"^hablar_foco_fin:.*$", spoken_text, re.MULTILINE)
     if end_point is None:
-        raise MissingMeasure("falta el cierre de hablar-foco")
+        raise MissingMeasure("the end of hablar-foco is missing")
     data_fields = dict(re.findall(r"(\w+)=(\S+)", end_point.group(0)))
     outcome = [
         (
@@ -95,7 +96,7 @@ def internal(name_prefix: Path, binary: str | None) -> list[str]:
         measured = [line for line in latency.splitlines() if line.startswith("punta_a_punta:")]
         # A total that stops before the sound has measured no answer.
         if not any(f" hasta={AUDIBLE} " in line for line in measured):
-            raise MissingMeasure("la latencia interna no tiene ninguna punta a punta")
+            raise MissingMeasure("the internal latency has no end-to-end")
         outcome += measured
     return outcome
 
@@ -148,7 +149,7 @@ def main() -> int:
     for failure in failures:
         print(f"error: {failure}", file=sys.stderr)
     if not runs:
-        print(f"error: {directory} no tiene ninguna corrida", file=sys.stderr)
+        print(f"error: {directory} has no runs", file=sys.stderr)
         return 1
     results = [summarize(run, binary) for run in runs]
     return 0 if all(results) and not failures else 1

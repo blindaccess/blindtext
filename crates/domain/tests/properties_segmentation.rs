@@ -7,42 +7,39 @@ use domain::{Date, Hour, clauses, partitions_identifier, sentences};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseResult;
 
-fn check_partitions<'a>(
-    spoken_text: &'a str,
-    fragments: impl Iterator<Item = &'a str>,
-) -> TestCaseResult {
-    let total_characters = spoken_text.chars().count();
+fn check_partitions<'a>(text: &'a str, fragments: impl Iterator<Item = &'a str>) -> TestCaseResult {
+    let total_characters = text.chars().count();
     let mut offset_bytes = 0;
     let mut offset_characters = 0;
-    let mut reconstruction = String::with_capacity(spoken_text.len());
+    let mut reconstruction = String::with_capacity(text.len());
 
     for piece in fragments {
         prop_assert!(!piece.is_empty());
         offset_bytes += piece.len();
         offset_characters += piece.chars().count();
-        prop_assert!(spoken_text.is_char_boundary(offset_bytes));
+        prop_assert!(text.is_char_boundary(offset_bytes));
         prop_assert!(offset_characters <= total_characters);
         reconstruction.push_str(piece);
     }
 
-    prop_assert_eq!(offset_bytes, spoken_text.len());
+    prop_assert_eq!(offset_bytes, text.len());
     prop_assert_eq!(offset_characters, total_characters);
-    prop_assert_eq!(reconstruction, spoken_text);
+    prop_assert_eq!(reconstruction, text);
     Ok(())
 }
 
 proptest! {
     #[test]
-    fn segmenters_preserve_any_string_utf8(spoken_text in any::<String>()) {
-        check_partitions(&spoken_text, sentences(&spoken_text))?;
-        check_partitions(&spoken_text, clauses(&spoken_text))?;
-        check_partitions(&spoken_text, partitions_identifier(&spoken_text))?;
+    fn segmenters_preserve_any_string_utf8(text in any::<String>()) {
+        check_partitions(&text, sentences(&text))?;
+        check_partitions(&text, clauses(&text))?;
+        check_partitions(&text, partitions_identifier(&text))?;
     }
 
     #[test]
-    fn the_parsers_of_date_and_time_no_suffer_with_entries_arbitrary(spoken_text in any::<String>()) {
-        let _date = Date::parse_input(&spoken_text);
-        let _time = Hour::parse_input(&spoken_text);
+    fn the_parsers_of_date_and_time_no_suffer_with_entries_arbitrary(text in any::<String>()) {
+        let _date = Date::parse_input(&text);
+        let _time = Hour::parse_input(&text);
     }
 
     #[test]
@@ -67,12 +64,12 @@ proptest! {
         minute in 0_u8..=59,
         second_item in prop::option::of(0_u8..=59),
     ) {
-        let input_value = Hour::new(hour, minute, second_item).unwrap();
-        let value_format = if let Some(second_item) = input_value.second_item() {
-            format!("{:02}:{:02}:{:02}", input_value.hour(), input_value.minute(), second_item)
+        let time = Hour::new(hour, minute, second_item).unwrap();
+        let value_format = if let Some(second_item) = time.second_item() {
+            format!("{:02}:{:02}:{:02}", time.hour(), time.minute(), second_item)
         } else {
-            format!("{:02}:{:02}", input_value.hour(), input_value.minute())
+            format!("{:02}:{:02}", time.hour(), time.minute())
         };
-        prop_assert_eq!(Hour::parse_input(&value_format), Some(input_value));
+        prop_assert_eq!(Hour::parse_input(&value_format), Some(time));
     }
 }

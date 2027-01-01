@@ -16,9 +16,9 @@ for source in "$code"/scripts/*; do
     esac
 done
 
-export BLINDTEXT_REVISION_CHROMIUM=""
+export REVIEW_CHROMIUM=""
 export BLINDTEXT_REVIEW_TEST="${4:-navigation}"
-export BLINDTEXT_PANTALLA="$output/review.screen"
+export REVIEW_SCREEN="$output/review.screen"
 export BLINDTEXT_REGISTRAR_DICHOS="$output/review.speech"
 
 python3 - "$code" "$lab" <<'PY'
@@ -26,13 +26,13 @@ from pathlib import Path
 from sys import argv
 
 code, lab = map(Path, argv[1:])
-fixture = code / "scripts/acceptance/flat-review-base/probar-revision-lector.sh"
+fixture = code / "scripts/acceptance/flat-review-base/check-reader-review.sh"
 source = fixture.read_text()
-marker = 'cat >"$laboratorio/prueba-aplicacion-gtk.py" <<\'PY\'\n'
+marker = 'cat >"$lab/test-application-gtk.py" <<\'PY\'\n'
 body = source.split(marker, 1)[1].split("\nPY\n", 1)[0]
-old = '    renglones[1] = ""'
+old = '    lines[1] = ""'
 assert old in body
-body = body.replace(old, '    renglones[:3] = ["luna sol", "", "día mar"]', 1)
+body = body.replace(old, '    lines[:3] = ["luna sol", "", "día mar"]', 1)
 old = "(Gdk.KEY_r, Gdk.KEY_End)"
 assert old in body
 body = body.replace(
@@ -46,7 +46,7 @@ assert needle in body
 body = body.replace(
     needle,
     needle + '\n    buffer.connect("notify::cursor-position", lambda obj, _: '
-    'escribir(pantalla, f"cursor {obj.props.cursor_position}"))',
+    'write(screen, f"cursor {obj.props.cursor_position}"))',
     1,
 )
 (lab / "test-application-gtk.py").write_text(body + "\n")
@@ -108,8 +108,8 @@ output = Path(argv[1])
 assert (output / "review.estado").read_text().strip() == "0"
 screen = (output / "review.screen").read_text()
 places = [int(line.split()[-1]) for line in screen.splitlines() if "cursor" in line]
-before = places[:screen[:screen.index("foco protegido")].count("cursor")]
-assert "atajo entregado a la aplicación" not in screen, screen
+before = places[:screen[:screen.index("focus password")].count("cursor")]
+assert "shortcut that reached the application" not in screen, screen
 speech = (output / "review.speech").read_text()
 assert "clave privada de ensayo" not in speech, speech
 expected = [

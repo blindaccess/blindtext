@@ -16,6 +16,8 @@ use infrastructure_speech::piper_engine::{ModelsDaniela, PartsModel, Piper};
 const PHRASE: &str = "la bentˈana ɛstˈa aβjˈɛɾta, ɛl korrˈeo ʎeɣˈo ˈoɪ.";
 /// The longest time that a phrase may take, far above any computer that can use these voices.
 const PHRASE_WAIT: Duration = Duration::from_secs(30);
+/// Far more bytes than the card of any voice has.
+const LONGEST_CARD: u64 = 1 << 20;
 
 // Every speaker of every voice says the phrase whole and sounding.
 #[test]
@@ -30,11 +32,7 @@ fn whole_voices_speak() {
         {
             continue;
         }
-        let json = std::fs::read(model.with_added_extension("json")).unwrap();
-        let speakers = ConfigurationPiper::from_json(&json)
-            .unwrap()
-            .speakers()
-            .len();
+        let speakers = count_speakers(&model).unwrap();
         let each = (0..speakers).map(|speaker| Some(i64::try_from(speaker).unwrap()));
         for speaker in each.chain((speakers == 0).then_some(None)) {
             speak(&library, &model, speaker);
@@ -42,6 +40,27 @@ fn whole_voices_speak() {
         }
     }
     assert!(voices > 0, "there are no voices to try");
+}
+
+// Count the speakers of a card, which is never waited for.
+fn count_speakers(model: &Path) -> std::io::Result<usize> {
+    let json = ffi_linux::read_regular(&model.with_added_extension("json"), LONGEST_CARD)?;
+    let card = ConfigurationPiper::from_json(&json);
+    Ok(card.map_err(std::io::Error::other)?.speakers().len())
+}
+
+// A pipe in the place of a card fails at once.
+#[test]
+fn a_pipe_is_not_a_card() {
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("voice.onnx");
+    let made = std::process::Command::new("mkfifo")
+        .arg(model.with_added_extension("json"))
+        .status();
+    assert!(made.unwrap().success());
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tell.send(count_speakers(&model).is_err()));
+    assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok(true));
 }
 
 // Load a voice, say the phrase and check how long and how loud it is.

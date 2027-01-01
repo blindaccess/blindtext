@@ -49,13 +49,16 @@ driver = import_module("drive-text")
 
 
 # Read everything, go to the last part of the sentence, back to the first one, and forward to the end.
-def steps(fifo, _steps_file, _interval_ms):
-    driver.wait_until_ready(2500)
-    driver.with_reader(fifo, driver.DOWN)
-    for key in [driver.RIGHT] * 3 + [driver.LEFT] * 3 + [driver.RIGHT] * 4:
+def steps(fifo, steps_file, _interval_ms):
+    jumps = (("next", driver.RIGHT, 3), ("back", driver.LEFT, 3), ("again", driver.RIGHT, 4))
+    keys = [("read", driver.DOWN)]
+    keys += [(f"{name}-{turn}", key) for name, key, times in jumps for turn in range(1, times + 1)]
+    for name, key in keys:
         driver.wait_until_ready(2500)
+        driver.note(steps_file, name)
         driver.with_reader(fifo, key)
     driver.wait_until_ready(3000)
+    driver.note(steps_file, "close")
     driver.with_reader(fifo, driver.KEY_Q)
     driver.wait_until_ready(1400)
 

@@ -49,7 +49,7 @@ impl<'a> Reader<'a> {
         indices: &mut DescriptorRange,
     ) -> Result<(), ErrorCable> {
         match value_type.source_code() {
-            b's' => self.read_string()?.spoken_text().map(|_| ()),
+            b's' => self.read_string()?.text().map(|_| ()),
             b'h' => {
                 let index = self.read_descriptor()?;
                 indices.0 = indices.0.max(Some(index));
@@ -88,8 +88,8 @@ impl<'a> Reader<'a> {
         let mut interior = self.inside()?;
         if let Some(data_fields) = value_type.data_fields() {
             interior.line_up(Alignment::Eight)?;
-            for data_field in data_fields {
-                interior.validate_value(data_field, indices)?;
+            for field in data_fields {
+                interior.validate_value(field, indices)?;
             }
         } else {
             let nested = interior.read_type_unique()?;

@@ -47,7 +47,7 @@ pub(super) fn reader_with(
     let address = bus.direction_value.clone();
     let mut service = ServiceMirror::new(session, address, limits, configuration).unwrap();
     service.mirror.register_application(APPLICATION).unwrap();
-    let peer = format!("unix:path={}", path.display());
+    let peer = crate::tests_common::address::unix_path_address(&path);
     service.keep_direct(APPLICATION, open(&peer, OptionsSession::straight()));
     (bus, service)
 }

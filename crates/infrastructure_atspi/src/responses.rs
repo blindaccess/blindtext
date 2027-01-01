@@ -25,11 +25,7 @@ pub(crate) fn apply_token(
         let (Amount::StringValue(keycode), Amount::Alternative(variant)) = input_entry? else {
             continue;
         };
-        enter_in_the_token(
-            keycode.spoken_text()?,
-            variant.input_value()?,
-            &mut index_card,
-        )?;
+        enter_in_the_token(keycode.text()?, variant.value()?, &mut index_card)?;
     }
     editor.index_card(
         index_card.object_name.unwrap_or(""),
@@ -53,17 +49,17 @@ struct TokenOfGetAll<'a> {
 /// another type is an error, because an empty name in its place would look like a good one.
 fn enter_in_the_token<'a>(
     keycode: &str,
-    input_value: Amount<'a>,
+    value: Amount<'a>,
     index_card: &mut TokenOfGetAll<'a>,
 ) -> Result<(), ErrorBatch> {
-    match (keycode, input_value) {
-        ("Name", Amount::StringValue(spoken_text)) => {
-            index_card.object_name = Some(spoken_text.spoken_text()?);
+    match (keycode, value) {
+        ("Name", Amount::StringValue(name)) => {
+            index_card.object_name = Some(name.text()?);
         }
-        ("Description", Amount::StringValue(spoken_text)) => {
-            index_card.details = Some(spoken_text.spoken_text()?);
+        ("Description", Amount::StringValue(details)) => {
+            index_card.details = Some(details.text()?);
         }
-        ("Parent", input_value) => index_card.parent_node = reference(input_value),
+        ("Parent", parent) => index_card.parent_node = reference(parent),
         ("ChildCount", Amount::I32(quantity)) => index_card.children = quantity,
         ("Name" | "Description" | "ChildCount", _) => return Err(ErrorBatch::TypeUnexpected),
         _ => {}
@@ -130,13 +126,13 @@ pub(crate) fn pack_attributes(
     draft.clear();
     for turn in 0..3 {
         for input_entry in entries.clone() {
-            let (Amount::StringValue(keycode), Amount::StringValue(input_value)) = input_entry?
+            let (Amount::StringValue(keycode), Amount::StringValue(raw_value)) = input_entry?
             else {
                 continue;
             };
-            let keycode = keycode.spoken_text()?;
+            let keycode = keycode.text()?;
             // Spaces around a value mean nothing, and could take the place of the others.
-            let value = input_value.spoken_text()?.trim();
+            let value = raw_value.text()?.trim();
             let relevance;
             let value = if RELEVANCE_ATTRIBUTES.contains(&keycode) {
                 relevance = known_relevance(value);
@@ -199,8 +195,8 @@ fn add_destinations_of_relation(
     let mut there_is_destination = false;
     for destination in destinations {
         there_is_destination = true;
-        if let Some((bus, file_path)) = reference(destination?) {
-            if !add_relation(draft, value_type, bus, file_path) {
+        if let Some((bus, path)) = reference(destination?) {
+            if !add_relation(draft, value_type, bus, path) {
                 return Err(ErrorBatch::TypeUnexpected);
             }
         } else if validates_destination {
@@ -222,16 +218,16 @@ fn add_destinations_of_relation(
 /// The reply does not carry a variant of the expected type.
 pub(crate) fn apply_property(
     search_query: Query,
-    input_value: &Amount<'_>,
+    value: &Amount<'_>,
     editor: &mut EditorObject<'_>,
 ) -> Result<bool, ErrorBatch> {
-    let Amount::Alternative(variant) = input_value else {
+    let Amount::Alternative(variant) = value else {
         return Ok(false);
     };
     let property = match search_query {
         Query::TokenName => Property::Name(text_of_the_variant(*variant)?),
         Query::TokenDescription => Property::Description(text_of_the_variant(*variant)?),
-        Query::TokenParent => Property::Parent(reference(variant.input_value()?)),
+        Query::TokenParent => Property::Parent(reference(variant.value()?)),
         Query::TokenChildren => Property::Children(integer_of_the_variant(*variant)?),
         _ => return Ok(false),
     };
@@ -241,18 +237,18 @@ pub(crate) fn apply_property(
 
 /// The text of a property that arrives inside a variant.
 pub(crate) fn text_of_the_variant(variant: Alternative<'_>) -> Result<&str, ErrorBatch> {
-    let Amount::StringValue(spoken_text) = variant.input_value()? else {
+    let Amount::StringValue(string) = variant.value()? else {
         return Err(ErrorBatch::TypeUnexpected);
     };
-    Ok(spoken_text.spoken_text()?)
+    Ok(string.text()?)
 }
 
 /// The integer of a property that arrives inside a variant.
 pub(crate) fn integer_of_the_variant(variant: Alternative<'_>) -> Result<i32, ErrorBatch> {
-    let Amount::I32(input_value) = variant.input_value()? else {
+    let Amount::I32(number) = variant.value()? else {
         return Err(ErrorBatch::TypeUnexpected);
     };
-    Ok(input_value)
+    Ok(number)
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod device_names;
-mod file_path;
+mod locations;
 mod preference_names;
 mod reading;
 mod value_format;
@@ -13,7 +13,7 @@ mod web_format;
 mod write_operation;
 
 pub use device_names::{device_by_name, device_name};
-pub use file_path::{FILE, FOLDER, data_directory, path_file, path_of_environment};
+pub use locations::{FILE, FOLDER, data_directory, path_file, path_of_environment};
 pub use preference_names::{key_by_name, key_name};
 pub use reading::{
     NoticeConfiguration, Origin, PreferencesRead, StateFile, extract_text, read_file,

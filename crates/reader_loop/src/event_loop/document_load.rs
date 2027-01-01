@@ -59,13 +59,13 @@ impl ReaderLoop {
         }
         self.announcement.confirmed_attributes.forget();
         let mirror = self.desk.live.service_ref().mirror();
-        let current_item = self
+        let focused_document = self
             .focus_current()
             .and_then(|navigation_target| document_in_focus(mirror, navigation_target));
         let page = &mut self.commands.loading.page;
         page.defer_others(
             changes_of_document(&self.events),
-            current_item.and_then(|document| mirror.reference(document)),
+            focused_document.and_then(|document| mirror.reference(document)),
             |origin| {
                 let document = mirror.id_of(origin.sender, origin.path);
                 document.is_some_and(|document| web_document(mirror, document) == Some(document))
@@ -78,12 +78,12 @@ impl ReaderLoop {
                 .map(|id| (id, change_event))
         });
         let was_announced = page.is_announced();
-        let has_ended = page.follow(changes, current_item);
+        let has_ended = page.follow(changes, focused_document);
         if was_announced && !page.is_announced() {
             self.cancel_web_say_all();
             self.forget_held_page();
         }
-        match current_item.filter(|_| has_ended) {
+        match focused_document.filter(|_| has_ended) {
             Some(document) if self.commands.say_all.is_none() => {
                 self.start_load_announcement(document)
             }

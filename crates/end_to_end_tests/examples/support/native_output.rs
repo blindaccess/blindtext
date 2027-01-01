@@ -3,7 +3,9 @@
 
 use crate::callback_measurement::ResultMeasurement;
 use application_layer::AudioOutput;
-use ffi_pipewire::{ConfigurationOutput, LibraryPipewire, ProcessAudio, StateOutput, StreamOutput};
+use ffi_pipewire::{
+    ConfigurationOutput, FailureOutput, LibraryPipewire, ProcessAudio, StateOutput, StreamOutput,
+};
 use infrastructure_audio::{ControlAudio, ProcessorAudio, ProducerAudio, create_stream_audio};
 use std::error::Error;
 use std::io::{self, Write};
@@ -175,7 +177,7 @@ impl<const N: usize> Source<N> {
     pub fn fill(&mut self, samples: &[f32]) -> Outcome {
         let mark = self
             .control
-            .current_item()
+            .current()
             .ok_or_else(|| failure("audio.marca_ausente"))?;
         self.producer.prepare_generation(&mark)?;
         let written = self.producer.author(samples)?;
@@ -243,7 +245,14 @@ impl Closed {
     }
 }
 
-/// Closes a stream that is still running, twice. No callback comes after it.
+/// A stream can close well after it failed to give its last buffer.
+pub fn check_cause(cause: Option<FailureOutput>) -> Result<(), io::Error> {
+    cause.map_or(Ok(()), |cause| {
+        Err(io::Error::other(format!("audio.entrega_fallida {cause:?}")))
+    })
+}
+
+/// Closes a stream that is still running, twice. No callback comes after it, and none failed.
 pub fn close_output<P: ProcessAudio>(mut stream: StreamOutput<P>, life: &Life) -> Outcome<Closed> {
     check_running(&stream)?;
     let processed = stream.processed_items();
@@ -256,6 +265,7 @@ pub fn close_output<P: ProcessAudio>(mut stream: StreamOutput<P>, life: &Life) -
         life.callbacks() == callbacks,
         "audio.callback_despues_del_cierre",
     )?;
+    check_cause(stream.cause_failure())?;
     Ok(Closed {
         callbacks,
         processed,

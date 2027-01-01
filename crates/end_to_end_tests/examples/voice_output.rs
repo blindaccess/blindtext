@@ -331,6 +331,9 @@ mod linux {
                 let is_measured = counters.life.callbacks() >= 4 && counters.life.is_measured();
                 Ok((is_played && is_measured).then_some(()))
             })?;
+            // the last copy is only counted as given when its buffer is
+            let provided = self.stream.provided();
+            self.wait(|| Ok((self.stream.provided() > provided).then_some(())))?;
             Ok(total)
         }
 
@@ -487,7 +490,9 @@ mod linux {
     #[cfg(test)]
     mod test_suite {
         use super::*;
+        use crate::native_output::check_cause;
         use ffi_espeak::ErrorEspeak;
+        use ffi_pipewire::FailureOutput;
 
         const SILENT: ChunkSpeech = ChunkSpeech {
             samples: 0,
@@ -545,6 +550,14 @@ mod linux {
                 Err(ErrorEngineSpeech::Disconnected)
             });
             assert!(matches!(gone, Err(ErrorEngineSpeech::Disconnected)));
+        }
+
+        // The samples of a buffer that was not given are copied too, so they say nothing of it.
+        #[test]
+        fn a_last_buffer_that_is_not_given_is_a_failure() {
+            assert!(check_cause(None).is_ok());
+            let error = check_cause(Some(FailureOutput::Protocol)).unwrap_err();
+            assert!(error.to_string().contains("audio.entrega_fallida"));
         }
 
         #[test]

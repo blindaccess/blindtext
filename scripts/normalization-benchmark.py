@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mide la normalización en tres procesos nuevos y comprueba el presupuesto E4."""
+"""Measures the normalization in three new processes and checks the E4 budget."""
 
 import argparse
 import subprocess
@@ -30,7 +30,7 @@ def measure_process(binary: Path, csv: Path, widened: bool) -> None:
             check=False,
         )
     if output_result.returncode:
-        raise RuntimeError(f"falló el proceso {csv.stem}. Registro en {path_record}")
+        raise RuntimeError(f"process {csv.stem} failed. Record in {path_record}")
 
 
 def measure(binary: Path, destination: Path, widened: bool) -> list[Any]:
@@ -46,20 +46,20 @@ def measure(binary: Path, destination: Path, widened: bool) -> list[Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, metavar="binario")
+    parser.add_argument("binary", type=Path, metavar="program")
     parser.add_argument(
-        "destination", type=Path, help="directorio nuevo bajo un padre existente", metavar="destino"
+        "destination", type=Path, help="new directory inside one that exists", metavar="destination"
     )
     parser.add_argument(
         "--historico",
         action="store_true",
-        help="mide solo las tres frases originales",
+        help="measure only the three original phrases",
         dest="historic",
     )
     parser.add_argument(
         "--solo-e4",
         action="store_true",
-        help="informa desvíos históricos sin fallar",
+        help="tell historical deviations without failing",
         dest="only_e4",
     )
     options = parser.parse_args()
@@ -67,10 +67,10 @@ def main() -> int:
         binary = options.binary.resolve(strict=True)
         routes = measure(binary, options.destination.resolve(), not options.historic)
     except (RuntimeError, subprocess.TimeoutExpired) as error:
-        print(f"Banco de normalización: {error}", file=sys.stderr)
+        print(f"Normalization benchmark: {error}", file=sys.stderr)
         return 1
     except OSError as error:
-        print(f"Banco de normalización: {error}", file=sys.stderr)
+        print(f"Normalization benchmark: {error}", file=sys.stderr)
         return 2
     operation_mode = [] if options.historic else ["--extended"]
     if options.only_e4:

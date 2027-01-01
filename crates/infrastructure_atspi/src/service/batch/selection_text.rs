@@ -33,7 +33,7 @@ pub struct RequestSelectionText {
     individual: RequestIndividual,
     search_query: QuerySelectionText,
     bus: TextFixed<{ super::CAPACITY_REFERENCE }>,
-    file_path: TextFixed<{ super::CAPACITY_REFERENCE }>,
+    path: TextFixed<{ super::CAPACITY_REFERENCE }>,
     objects: Box<ObjectsOfSelection>,
     /// The last text has fewer characters than those that were asked.
     is_short: bool,
@@ -95,7 +95,7 @@ impl RequestSelectionText {
             individual: RequestIndividual::new(),
             search_query: QuerySelectionText::Quantity,
             bus: TextFixed::new(),
-            file_path: TextFixed::new(),
+            path: TextFixed::new(),
             objects: Box::new(ObjectsOfSelection::new()),
             is_short: false,
         }
@@ -151,9 +151,9 @@ impl SelectionQueries for ServiceMirror {
         request.search_query = search_query;
         request.is_short = false;
         request.bus.clear();
-        request.file_path.clear();
+        request.path.clear();
         let _ = request.bus.write_str(accessible_object.sender);
-        let _ = request.file_path.write_str(accessible_object.path);
+        let _ = request.path.write_str(accessible_object.path);
         if let QuerySelectionText::Objects(range) = search_query {
             self.start_objects(request, range);
             return Ok(());
@@ -169,16 +169,16 @@ impl SelectionQueries for ServiceMirror {
     fn advance_selection_text<const N: usize>(
         &mut self,
         request: &mut RequestSelectionText,
-        spoken_text: &mut TextFixed<N>,
+        text: &mut TextFixed<N>,
     ) -> Result<StateSelectionText, QueryRefusal> {
         if request.objects.is_active() {
-            return self.advance_objects(request, spoken_text);
+            return self.advance_objects(request, text);
         }
-        let state = self.collect_selection(request, spoken_text)?;
+        let state = self.collect_selection(request, text)?;
         if let QuerySelectionText::Selected { whole, .. } = request.search_query
             && matches!(state, StateSelectionText::Content)
-            && spoken_text.as_str().contains(super::OBJECT_REPLACEMENT)
-            && self.has_text_of_objects(request.bus.as_str(), request.file_path.as_str())
+            && text.as_str().contains(super::OBJECT_REPLACEMENT)
+            && self.has_text_of_objects(request.bus.as_str(), request.path.as_str())
         {
             self.start_objects(request, whole);
             return Ok(StateSelectionText::InProgress);
@@ -191,8 +191,8 @@ impl SelectionQueries for ServiceMirror {
         self.cancel_individual(&mut request.individual);
     }
 
-    fn has_text_of_objects(&self, bus: &str, file_path: &str) -> bool {
-        self.has_text_of_objects(bus, file_path)
+    fn has_text_of_objects(&self, bus: &str, path: &str) -> bool {
+        self.has_text_of_objects(bus, path)
     }
 }
 
@@ -201,7 +201,7 @@ impl ServiceMirror {
     fn collect_selection<const N: usize>(
         &mut self,
         request: &mut RequestSelectionText,
-        spoken_text: &mut TextFixed<N>,
+        text: &mut TextFixed<N>,
     ) -> Result<StateSelectionText, QueryRefusal> {
         let search_query = request.search_query;
         let bus = request.bus.as_str();
@@ -210,7 +210,7 @@ impl ServiceMirror {
             if matches!(search_query, QuerySelectionText::DocumentText) {
                 read_selection_document(correspondence, bus).map(StateSelectionText::DocumentText)
             } else {
-                read_response(correspondence, search_query, (spoken_text, is_short))
+                read_response(correspondence, search_query, (text, is_short))
             }
         })?;
         Ok(match end_point {
@@ -226,7 +226,7 @@ impl ServiceMirror {
 fn read_response<const N: usize>(
     correspondence: &MessageText<'_>,
     search_query: QuerySelectionText,
-    (spoken_text, is_short): (&mut TextFixed<N>, &mut bool),
+    (text, is_short): (&mut TextFixed<N>, &mut bool),
 ) -> Option<StateSelectionText> {
     match search_query {
         QuerySelectionText::Quantity if signature_of(correspondence) == b"i" => {
@@ -244,8 +244,8 @@ fn read_response<const N: usize>(
                 Ordering::Greater => return None,
                 length => length == Ordering::Less,
             };
-            spoken_text.clear();
-            let _ = spoken_text.write_str(contents_value);
+            text.clear();
+            let _ = text.write_str(contents_value);
             Some(StateSelectionText::Content)
         }
         _ => None,

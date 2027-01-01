@@ -42,6 +42,9 @@ pub use own_monitor::{ErrorOwnMonitor, InitialLocks, OwnMonitor, PhysicalKey, So
 mod service;
 #[cfg(target_os = "linux")]
 mod state_snapshot;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../infrastructure_dbus/tests/common/address.rs"]
+mod test_address;
 #[cfg(target_os = "linux")]
 pub use service::{
     ClientInput, ConfigurationServiceInput, DetailEndInput, EndServiceInput, ErrorStartInput,

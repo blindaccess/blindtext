@@ -3,8 +3,8 @@
 //! Does not query or modify objects: it produces D-Bus calls ready to send, and decodes their
 //! replies with borrowed views.
 
+use crate::amount::{Alternative, Dictionary};
 use crate::faults::ErrorCable;
-use crate::input_value::{Alternative, Dictionary};
 use crate::masthead::{DataFields, MessageText};
 use crate::order::OrderBytes;
 use crate::outgoing_message::WriterMessage;
@@ -26,7 +26,7 @@ pub struct TypedProperty<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DestinationProperties<'a> {
     pub destination: &'a str,
-    pub file_path: DirectoryPath<'a>,
+    pub path: DirectoryPath<'a>,
     pub interface: &'a str,
 }
 
@@ -106,7 +106,7 @@ impl DestinationProperties<'_> {
         let signature = MethodSignature::new(signature_bytes)?;
         let data_fields = DataFields::call_method(
             Some(self.destination),
-            self.file_path,
+            self.path,
             INTERFACE_PROPS,
             member,
             signature,
@@ -157,8 +157,8 @@ pub fn decode_response_get_all<'a>(
 #[cfg(test)]
 mod test_suite {
     use super::TypedProperty;
+    use crate::amount::Amount;
     use crate::faults::ErrorCable;
-    use crate::input_value::Amount;
     use crate::masthead::{MessageText, TypeMessage};
     use crate::order::OrderBytes;
     use crate::signature::TypeUnique;
@@ -173,7 +173,7 @@ mod test_suite {
     fn destination() -> DestinationProperties<'static> {
         DestinationProperties {
             destination: "org.example.Aplicacion",
-            file_path: DirectoryPath::new(b"/org/example/Aplicacion").unwrap(),
+            path: DirectoryPath::new(b"/org/example/Aplicacion").unwrap(),
             interface: "org.example.Aplicacion",
         }
     }
@@ -190,7 +190,7 @@ mod test_suite {
         assert_eq!(masthead.fixed.value_type, TypeMessage::CallMethod);
         assert_eq!(masthead.fixed.serial, 42);
         assert_eq!(
-            masthead.data_fields.file_path.unwrap().bytes(),
+            masthead.data_fields.path.unwrap().bytes(),
             b"/org/example/Aplicacion"
         );
         assert_eq!(
@@ -216,13 +216,10 @@ mod test_suite {
         let correspondence = verify_heading(bytes, OrderBytes::Small, b"Get", b"ss");
         let mut message_body = correspondence.message_body();
         assert_eq!(
-            message_body.read_string().unwrap().spoken_text(),
+            message_body.read_string().unwrap().text(),
             Ok("org.example.Aplicacion")
         );
-        assert_eq!(
-            message_body.read_string().unwrap().spoken_text(),
-            Ok("Nombre")
-        );
+        assert_eq!(message_body.read_string().unwrap().text(), Ok("Nombre"));
         assert_eq!(message_body.remaining(), 0);
     }
 
@@ -236,7 +233,7 @@ mod test_suite {
         let correspondence = verify_heading(bytes, OrderBytes::Large, b"GetAll", b"s");
         let mut message_body = correspondence.message_body();
         assert_eq!(
-            message_body.read_string().unwrap().spoken_text(),
+            message_body.read_string().unwrap().text(),
             Ok("org.example.Aplicacion")
         );
         assert_eq!(message_body.remaining(), 0);
@@ -261,16 +258,13 @@ mod test_suite {
         let correspondence = verify_heading(bytes, OrderBytes::Small, b"Set", b"ssv");
         let mut message_body = correspondence.message_body();
         assert_eq!(
-            message_body.read_string().unwrap().spoken_text(),
+            message_body.read_string().unwrap().text(),
             Ok("org.example.Aplicacion")
         );
-        assert_eq!(
-            message_body.read_string().unwrap().spoken_text(),
-            Ok("Visible")
-        );
+        assert_eq!(message_body.read_string().unwrap().text(), Ok("Visible"));
         let variant = message_body.read_variant().unwrap();
         assert_eq!(variant.value_type().bytes(), b"b");
-        assert!(matches!(variant.input_value(), Ok(Amount::Boolean(true))));
+        assert!(matches!(variant.value(), Ok(Amount::Boolean(true))));
         assert_eq!(message_body.remaining(), 0);
     }
 
@@ -297,8 +291,8 @@ mod test_suite {
         let variant = message_body.read_variant().unwrap();
         assert_eq!(variant.value_type().bytes(), b"s");
         assert!(matches!(
-            variant.input_value(),
-            Ok(Amount::StringValue(string)) if string.spoken_text() == Ok("ejemplo")
+            variant.value(),
+            Ok(Amount::StringValue(string)) if string.text() == Ok("ejemplo")
         ));
         assert_eq!(message_body.remaining(), 0);
     }
@@ -436,8 +430,8 @@ mod test_suite {
             let variant = decode_response_get(&correspondence).unwrap();
             assert_eq!(variant.value_type().bytes(), b"s");
             assert!(matches!(
-                variant.input_value(),
-                Ok(Amount::StringValue(string)) if string.spoken_text() == Ok("valor")
+                variant.value(),
+                Ok(Amount::StringValue(string)) if string.text() == Ok("valor")
             ));
         }
     }
@@ -476,7 +470,7 @@ mod test_suite {
                 let listing = message_body
                     .open_list(TypeUnique::new(b"a{sv}").unwrap().element().unwrap())
                     .unwrap();
-                for (keycode, input_value) in [("Activo", true), ("Visible", false)] {
+                for (keycode, value) in [("Activo", true), ("Visible", false)] {
                     message_body
                         .line_up(crate::alignment::Alignment::Eight)
                         .unwrap();
@@ -484,7 +478,7 @@ mod test_suite {
                     message_body
                         .open_variant(TypeUnique::new(b"b").unwrap())
                         .unwrap();
-                    message_body.write_boolean(input_value).unwrap();
+                    message_body.write_boolean(value).unwrap();
                     message_body.close_variant();
                 }
                 message_body.close_list(listing).unwrap();
@@ -497,10 +491,10 @@ mod test_suite {
                 else {
                     panic!("entrada inesperada");
                 };
-                let Amount::Boolean(input_value) = variant.input_value().unwrap() else {
+                let Amount::Boolean(value) = variant.value().unwrap() else {
                     panic!("valor inesperado");
                 };
-                discovered_items.push((keycode.spoken_text().unwrap().to_owned(), input_value));
+                discovered_items.push((keycode.text().unwrap().to_owned(), value));
             }
             assert_eq!(
                 discovered_items,

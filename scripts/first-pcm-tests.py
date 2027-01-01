@@ -2,7 +2,10 @@ import csv
 import importlib
 import io
 import json
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -31,7 +34,7 @@ class Tests(unittest.TestCase):
 
     def test_rejects_record_of_preparation_absent_or_duplicate(self) -> None:
         for stderr in (
-            "sin marcador\n",
+            "without a marker\n",
             "BT_PREPARACION_NS=1\nBT_PREPARACION_NS=2\n",
         ):
             with self.subTest(stderr=stderr), self.assertRaises(ValueError):
@@ -42,7 +45,7 @@ class Tests(unittest.TestCase):
             "BT_PREPARACION_NS=\n",
             "BT_PREPARACION_NS=abc\n",
             "BT_PREPARACION_NS=-1\n",
-            "prefijo BT_PREPARACION_NS=1\n",
+            "prefix BT_PREPARACION_NS=1\n",
             "BT_PREPARACION_NS=1 extra\n",
             f"BT_PREPARACION_NS={2**64}\n",
         ):
@@ -104,7 +107,7 @@ class Tests(unittest.TestCase):
                 if is_right:
                     p.analyze(spoken_text(rows))
                 else:
-                    with self.assertRaisesRegex(ValueError, "superpuestos"):
+                    with self.assertRaisesRegex(ValueError, "overlap"):
                         p.analyze(spoken_text(rows))
 
     def test_numbers_no_finite_negative_and_overflowed(self) -> None:
@@ -157,8 +160,31 @@ class TestsLink(unittest.TestCase):
                 if is_right:
                     self.assertEqual(meter.select_item(7).entries, (4, 5))
                 else:
-                    with self.assertRaisesRegex(RuntimeError, "ambiguos"):
+                    with self.assertRaisesRegex(RuntimeError, "ambiguous"):
                         meter.select_item(7)
+
+    # A series takes all the time that it needs, and a probe that stops is not waited for.
+    def test_the_series_lasts_while_it_advances(self) -> None:
+        meter = importlib.import_module("link-null-stream").load_meter()
+        with tempfile.TemporaryDirectory() as folder:
+            csv_path = Path(folder) / "series.csv"
+            for script, is_right in (
+                ("for i in 1 2 3 4 5 6 7 8; do echo $i; sleep 0.2; done; exit 7", True),
+                ("echo 1; exec sleep 20", False),
+            ):
+                with (
+                    self.subTest(script=script),
+                    csv_path.open("wb") as output,
+                    subprocess.Popen(["sh", "-c", script], stdout=output) as child,
+                ):
+                    try:
+                        if is_right:
+                            self.assertEqual(meter.wait_for_series(child, csv_path, 1), 7)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "did not move on"):
+                                meter.wait_for_series(child, csv_path, 1)
+                    finally:
+                        child.kill()
 
     def test_configures_only_nodes_with_ports_missing(self) -> None:
         meter = importlib.import_module("link-null-stream").load_meter()

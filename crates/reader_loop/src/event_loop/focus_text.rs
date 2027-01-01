@@ -172,10 +172,10 @@ fn write_name_and_role(
 fn focus_to_announce<'a>(
     service: &'a crate::applications::Service,
     bus: &str,
-    file_path: &str,
+    path: &str,
 ) -> Option<domain::AccessibleObject<'a>> {
     let mirror = service.mirror();
-    let id = mirror.id_of(bus, file_path)?;
+    let id = mirror.id_of(bus, path)?;
     let object = mirror.accessible_object(id)?.as_domain();
     if object.states.includes(State::Transient)
         || super::overview::is_focus_placeholder(service, bus, &object)
@@ -253,9 +253,7 @@ pub(super) fn write_ancestors(
         if presentation.overview.is_some() && is_frame(&ancestor) {
             continue;
         }
-        let named = ancestor
-            .object_name
-            .is_some_and(|spoken_text| !spoken_text.is_empty());
+        let named = ancestor.object_name.is_some_and(|label| !label.is_empty());
         if !must_announce_ancestor(ancestor.role, named) {
             continue;
         }

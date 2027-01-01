@@ -37,7 +37,7 @@ pub fn read_signal_org_a11y_atspi_device_event_listener_keystroke_listener_dereg
 /// decodes the signal `org.a11y.atspi.Event.Object.PropertyChange`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_property_change<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -46,7 +46,7 @@ pub fn read_signal_org_a11y_atspi_event_object_property_change<'a>(reader: &mut 
 /// decodes the signal `org.a11y.atspi.Event.Object.BoundsChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_bounds_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -55,7 +55,7 @@ pub fn read_signal_org_a11y_atspi_event_object_bounds_changed<'a>(reader: &mut R
 /// decodes the signal `org.a11y.atspi.Event.Object.LinkSelected`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_link_selected<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -64,7 +64,7 @@ pub fn read_signal_org_a11y_atspi_event_object_link_selected<'a>(reader: &mut Re
 /// decodes the signal `org.a11y.atspi.Event.Object.StateChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_state_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -73,7 +73,7 @@ pub fn read_signal_org_a11y_atspi_event_object_state_changed<'a>(reader: &mut Re
 /// decodes the signal `org.a11y.atspi.Event.Object.ChildrenChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_children_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -82,7 +82,7 @@ pub fn read_signal_org_a11y_atspi_event_object_children_changed<'a>(reader: &mut
 /// decodes the signal `org.a11y.atspi.Event.Object.VisibleDataChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_visible_data_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -91,7 +91,7 @@ pub fn read_signal_org_a11y_atspi_event_object_visible_data_changed<'a>(reader: 
 /// decodes the signal `org.a11y.atspi.Event.Object.SelectionChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_selection_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -100,7 +100,7 @@ pub fn read_signal_org_a11y_atspi_event_object_selection_changed<'a>(reader: &mu
 /// decodes the signal `org.a11y.atspi.Event.Object.ModelChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_model_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -109,7 +109,7 @@ pub fn read_signal_org_a11y_atspi_event_object_model_changed<'a>(reader: &mut Re
 /// decodes the signal `org.a11y.atspi.Event.Object.ActiveDescendantChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_active_descendant_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -118,7 +118,7 @@ pub fn read_signal_org_a11y_atspi_event_object_active_descendant_changed<'a>(rea
 /// decodes the signal `org.a11y.atspi.Event.Object.Announcement`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_announcement<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -127,7 +127,7 @@ pub fn read_signal_org_a11y_atspi_event_object_announcement<'a>(reader: &mut Rea
 /// decodes the signal `org.a11y.atspi.Event.Object.AttributesChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_attributes_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -136,7 +136,7 @@ pub fn read_signal_org_a11y_atspi_event_object_attributes_changed<'a>(reader: &m
 /// decodes the signal `org.a11y.atspi.Event.Object.RowInserted`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_row_inserted<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -145,7 +145,7 @@ pub fn read_signal_org_a11y_atspi_event_object_row_inserted<'a>(reader: &mut Rea
 /// decodes the signal `org.a11y.atspi.Event.Object.RowReordered`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_row_reordered<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -154,7 +154,7 @@ pub fn read_signal_org_a11y_atspi_event_object_row_reordered<'a>(reader: &mut Re
 /// decodes the signal `org.a11y.atspi.Event.Object.RowDeleted`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_row_deleted<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -163,7 +163,7 @@ pub fn read_signal_org_a11y_atspi_event_object_row_deleted<'a>(reader: &mut Read
 /// decodes the signal `org.a11y.atspi.Event.Object.ColumnInserted`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_column_inserted<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -172,7 +172,7 @@ pub fn read_signal_org_a11y_atspi_event_object_column_inserted<'a>(reader: &mut 
 /// decodes the signal `org.a11y.atspi.Event.Object.ColumnReordered`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_column_reordered<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -181,7 +181,7 @@ pub fn read_signal_org_a11y_atspi_event_object_column_reordered<'a>(reader: &mut
 /// decodes the signal `org.a11y.atspi.Event.Object.ColumnDeleted`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_column_deleted<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -190,7 +190,7 @@ pub fn read_signal_org_a11y_atspi_event_object_column_deleted<'a>(reader: &mut R
 /// decodes the signal `org.a11y.atspi.Event.Object.TextBoundsChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_text_bounds_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -199,7 +199,7 @@ pub fn read_signal_org_a11y_atspi_event_object_text_bounds_changed<'a>(reader: &
 /// decodes the signal `org.a11y.atspi.Event.Object.TextSelectionChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_text_selection_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -208,7 +208,7 @@ pub fn read_signal_org_a11y_atspi_event_object_text_selection_changed<'a>(reader
 /// decodes the signal `org.a11y.atspi.Event.Object.TextChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_text_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -217,7 +217,7 @@ pub fn read_signal_org_a11y_atspi_event_object_text_changed<'a>(reader: &mut Rea
 /// decodes the signal `org.a11y.atspi.Event.Object.TextAttributesChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_text_attributes_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -226,7 +226,7 @@ pub fn read_signal_org_a11y_atspi_event_object_text_attributes_changed<'a>(reade
 /// decodes the signal `org.a11y.atspi.Event.Object.TextCaretMoved`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_object_text_caret_moved<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -235,7 +235,7 @@ pub fn read_signal_org_a11y_atspi_event_object_text_caret_moved<'a>(reader: &mut
 /// decodes the signal `org.a11y.atspi.Event.Window.PropertyChange`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_property_change<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -244,7 +244,7 @@ pub fn read_signal_org_a11y_atspi_event_window_property_change<'a>(reader: &mut 
 /// decodes the signal `org.a11y.atspi.Event.Window.Minimize`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_minimize<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -253,7 +253,7 @@ pub fn read_signal_org_a11y_atspi_event_window_minimize<'a>(reader: &mut Reader<
 /// decodes the signal `org.a11y.atspi.Event.Window.Maximize`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_maximize<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -262,7 +262,7 @@ pub fn read_signal_org_a11y_atspi_event_window_maximize<'a>(reader: &mut Reader<
 /// decodes the signal `org.a11y.atspi.Event.Window.Restore`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_restore<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -271,7 +271,7 @@ pub fn read_signal_org_a11y_atspi_event_window_restore<'a>(reader: &mut Reader<'
 /// decodes the signal `org.a11y.atspi.Event.Window.Close`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_close<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -280,7 +280,7 @@ pub fn read_signal_org_a11y_atspi_event_window_close<'a>(reader: &mut Reader<'a>
 /// decodes the signal `org.a11y.atspi.Event.Window.Create`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_create<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -289,7 +289,7 @@ pub fn read_signal_org_a11y_atspi_event_window_create<'a>(reader: &mut Reader<'a
 /// decodes the signal `org.a11y.atspi.Event.Window.Reparent`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_reparent<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -298,7 +298,7 @@ pub fn read_signal_org_a11y_atspi_event_window_reparent<'a>(reader: &mut Reader<
 /// decodes the signal `org.a11y.atspi.Event.Window.DesktopCreate`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_desktop_create<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -307,7 +307,7 @@ pub fn read_signal_org_a11y_atspi_event_window_desktop_create<'a>(reader: &mut R
 /// decodes the signal `org.a11y.atspi.Event.Window.DesktopDestroy`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_desktop_destroy<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -316,7 +316,7 @@ pub fn read_signal_org_a11y_atspi_event_window_desktop_destroy<'a>(reader: &mut 
 /// decodes the signal `org.a11y.atspi.Event.Window.Destroy`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_destroy<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -325,7 +325,7 @@ pub fn read_signal_org_a11y_atspi_event_window_destroy<'a>(reader: &mut Reader<'
 /// decodes the signal `org.a11y.atspi.Event.Window.Activate`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_activate<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -334,7 +334,7 @@ pub fn read_signal_org_a11y_atspi_event_window_activate<'a>(reader: &mut Reader<
 /// decodes the signal `org.a11y.atspi.Event.Window.Deactivate`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_deactivate<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -343,7 +343,7 @@ pub fn read_signal_org_a11y_atspi_event_window_deactivate<'a>(reader: &mut Reade
 /// decodes the signal `org.a11y.atspi.Event.Window.Raise`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_raise<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -352,7 +352,7 @@ pub fn read_signal_org_a11y_atspi_event_window_raise<'a>(reader: &mut Reader<'a>
 /// decodes the signal `org.a11y.atspi.Event.Window.Lower`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_lower<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -361,7 +361,7 @@ pub fn read_signal_org_a11y_atspi_event_window_lower<'a>(reader: &mut Reader<'a>
 /// decodes the signal `org.a11y.atspi.Event.Window.Move`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_move<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -370,7 +370,7 @@ pub fn read_signal_org_a11y_atspi_event_window_move<'a>(reader: &mut Reader<'a>)
 /// decodes the signal `org.a11y.atspi.Event.Window.Resize`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_resize<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -379,7 +379,7 @@ pub fn read_signal_org_a11y_atspi_event_window_resize<'a>(reader: &mut Reader<'a
 /// decodes the signal `org.a11y.atspi.Event.Window.Shade`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_shade<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -388,7 +388,7 @@ pub fn read_signal_org_a11y_atspi_event_window_shade<'a>(reader: &mut Reader<'a>
 /// decodes the signal `org.a11y.atspi.Event.Window.uUshade`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_u_ushade<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -397,7 +397,7 @@ pub fn read_signal_org_a11y_atspi_event_window_u_ushade<'a>(reader: &mut Reader<
 /// decodes the signal `org.a11y.atspi.Event.Window.Restyle`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_window_restyle<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -406,7 +406,7 @@ pub fn read_signal_org_a11y_atspi_event_window_restyle<'a>(reader: &mut Reader<'
 /// decodes the signal `org.a11y.atspi.Event.Mouse.Abs`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_mouse_abs<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -415,7 +415,7 @@ pub fn read_signal_org_a11y_atspi_event_mouse_abs<'a>(reader: &mut Reader<'a>) -
 /// decodes the signal `org.a11y.atspi.Event.Mouse.Rel`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_mouse_rel<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -424,7 +424,7 @@ pub fn read_signal_org_a11y_atspi_event_mouse_rel<'a>(reader: &mut Reader<'a>) -
 /// decodes the signal `org.a11y.atspi.Event.Mouse.Button`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_mouse_button<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -433,7 +433,7 @@ pub fn read_signal_org_a11y_atspi_event_mouse_button<'a>(reader: &mut Reader<'a>
 /// decodes the signal `org.a11y.atspi.Event.Keyboard.Modifiers`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_keyboard_modifiers<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -442,7 +442,7 @@ pub fn read_signal_org_a11y_atspi_event_keyboard_modifiers<'a>(reader: &mut Read
 /// decodes the signal `org.a11y.atspi.Event.Terminal.LineChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_terminal_line_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -451,7 +451,7 @@ pub fn read_signal_org_a11y_atspi_event_terminal_line_changed<'a>(reader: &mut R
 /// decodes the signal `org.a11y.atspi.Event.Terminal.ColumncountChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_terminal_columncount_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -460,7 +460,7 @@ pub fn read_signal_org_a11y_atspi_event_terminal_columncount_changed<'a>(reader:
 /// decodes the signal `org.a11y.atspi.Event.Terminal.LinecountChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_terminal_linecount_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -469,7 +469,7 @@ pub fn read_signal_org_a11y_atspi_event_terminal_linecount_changed<'a>(reader: &
 /// decodes the signal `org.a11y.atspi.Event.Terminal.ApplicationChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_terminal_application_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -478,7 +478,7 @@ pub fn read_signal_org_a11y_atspi_event_terminal_application_changed<'a>(reader:
 /// decodes the signal `org.a11y.atspi.Event.Terminal.CharwidthChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_terminal_charwidth_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -487,7 +487,7 @@ pub fn read_signal_org_a11y_atspi_event_terminal_charwidth_changed<'a>(reader: &
 /// decodes the signal `org.a11y.atspi.Event.Document.LoadComplete`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_document_load_complete<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -496,7 +496,7 @@ pub fn read_signal_org_a11y_atspi_event_document_load_complete<'a>(reader: &mut 
 /// decodes the signal `org.a11y.atspi.Event.Document.Reload`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_document_reload<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -505,7 +505,7 @@ pub fn read_signal_org_a11y_atspi_event_document_reload<'a>(reader: &mut Reader<
 /// decodes the signal `org.a11y.atspi.Event.Document.LoadStopped`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_document_load_stopped<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -514,7 +514,7 @@ pub fn read_signal_org_a11y_atspi_event_document_load_stopped<'a>(reader: &mut R
 /// decodes the signal `org.a11y.atspi.Event.Document.ContentChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_document_content_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -523,7 +523,7 @@ pub fn read_signal_org_a11y_atspi_event_document_content_changed<'a>(reader: &mu
 /// decodes the signal `org.a11y.atspi.Event.Document.AttributesChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_document_attributes_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -532,7 +532,7 @@ pub fn read_signal_org_a11y_atspi_event_document_attributes_changed<'a>(reader: 
 /// decodes the signal `org.a11y.atspi.Event.Document.PageChanged`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_document_page_changed<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -541,7 +541,7 @@ pub fn read_signal_org_a11y_atspi_event_document_page_changed<'a>(reader: &mut R
 /// decodes the signal `org.a11y.atspi.Event.Focus.Focus`.
 /// the reader stays at the first compound value, with signature `v`.
 pub fn read_signal_org_a11y_atspi_event_focus_focus<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
     let value_1 = reader.read_i32()?;
     let value_2 = reader.read_i32()?;
     Ok((value_0, value_1, value_2))
@@ -550,15 +550,15 @@ pub fn read_signal_org_a11y_atspi_event_focus_focus<'a>(reader: &mut Reader<'a>)
 /// decodes the signal `org.a11y.atspi.Registry.EventListenerRegistered`.
 /// the reader stays at the first compound value, with signature `as`.
 pub fn read_signal_org_a11y_atspi_registry_event_listener_registered<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, &'a str), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
-    let value_1 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
+    let value_1 = reader.read_string()?.text()?;
     Ok((value_0, value_1))
 }
 
 /// decodes the signal `org.a11y.atspi.Registry.EventListenerDeregistered`.
 pub fn read_signal_org_a11y_atspi_registry_event_listener_deregistered<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, &'a str), ErrorCable> {
-    let value_0 = reader.read_string()?.spoken_text()?;
-    let value_1 = reader.read_string()?.spoken_text()?;
+    let value_0 = reader.read_string()?.text()?;
+    let value_1 = reader.read_string()?.text()?;
     Ok((value_0, value_1))
 }
 

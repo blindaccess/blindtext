@@ -53,6 +53,7 @@ pub const SETTINGS_SECONDS: &str =
     "Hold the requested settings for this many seconds before restoring them.";
 
 // Speech and latency output.
+pub const MEASURED_VOICE: &str = "Voice to measure: `espeak`, `daniela`, `mixed` (eSpeak for navigation and Daniela for Say All), or `rhvoice` (Mateo). The default is eSpeak, whatever voice is saved in the preferences.";
 pub const SPEECH_EVENTS: &str =
     "Stop after announcing this many focus changes. By default, wait for a signal.";
 pub const LATENCY_SAMPLE_RATE: &str = "Use this frequency for the PipeWire node.latency request. The default graph frequency is 48000 Hz.";

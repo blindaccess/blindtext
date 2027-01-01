@@ -122,7 +122,7 @@ impl<const N: usize> ProcessorAudio<N> {
     /// what the callback does: fills the output and, if the producer was waiting for space, wakes
     /// it.
     pub fn process_and_notify(&mut self, output_result: &mut [f32]) -> SummaryAudio {
-        self.process_and(output_result, Thread::unpark)
+        self.process_and(output_result, wake)
     }
 
     /// The generation that the last call served.
@@ -145,6 +145,13 @@ impl<const N: usize> ProcessorAudio<N> {
         }
         summary
     }
+}
+
+// Wake the writer. The tests also want to know whom this thread has woken.
+fn wake(writer: &Thread) {
+    #[cfg(test)]
+    test_suite::WOKEN.set(Some(writer.id()));
+    writer.unpark();
 }
 
 #[cfg(test)]

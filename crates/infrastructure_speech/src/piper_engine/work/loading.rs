@@ -93,6 +93,8 @@ fn open_parts(
 mod test_suite {
     #![allow(clippy::unwrap_used)]
 
+    use ffi_onnxruntime::ErrorMappingOrt;
+
     use super::*;
 
     // A file that is too long is refused before its memory is taken, whatever the policy is.
@@ -101,9 +103,18 @@ mod test_suite {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("model");
         std::fs::write(&path, b"12345").unwrap();
-        for policy in [PolicyMemoryOrt::Normal, PolicyMemoryOrt::Blocked] {
-            assert!(ModelLoaded::open_resource(&path, policy, 4).is_err());
-        }
+        let refused = |policy| ModelLoaded::open_resource(&path, policy, 4).err();
+        assert!(matches!(
+            refused(PolicyMemoryOrt::Normal),
+            Some(ErrorPiperEngine::Model)
+        ));
+        // a computer that lets nobody lock memory fails too, but that is not the limit
+        assert!(matches!(
+            refused(PolicyMemoryOrt::Blocked),
+            Some(ErrorPiperEngine::Mapping(
+                ErrorMappingOrt::LengthInvalidates
+            ))
+        ));
         let model = ModelLoaded::open_resource(&path, PolicyMemoryOrt::Normal, 5).unwrap();
         assert_eq!(model.bytes(), b"12345");
     }

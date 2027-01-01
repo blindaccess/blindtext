@@ -62,6 +62,7 @@ const SETTINGS: OptionsHelp = &[
 ];
 
 const SPEECH: OptionsHelp = &[
+    ("voice", text::MEASURED_VOICE, Some("VOICE")),
     ("events", text::SPEECH_EVENTS, Some("N")),
     ("json", text::JSON, None),
     ("capitals", text::CAPITALS, Some("STYLE")),

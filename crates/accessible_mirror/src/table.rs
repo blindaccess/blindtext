@@ -63,8 +63,8 @@ pub(crate) struct TableApplication {
 }
 
 fn hash_of_slot(slots: &[Slot], arena: &Arena, slot_index: u32) -> u64 {
-    let spoken_text = slots.get(slot_index as usize).map(|r| r.file_path);
-    hash_bytes(spoken_text.and_then(|t| arena.bytes(t)).unwrap_or_default())
+    let path = slots.get(slot_index as usize).map(|r| r.path);
+    hash_bytes(path.and_then(|t| arena.bytes(t)).unwrap_or_default())
 }
 
 impl TableApplication {
@@ -164,43 +164,43 @@ impl TableApplication {
 
     /// The text of a field of a slot.
     #[must_use]
-    pub(crate) fn spoken_text(&self, slot_index: u32, data_field: Field) -> Option<&str> {
+    pub(crate) fn text(&self, slot_index: u32, field: Field) -> Option<&str> {
         let r = self.slot_index(slot_index)?;
-        let spoken_text = match data_field {
-            Field::DirectoryPath => r.file_path,
+        let text = match field {
+            Field::DirectoryPath => r.path,
             Field::Name => r.object_name,
             Field::Description => r.details,
             Field::Attributes => r.attributes,
             Field::Relations => r.relations,
         };
-        self.arena.spoken_text(spoken_text)
+        self.arena.text(text)
     }
 
     /// The bytes of a field of a slot.
     #[must_use]
-    pub(crate) fn bytes(&self, slot_index: u32, data_field: Field) -> Option<&[u8]> {
+    pub(crate) fn bytes(&self, slot_index: u32, field: Field) -> Option<&[u8]> {
         let r = self.slot_index(slot_index)?;
-        let spoken_text = match data_field {
-            Field::DirectoryPath => r.file_path,
+        let text = match field {
+            Field::DirectoryPath => r.path,
             Field::Name => r.object_name,
             Field::Description => r.details,
             Field::Attributes => r.attributes,
             Field::Relations => r.relations,
         };
-        self.arena.bytes(spoken_text)
+        self.arena.bytes(text)
     }
 
     /// Looks up an object by its path.
     #[must_use]
-    pub(crate) fn look_up(&self, file_path: &str) -> Option<u32> {
+    pub(crate) fn look_up(&self, path: &str) -> Option<u32> {
         let slots = &self.slots;
         let arena = &self.arena;
-        let bytes = file_path.as_bytes();
+        let bytes = path.as_bytes();
         self.per_path
             .look_up(hash_bytes(bytes), |candidate_option| {
                 slots
                     .get(candidate_option as usize)
-                    .and_then(|r| arena.bytes(r.file_path))
+                    .and_then(|r| arena.bytes(r.path))
                     .is_some_and(|stored_state| stored_state == bytes)
             })
     }
@@ -221,15 +221,15 @@ impl TableApplication {
     /// Identifiers exhausted, path too long, or no space.
     pub(crate) fn get_or_create(
         &mut self,
-        file_path: &str,
+        path: &str,
         protected: Option<u32>,
         shared_value: &mut Shared,
     ) -> Result<(u32, bool), ErrorMirror> {
-        if let Some(slot_index) = self.look_up(file_path) {
+        if let Some(slot_index) = self.look_up(path) {
             self.tap(slot_index);
             return Ok((slot_index, false));
         }
-        if file_path.len() > MAXIMUM_PATH {
+        if path.len() > MAXIMUM_PATH {
             return Err(ErrorMirror::PathTooLong);
         }
         if shared_value.next_id == u32::MAX {
@@ -245,11 +245,11 @@ impl TableApplication {
         *destination = Slot::marker(id);
         // A slot without a path cannot be evicted while it is written.
         let place = (slot_index, Field::DirectoryPath);
-        if let Err(error) = self.store(place, file_path.as_bytes(), protected, shared_value) {
+        if let Err(error) = self.store(place, path.as_bytes(), protected, shared_value) {
             self.return_free(slot_index);
             return Err(error);
         }
-        let hash = hash_bytes(file_path.as_bytes());
+        let hash = hash_bytes(path.as_bytes());
         if !self.per_path.insert_item(hash, slot_index)
             || !shared_value
                 .global
@@ -299,9 +299,9 @@ impl TableApplication {
     fn release_texts(&mut self, slot_index: u32) {
         let Self { slots, arena, .. } = self;
         if let Some(r) = slots.get_mut(slot_index as usize) {
-            for spoken_text in r.texts() {
-                arena.release_resource(*spoken_text);
-                *spoken_text = TextContent::ABSENT;
+            for text in r.texts() {
+                arena.release_resource(*text);
+                *text = TextContent::ABSENT;
             }
         }
     }
@@ -334,9 +334,9 @@ impl TableApplication {
     fn note_departure(&self, slot_index: u32, shared_value: &mut Shared) {
         if let Some(slot) = self.slot_index(slot_index)
             && let Some(until) = private_until(slot, &shared_value.departures)
-            && let Some(file_path) = self.arena.bytes(slot.file_path)
+            && let Some(path) = self.arena.bytes(slot.path)
         {
-            shared_value.departures.note(&self.bus, file_path, until);
+            shared_value.departures.note(&self.bus, path, until);
         }
     }
 
@@ -352,12 +352,12 @@ impl TableApplication {
     fn evict_a(&mut self, protected: [Option<u32>; 2], shared_value: &mut Shared) -> bool {
         let total = self.slots.len();
         for _ in 0..total.saturating_mul(2) {
-            let current_item = self.clock;
+            let hand = self.clock;
             self.clock = (self.clock + 1) % total.max(1);
-            let Some(r) = self.slots.get(current_item) else {
+            let Some(r) = self.slots.get(hand) else {
                 continue;
             };
-            let Ok(item_position) = u32::try_from(current_item) else {
+            let Ok(item_position) = u32::try_from(hand) else {
                 continue;
             };
             let is_protected = protected.contains(&Some(item_position));
@@ -397,7 +397,7 @@ mod test_suite {
         assert!(!new_instance);
         assert_eq!(a, another_item);
         assert_eq!(table.look_up("/a"), Some(a));
-        assert_eq!(table.spoken_text(a, Field::DirectoryPath), Some("/a"));
+        assert_eq!(table.text(a, Field::DirectoryPath), Some("/a"));
         let id = table.slot_index(a).unwrap().id;
         assert_eq!(comp.global.look_up(id), Some(table.destination_global(a)));
         assert_eq!(table.remove_from(a, &mut comp), Some(id));
@@ -438,6 +438,28 @@ mod test_suite {
         assert_eq!(table.summary_statistics().evictions, 1);
     }
 
+    // The first one that the clock finds was just asked about, so it has another chance, only one.
+    #[test]
+    fn what_was_used_has_a_second_chance() {
+        let mut comp = shared_value(16);
+        let mut table = TableApplication::new(":1.1", 3, 4096, 0).unwrap();
+        let (root, _) = table.get_or_create("/root", None, &mut comp).unwrap();
+        table.slot_mut(root).unwrap().option_flags |= option_flags::ROOT;
+        for path in ["/old", "/new"] {
+            table.get_or_create(path, None, &mut comp).unwrap();
+        }
+        for (_, slot) in table.slots() {
+            slot.usage_text.set(false);
+        }
+        let (old, _) = table.get_or_create("/old", None, &mut comp).unwrap();
+        table.get_or_create("/other", None, &mut comp).unwrap();
+        assert!(table.look_up("/new").is_none() && table.look_up("/old") == Some(old));
+        assert!(!table.slot_index(old).unwrap().usage_text.get());
+        // the one that came last was used later than the one that had its chance
+        table.get_or_create("/last", None, &mut comp).unwrap();
+        assert!(table.look_up("/old").is_none() && table.look_up("/other").is_some());
+    }
+
     // A new object whose path does not fit leaves the one that asked for it in place.
     #[test]
     fn a_new_path_does_not_evict_the_protected_object() {
@@ -476,8 +498,8 @@ mod test_suite {
         table
             .place_text(a, Field::Name, &[b'z'; 20], &mut comp)
             .unwrap();
-        assert_eq!(table.spoken_text(a, Field::Name).map(str::len), Some(20));
-        assert_eq!(table.spoken_text(b, Field::Name).map(str::len), Some(24));
+        assert_eq!(table.text(a, Field::Name).map(str::len), Some(20));
+        assert_eq!(table.text(b, Field::Name).map(str::len), Some(24));
         assert!(table.summary_statistics().compactions >= 1);
         // With no garbage to recover, to store another large text `b` must be evicted.
         table.tap(a);
@@ -490,7 +512,7 @@ mod test_suite {
             .place_text(a, Field::Description, &[b'd'; 20], &mut comp)
             .unwrap();
         assert!(table.look_up("/b").is_none());
-        assert_eq!(table.spoken_text(a, Field::Name).map(str::len), Some(20));
+        assert_eq!(table.text(a, Field::Name).map(str::len), Some(20));
         assert!(table.arena().in_use() <= 64);
     }
 
@@ -509,7 +531,7 @@ mod test_suite {
         assert!(count > 200);
         let name = [b'x'; 3000];
         table.place_text(a, Field::Name, &name, &mut comp).unwrap();
-        assert_eq!(table.spoken_text(a, Field::Name).map(str::len), Some(3000));
+        assert_eq!(table.text(a, Field::Name).map(str::len), Some(3000));
         let statistics = table.summary_statistics();
         assert_eq!(statistics.compactions, 1);
         assert!(statistics.evictions > 64);
@@ -517,7 +539,7 @@ mod test_suite {
         table
             .place_text(a, Field::Name, &[b'y'; 4094], &mut comp)
             .unwrap();
-        assert_eq!(table.spoken_text(a, Field::Name).map(str::len), Some(4094));
+        assert_eq!(table.text(a, Field::Name).map(str::len), Some(4094));
         assert_eq!(table.summary_statistics().compactions, 2);
     }
 
@@ -542,6 +564,6 @@ mod test_suite {
             table.place_text(a, Field::Name, &[b'x'; 100], &mut comp),
             Err(ErrorMirror::WithoutSpace)
         );
-        assert_eq!(table.spoken_text(a, Field::DirectoryPath), Some("/a"));
+        assert_eq!(table.text(a, Field::DirectoryPath), Some("/a"));
     }
 }

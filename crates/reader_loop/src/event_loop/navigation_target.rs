@@ -14,7 +14,7 @@ use accessible_mirror::navigation_target::{Privacy, nearest_window, privacy_of};
 use domain::{ObjectId, State, is_role_window, object_current};
 
 use super::batch::Said;
-use super::spoken_text::FirstPart;
+use super::focus_text::FirstPart;
 use application_layer::{
     SpeechRefusal,
     cursor_moves::KeptKeys,
@@ -161,7 +161,6 @@ impl super::ReaderLoop {
     /// without waiting.
     fn replace_focus(&mut self, cause: u32) -> Result<(), LoopError> {
         self.leave_previous_speech();
-        self.open_count_focus();
         // the last focus wins: anything pending from the previous one is discarded at every stage
         let handoff = self.details.turns.on_focus(cause);
         if handoff.there_was_pending {
@@ -304,7 +303,7 @@ impl super::ReaderLoop {
             return Ok(());
         }
         self.note_cut_announcement();
-        self.counters.focuses = self.counters.focuses.saturating_add(1);
+        self.open_count_focus();
         let window = self.take_titled_window();
         let pane = couple.as_ref().map(|focus| focus.place.window);
         let kept_keys = self.leave_paragraph(pane);

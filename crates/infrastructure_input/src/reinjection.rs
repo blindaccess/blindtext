@@ -129,29 +129,29 @@ impl Filter {
 
     fn execute_processing(
         &mut self,
-        input_event: EventInputRaw,
+        event: EventInputRaw,
     ) -> Result<Option<(u16, StateKeyVirtual)>, ErrorReinjection> {
-        match (input_event.value_type, input_event.source_code) {
+        match (event.value_type, event.source_code) {
             (0, 3) => return Err(ErrorReinjection::StreamLost), // SYN_DROPPED.
             (0, 0) | (4, 4) | (17 | 20, _) => return Ok(None),  // SYN_REPORT, MSC_SCAN.
             (1, 1..=MAX_CODE) => {}
             _ => {
                 return Err(ErrorReinjection::EventNoAdmitted {
-                    value_type: input_event.value_type,
-                    source_code: input_event.source_code,
+                    value_type: event.value_type,
+                    source_code: event.source_code,
                 });
             }
         }
-        self.process_key(input_event)
+        self.process_key(event)
     }
 
     fn process_key(
         &mut self,
-        input_event: EventInputRaw,
+        event: EventInputRaw,
     ) -> Result<Option<(u16, StateKeyVirtual)>, ErrorReinjection> {
-        let item_index = usize::from(input_event.source_code);
+        let item_index = usize::from(event.source_code);
         let previous = self.pressed_keys[item_index];
-        let (destination, current_status, following) = match (input_event.input_value, previous) {
+        let (destination, current_status, following) = match (event.value, previous) {
             (1, Destination::Free) => {
                 let destination = if self.policy.of_reader[item_index] {
                     Destination::Reader
@@ -170,14 +170,14 @@ impl Filter {
             ),
             _ => {
                 return Err(ErrorReinjection::KeyInvalidates {
-                    source_code: input_event.source_code,
-                    input_value: input_event.input_value,
+                    source_code: event.source_code,
+                    value: event.value,
                 });
             }
         };
         self.pressed_keys[item_index] = following;
         Ok((destination == Destination::ApplicationInstance)
-            .then_some((input_event.source_code, current_status)))
+            .then_some((event.source_code, current_status)))
     }
 }
 
@@ -256,11 +256,9 @@ impl<E: Input, S: Output> Engine<E, S> {
             return self.read_batch();
         }
         while self.following < self.used {
-            let input_event = self.events[self.following];
+            let event = self.events[self.following];
             self.following += 1;
-            if let Some((source_code, current_status)) =
-                self.predicate.execute_processing(input_event)?
-            {
+            if let Some((source_code, current_status)) = self.predicate.execute_processing(event)? {
                 resources
                     .output_result
                     .enqueue(source_code, current_status)

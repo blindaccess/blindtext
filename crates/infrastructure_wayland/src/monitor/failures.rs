@@ -71,7 +71,7 @@ impl FailureReceptionMonitor {
 #[error("teclado.error_remoto: {object_name}")]
 pub struct ErrorRemoteMonitor {
     pub object_name: String,
-    pub spoken_text: Option<String>,
+    pub detail: Option<String>,
 }
 
 #[allow(clippy::large_enum_variant)] // keeps the failure, which can be copied, without reserving in the input.

@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use accessible_mirror::Mirror;
 use infrastructure_dbus::MessageText;
 
+use crate::atspi_event::{AtspiEvent, decode_event};
 use crate::event_channel::EventRaw;
 use crate::event_filter::must_decode;
-use crate::input_event::{AtspiEvent, decode_event};
 
 use super::ServiceMirror;
 
@@ -39,42 +39,42 @@ impl FocusInReconnection {
         // Skip unrelated signals before decoding the body.
         let member = correspondence.masthead().data_fields.member;
         if !matches!(
-            member.and_then(|name| name.spoken_text().ok()),
+            member.and_then(|name| name.text().ok()),
             Some("StateChanged" | "Focus")
         ) {
             return;
         }
-        let Ok(input_event) = decode_event(correspondence) else {
+        let Ok(event) = decode_event(correspondence) else {
             return;
         };
-        if !input_event.accessible_object.sender.starts_with(':') {
+        if !event.accessible_object.sender.starts_with(':') {
             return;
         }
-        if input_event.is_gain_of_focus() {
+        if event.is_gain_of_focus() {
             self.awaiting_registration = !self.discovering;
             self.pending = if known {
                 None
             } else {
                 EventRaw::for_confirm(correspondence.bytes(), hour)
             };
-        } else if self.lost_the_focus(&input_event) {
+        } else if self.lost_the_focus(&event) {
             self.pending = None;
         }
     }
 
-    fn lost_the_focus(&self, input_event: &AtspiEvent<'_>) -> bool {
+    fn lost_the_focus(&self, event: &AtspiEvent<'_>) -> bool {
         (
-            input_event.class_kind,
-            input_event.value_type,
-            input_event.detail,
-            input_event.data1,
+            event.class_kind,
+            event.value_type,
+            event.detail,
+            event.data1,
         ) == ("Object", "StateChanged", "focused", 0)
             && self.pending.as_ref().is_some_and(|navigation_target| {
                 navigation_target
                     .correspondence()
                     .is_ok_and(|correspondence| {
                         decode_event(&correspondence).is_ok_and(|pending| {
-                            pending.accessible_object == input_event.accessible_object
+                            pending.accessible_object == event.accessible_object
                         })
                     })
             })
@@ -91,9 +91,9 @@ impl FocusInReconnection {
             return None;
         }
         let original = navigation_target.correspondence().ok()?;
-        let input_event = decode_event(&original).ok()?;
+        let event = decode_event(&original).ok()?;
         if mirror
-            .application_layer(input_event.accessible_object.sender)
+            .application_layer(event.accessible_object.sender)
             .is_some()
         {
             self.pending.take()
@@ -128,7 +128,7 @@ impl ServiceMirror {
 #[allow(clippy::unwrap_used)]
 mod test_suite {
     use super::{Duration, FocusInReconnection, Instant, MessageText, Mirror, decode_event};
-    use crate::tests_common::input_event;
+    use crate::tests_common::event_bytes;
     use accessible_mirror::LimitsMirror;
 
     fn observe(
@@ -137,7 +137,7 @@ mod test_suite {
         active_state: i32,
         known: bool,
     ) -> Instant {
-        let bytes = input_event(
+        let bytes = event_bytes(
             ["Object", "StateChanged"],
             [bus, "/org/a11y/atspi/accessible/3"],
             "focused",

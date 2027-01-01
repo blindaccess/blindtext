@@ -1,4 +1,4 @@
-"""Publicación atómica de un directorio sin reemplazar el destino."""
+"""Atomic publication of a folder that never replaces the destination."""
 
 import ctypes
 import errno

@@ -14,12 +14,12 @@ pub(crate) use help::{parse_localized, session_language};
 use crate::screen_reader::configuration::{CoreAffinity, ReaderCompatibility, ReaderConfig};
 pub use diagnostics::*;
 
-/// screen reader for Linux.
+// The whole command line.
 #[derive(Debug, Parser)]
 #[command(
     name = "blindtext",
     version,
-    about,
+    about = messages::screen_reader::HELP_PROGRAM,
     args_conflicts_with_subcommands = true
 )]
 pub struct CommandLine {
@@ -41,8 +41,8 @@ pub enum CliCommand {
         #[command(subcommand)]
         action_event: ConfigCommand,
     },
-    /// tools to see what goes on inside.
-    #[command(name = "diagnostics", alias = "diagnostico")]
+    // The tools to see what goes on inside.
+    #[command(name = "diagnostics", alias = "diagnostico", about = messages::diagnostics::help::HELP_DIAGNOSTICS)]
     Diagnostic {
         #[command(subcommand)]
         action_event: DiagnosticCommand,
@@ -244,18 +244,18 @@ fn analyzer_threads_daniela() -> impl clap::builder::TypedValueParser<Value = u8
     clap::value_parser!(u8).range(0..=16)
 }
 
-fn parse_tone_daniela(spoken_text: &str) -> Result<domain::DanielaPitch, String> {
-    let value = spoken_text.parse::<u8>().ok();
+fn parse_tone_daniela(argument: &str) -> Result<domain::DanielaPitch, String> {
+    let value = argument.parse::<u8>().ok();
     let rule = || range_rule("daniela-pitch", 80, 125);
     value.and_then(domain::DanielaPitch::new).ok_or_else(rule)
 }
 
-fn parse_speed_daniela(spoken_text: &str) -> Result<domain::DanielaSpeed, String> {
-    parse_daniela_percent("daniela-speed", spoken_text)
+fn parse_speed_daniela(argument: &str) -> Result<domain::DanielaSpeed, String> {
+    parse_daniela_percent("daniela-speed", argument)
 }
 
-fn parse_daniela_threshold(spoken_text: &str) -> Result<domain::DanielaSpeed, String> {
-    parse_daniela_percent("espeak-daniela-threshold", spoken_text)
+fn parse_daniela_threshold(argument: &str) -> Result<domain::DanielaSpeed, String> {
+    parse_daniela_percent("espeak-daniela-threshold", argument)
 }
 
 // Read a percentage of the speed of Daniela, or name the option that has a wrong one.
@@ -266,8 +266,8 @@ fn parse_daniela_percent(option: &str, text: &str) -> Result<domain::DanielaSpee
         .ok_or_else(|| range_rule(option, 50, 300))
 }
 
-fn parse_duration_daniela(spoken_text: &str) -> Result<domain::DanielaDuration, String> {
-    let value = spoken_text.parse::<u8>().ok();
+fn parse_duration_daniela(argument: &str) -> Result<domain::DanielaDuration, String> {
+    let value = argument.parse::<u8>().ok();
     let rule = || range_rule("daniela-duration", 55, 150);
     value
         .and_then(domain::DanielaDuration::new)
@@ -289,8 +289,8 @@ fn voice_rule(key: domain::VoiceKey) -> String {
     rule_of(domain::PreferenceKey::Speech(key))
 }
 
-fn parse_echo(spoken_text: &str) -> Result<EchoMode, String> {
-    let mode = match spoken_text {
+fn parse_echo(argument: &str) -> Result<EchoMode, String> {
+    let mode = match argument {
         "immediate" => Some(EchoMode::Immediate),
         "confirmed" => Some(EchoMode::ConfirmedItem),
         "word" => Some(EchoMode::Word),
@@ -302,8 +302,8 @@ fn parse_echo(spoken_text: &str) -> Result<EchoMode, String> {
 }
 
 /// Reads `--capitals` with the names of the preferences file.
-fn parse_capitals(spoken_text: &str) -> Result<domain::StyleUppercase, String> {
-    infrastructure_config::capitals_per_name(spoken_text)
+fn parse_capitals(argument: &str) -> Result<domain::StyleUppercase, String> {
+    infrastructure_config::capitals_per_name(argument)
         .ok_or_else(|| rule_of(domain::PreferenceKey::Capitals))
 }
 
@@ -314,17 +314,17 @@ fn parse_daniela_device(text: &str) -> Result<domain::InferenceDevice, String> {
 }
 
 /// interprets `--voice` with the same names as the preferences file.
-fn parse_voice(spoken_text: &str) -> Result<ReaderVoice, String> {
-    if spoken_text == "mixed" {
+fn parse_voice(argument: &str) -> Result<ReaderVoice, String> {
+    if argument == "mixed" {
         return Ok(ReaderVoice::Mixed);
     }
-    infrastructure_config::speech_per_name(spoken_text)
+    infrastructure_config::speech_per_name(argument)
         .ok_or_else(|| voice_rule(domain::VoiceKey::Engine))
 }
 
 /// validates a path of the voice options with the `domain` rule.
-fn parse_path(spoken_text: &str) -> Result<VoicePath, String> {
-    VoicePath::new(spoken_text)
+fn parse_path(argument: &str) -> Result<VoicePath, String> {
+    VoicePath::new(argument)
         .map_err(|_| messages::screen_reader::path_rule(session_language()).to_owned())
 }
 
@@ -726,6 +726,39 @@ mod test_suite {
         assert_eq!((options.rotation_us, options.window_rotation_ms), (0, 50));
     }
 
+    // Zero focuses would end before the first one, with a summary of nothing.
+    #[test]
+    fn speak_focus_measures_one_focus_at_least() {
+        for option in ["--events", "--eventos"] {
+            for (events, is_accepted) in [("0", false), ("1", true)] {
+                let command = ["blindtext", "diagnostics", "speak-focus", option, events];
+                assert_eq!(
+                    read_from(&command).is_ok(),
+                    is_accepted,
+                    "{option} {events}"
+                );
+            }
+        }
+        let options = options_speak_focus(&["blindtext", "diagnostics", "speak-focus"]);
+        assert_eq!(options.events, None);
+        assert_eq!(options.configuration().voice, ReaderVoice::Espeak);
+    }
+
+    // A time that no clock can tell is refused, and zero is a question of now.
+    #[test]
+    fn a_watch_has_a_possible_time() {
+        for (command, seconds, is_accepted) in [
+            ("focus", "0", true),
+            ("focus", "86400", true),
+            ("focus", "86401", false),
+            ("focus", "18446744073709551615", false),
+            ("tree", "18446744073709551615", false),
+        ] {
+            let command = ["blindtext", "diagnostics", command, "--seconds", seconds];
+            assert_eq!(read_from(&command).is_ok(), is_accepted, "{command:?}");
+        }
+    }
+
     #[test]
     fn speak_focus_validates_and_sends_daniela_threads() {
         let base = ["blindtext", "diagnostico", "hablar-foco"];
@@ -733,18 +766,16 @@ mod test_suite {
             options_speak_focus(&base).configuration().threads_daniela,
             0
         );
-        for input_value in ["0", "1", "16"] {
-            let call_arguments = [base[0], base[1], base[2], "--hilos-daniela", input_value];
+        for argument in ["0", "1", "16"] {
+            let call_arguments = [base[0], base[1], base[2], "--hilos-daniela", argument];
             let options = options_speak_focus(&call_arguments);
             assert_eq!(
                 options.configuration().threads_daniela,
-                input_value.parse::<u8>().unwrap()
+                argument.parse::<u8>().unwrap()
             );
         }
-        for input_value in ["17", "-1", "abc"] {
-            assert!(
-                read_from(&[base[0], base[1], base[2], "--hilos-daniela", input_value]).is_err()
-            );
+        for argument in ["17", "-1", "abc"] {
+            assert!(read_from(&[base[0], base[1], base[2], "--hilos-daniela", argument]).is_err());
         }
     }
 
@@ -1022,14 +1053,9 @@ mod test_suite {
 
     #[test]
     fn espeak_threshold_validates_and_transmits_both_commands() {
-        for input_value in ["50", "300"] {
-            let screen_reader = read_from(&[
-                "blindtext",
-                "lector",
-                "--umbral-espeak-daniela",
-                input_value,
-            ])
-            .unwrap();
+        for argument in ["50", "300"] {
+            let screen_reader =
+                read_from(&["blindtext", "lector", "--umbral-espeak-daniela", argument]).unwrap();
             let Some(CliCommand::Reader(options)) = screen_reader.order else {
                 panic!("se esperaba lector");
             };
@@ -1040,14 +1066,14 @@ mod test_suite {
                     .unwrap()
                     .percentage()
                     .to_string(),
-                input_value
+                argument
             );
             let diagnostics = read_from(&[
                 "blindtext",
                 "diagnostico",
                 "hablar-foco",
                 "--umbral-espeak-daniela",
-                input_value,
+                argument,
             ])
             .unwrap();
             let Some(CliCommand::Diagnostic {
@@ -1063,7 +1089,7 @@ mod test_suite {
                     .unwrap()
                     .percentage()
                     .to_string(),
-                input_value
+                argument
             );
         }
     }
@@ -1078,15 +1104,9 @@ mod test_suite {
                 .threshold_espeak_daniela
                 .is_none()
         );
-        for input_value in ["49", "301", "x"] {
+        for argument in ["49", "301", "x"] {
             assert!(
-                read_from(&[
-                    "blindtext",
-                    "lector",
-                    "--umbral-espeak-daniela",
-                    input_value
-                ])
-                .is_err()
+                read_from(&["blindtext", "lector", "--umbral-espeak-daniela", argument]).is_err()
             );
             assert!(
                 read_from(&[
@@ -1094,7 +1114,7 @@ mod test_suite {
                     "diagnostico",
                     "hablar-foco",
                     "--umbral-espeak-daniela",
-                    input_value
+                    argument
                 ])
                 .is_err()
             );
@@ -1113,17 +1133,15 @@ mod test_suite {
             ("--velocidad-daniela", ["49", "301", "x"]),
             ("--duracion-daniela", ["54", "151", "x"]),
         ] {
-            for input_value in input_values {
-                assert!(
-                    read_from(&["blindtext", "lector", selection_option, input_value]).is_err()
-                );
+            for argument in input_values {
+                assert!(read_from(&["blindtext", "lector", selection_option, argument]).is_err());
                 assert!(
                     read_from(&[
                         "blindtext",
                         "diagnostico",
                         "hablar-foco",
                         selection_option,
-                        input_value
+                        argument
                     ])
                     .is_err()
                 );

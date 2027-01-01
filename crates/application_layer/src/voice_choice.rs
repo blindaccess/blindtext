@@ -118,6 +118,7 @@ fn lack_text(found: &ShelfVoice, language: SessionLanguage) -> Option<String> {
         Lack::File(file) => VoiceLack::File(file),
         Lack::Language(spoken) => VoiceLack::Language(spoken),
         Lack::Damaged => VoiceLack::Damaged,
+        Lack::Place => VoiceLack::Place,
         Lack::Unsupported => VoiceLack::Unsupported,
         Lack::Name => VoiceLack::Name,
     };

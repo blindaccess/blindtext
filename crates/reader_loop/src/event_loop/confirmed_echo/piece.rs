@@ -20,7 +20,7 @@ use crate::event_loop::{CAPACITY_TEXT, ReaderLoop};
 pub(in crate::event_loop) struct FragmentEcho {
     search_query: Option<FragmentQuestion>,
     request: RequestText,
-    spoken_text: TextFixed<CAPACITY_TEXT>,
+    text: TextFixed<CAPACITY_TEXT>,
     /// The focus whose question ended without an answer, while the user has not been told.
     failed_in: Option<ObjectId>,
 }
@@ -30,7 +30,7 @@ impl FragmentEcho {
         Self {
             search_query: None,
             request: RequestText::default(),
-            spoken_text: TextFixed::new(),
+            text: TextFixed::new(),
             failed_in: None,
         }
     }
@@ -110,7 +110,7 @@ impl ReaderLoop {
             .desk
             .live
             .service()
-            .advance_text(&mut piece.request, &mut piece.spoken_text);
+            .advance_text(&mut piece.request, &mut piece.text);
         match current_status {
             Ok(Reply::Pending) => return Ok(()),
             Ok(Reply::Ready(())) => piece.search_query = None,
@@ -121,13 +121,13 @@ impl ReaderLoop {
             }
         }
         let request = &piece.request;
-        let answer = piece.spoken_text.as_str();
+        let answer = piece.text.as_str();
         let places_of = |part: &str| request.places_of(part);
-        let Some(spoken_text) = search_query.read(answer, request.range_extent(), places_of) else {
+        let Some(fragment) = search_query.read(answer, request.range_extent(), places_of) else {
             return Ok(());
         };
         self.desk.phrase.clear();
-        write_reader_text(&mut self.desk.phrase, spoken_text, self.desk.language)?;
+        write_reader_text(&mut self.desk.phrase, fragment, self.desk.language)?;
         if self.desk.phrase.is_empty() {
             return Ok(());
         }
@@ -138,15 +138,15 @@ impl ReaderLoop {
         let piece = &mut self.writing.confirmed.piece;
         if piece.search_query.take().is_some() {
             self.desk.live.service().cancel_text(&mut piece.request);
-            piece.spoken_text.clear();
+            piece.text.clear();
         }
     }
 
     // The focus, while its text and the one of the source can be said.
     fn focus_for_echo_of_fragment(&self, source: &ObjectAddress) -> Option<ObjectId> {
         let navigation_target = self.focus_current()?;
-        let (bus, file_path) = (self.desk.bus.as_str(), self.desk.path.as_str());
-        let allowed = current_object(self.desk.live.service_ref().mirror(), bus, file_path)
+        let (bus, path) = (self.desk.bus.as_str(), self.desk.path.as_str());
+        let allowed = current_object(self.desk.live.service_ref().mirror(), bus, path)
             .is_some_and(allows_echo)
             && self.is_text_of_focus(source.as_reference());
         allowed.then_some(navigation_target)

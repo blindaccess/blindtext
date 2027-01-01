@@ -50,7 +50,7 @@ mod probe {
         };
         let policy = match options {
             [] => PolicyMemoryOrt::Normal,
-            [input_value] => read_policy(input_value)?,
+            [argument] => read_policy(argument)?,
             _ => return Err(USE.into()),
         };
         let configuration = super::speed::without_noise(&super::regular_file::read(json)?)?;
@@ -60,8 +60,8 @@ mod probe {
         check_models(&runtime, &configuration, &serializer, &message_decoder)
     }
 
-    fn read_policy(spoken_text: &OsStr) -> Result<PolicyMemoryOrt, &'static str> {
-        match spoken_text.to_str() {
+    fn read_policy(argument: &OsStr) -> Result<PolicyMemoryOrt, &'static str> {
+        match argument.to_str() {
             Some("normal") => Ok(PolicyMemoryOrt::Normal),
             Some("grandes") => Ok(PolicyMemoryOrt::PagesLarge),
             Some("bloqueada") => Ok(PolicyMemoryOrt::Blocked),

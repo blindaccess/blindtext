@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contrato de resultados de las compuertas, sin ejecutar compiladores."""
+"""Contract of the results of the gates, without running any compiler."""
 
 import importlib.util
 import json
@@ -13,18 +13,18 @@ from pathlib import Path
 LIBRARY = Path(__file__).resolve().parent / "lib" / "output_result.sh"
 PROGRAM = """
 source "$1"
-output_start uso "$2"
+output_start usage "$2"
 shift 2
 output_begin "$#"
-for codigo in "$@"; do
-  output_step "paso-$codigo" "revisar el recurso" bash -c "exit $codigo"
+for code in "$@"; do
+  output_step "step-$code" "check the resource" bash -c "exit $code"
 done
 output_final
 """
 
 
 SPECIFICATION = importlib.util.spec_from_file_location(
-    "comprobar", LIBRARY.parents[1] / "check-tests.py"
+    "check_tests", LIBRARY.parents[1] / "check-tests.py"
 )
 CHECK = importlib.util.module_from_spec(SPECIFICATION)
 sys.modules[SPECIFICATION.name] = CHECK
@@ -43,7 +43,7 @@ class SummaryTests(unittest.TestCase):
 
     def test_record_without_results_no_is_success(self) -> None:
         with self.assertRaises(ValueError):
-            CHECK.summary("no se ejecutaron pruebas")
+            CHECK.summary("no tests ran")
 
 
 class ContractOutput(unittest.TestCase):
@@ -51,7 +51,7 @@ class ContractOutput(unittest.TestCase):
         self, codes: list[int], value_format: str = "--json", **environment: str
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["bash", "-c", PROGRAM, "prueba", str(LIBRARY), value_format, *map(str, codes)],
+            ["bash", "-c", PROGRAM, "test", str(LIBRARY), value_format, *map(str, codes)],
             capture_output=True,
             text=True,
             timeout=10,
@@ -88,8 +88,8 @@ class ContractOutput(unittest.TestCase):
     def test_text_informs_the_three_states(self) -> None:
         procedure = self.execute([0, 2], "--detalle")
         self.assertEqual(procedure.returncode, 2)
-        self.assertIn("verificar: 1 aprobadas, 0 fallidas, 1 salteadas", procedure.stdout)
-        self.assertIn("salteada:", procedure.stdout)
+        self.assertIn("verify: 1 passed, 0 failed, 1 skipped", procedure.stdout)
+        self.assertIn("skipped:", procedure.stdout)
 
     def test_error_no_typed_as_resource_is_failure(self) -> None:
         procedure = self.execute([3])
@@ -108,11 +108,11 @@ class ContractOutput(unittest.TestCase):
 
     def test_tool_missing_returns_skipped(self) -> None:
         program = (
-            'source "$1"; output_start uso --json; output_begin 1; '
-            'output_step_missing detector "falta el detector"; output_final'
+            'source "$1"; output_start usage --json; output_begin 1; '
+            'output_step_missing detector "the detector is missing"; output_final'
         )
         procedure = subprocess.run(
-            ["bash", "-c", program, "prueba", str(LIBRARY)],
+            ["bash", "-c", program, "test", str(LIBRARY)],
             capture_output=True,
             text=True,
             timeout=10,

@@ -87,8 +87,8 @@ fn type_default() -> String {
     "espeak".to_owned()
 }
 
-pub(super) fn read_from(spoken_text: &str) -> serde_json::Result<ConfigurationJson> {
-    let mut deserializer_state = serde_json::Deserializer::from_str(spoken_text);
+pub(super) fn read_from(json: &str) -> serde_json::Result<ConfigurationJson> {
+    let mut deserializer_state = serde_json::Deserializer::from_str(json);
     let configuration = only_object(&mut deserializer_state)?;
     deserializer_state.end()?;
     Ok(configuration)

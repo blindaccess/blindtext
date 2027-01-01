@@ -23,7 +23,7 @@ const list = document.querySelector('[role=listbox]');
 const options = [...list.children];
 let active = 0;
 
-// Actualiza el descendiente mientras el foco del teclado sigue en la lista.
+// Changes the descendant while the keyboard focus stays on the list.
 list.addEventListener("keydown", event => {
     if (event.key !== "ArrowDown") return;
     event.preventDefault();

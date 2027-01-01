@@ -44,7 +44,7 @@ impl ControlPiper {
     /// # Errors
     /// Never fails; shares the signature with eSpeak's control.
     pub fn cut_off(&self) -> Result<(), ErrorPiperEngine> {
-        let mark = self.generations.current_item();
+        let mark = self.generations.current();
         let _ = self.generations.advance_from(mark);
         drop_hint(&self.hints, &self.canceller);
         Ok(())
@@ -53,6 +53,6 @@ impl ControlPiper {
 
 /// Invalidates the phrase in advance and wakes the thread that stops its inference.
 pub(super) fn drop_hint(hints: &CounterGeneration, canceller: &Cancellers) {
-    let _ = hints.advance_from(hints.current_item());
+    let _ = hints.advance_from(hints.current());
     canceller.wake();
 }

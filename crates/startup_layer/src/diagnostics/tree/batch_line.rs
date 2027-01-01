@@ -12,7 +12,7 @@ use crate::diagnostics::texts;
 pub(super) fn print_batch(
     output_result: &mut Output<'_>,
     service: &mut ServiceMirror,
-    (bus, file_path): (&str, &str),
+    (bus, path): (&str, &str),
     repetition: usize,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     // The deadline this batch gets: the application's adapted one, or the ceiling without history.
@@ -21,16 +21,16 @@ pub(super) fn print_batch(
         |latency| latency.timeout_next,
     );
     let mut fields = vec![
-        ("objeto", format!("{bus}{file_path}").into()),
+        ("objeto", format!("{bus}{path}").into()),
         ("repeticion", number(repetition)),
     ];
-    let batch = service.batch_focus(bus, file_path);
+    let batch = service.batch_focus(bus, path);
     let is_useful = batch.as_ref().is_ok_and(is_useful_batch);
     match batch {
         Ok(batch) => {
             let mirror = service.mirror();
             let view = mirror
-                .id_of(bus, file_path)
+                .id_of(bus, path)
                 .and_then(|id| mirror.accessible_object(id));
             let role = view.map_or(-1, |view| i64::from(view.role.number()));
             let name = view.and_then(|view| view.object_name).unwrap_or("");

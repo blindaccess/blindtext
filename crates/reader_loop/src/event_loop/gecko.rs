@@ -69,14 +69,14 @@ impl ReaderLoop {
 pub(super) fn menu_shown(
     service: &Service,
     event: &AccessibleEvent<'_>,
-    current_item: ReferenceObject<'_>,
+    focus_source: ReferenceObject<'_>,
 ) -> bool {
     let source = event.source;
     if !event.turns(State::VisibleInScreen, true) || !is_gecko(service, source.sender) {
         return false;
     }
     let mirror = service.mirror();
-    let Some(focus) = mirror.id_of(current_item.sender, current_item.path) else {
+    let Some(focus) = mirror.id_of(focus_source.sender, focus_source.path) else {
         return false;
     };
     mirror

@@ -46,24 +46,20 @@ pub enum ErrorWriting {
 ///
 /// # Errors
 ///
-/// [`ErrorWriting::Syntax`] if `spoken_text` is not valid TOML.
-pub fn put_in_text(
-    spoken_text: &str,
-    input_value: PreferenceValue,
-) -> Result<String, ErrorWriting> {
-    update_text(spoken_text, &[input_value])
+/// [`ErrorWriting::Syntax`] if `toml` is not valid TOML.
+pub fn put_in_text(toml: &str, preference: PreferenceValue) -> Result<String, ErrorWriting> {
+    update_text(toml, &[preference])
 }
 
 // Apply all values to one parsed document.
-fn update_text(spoken_text: &str, values: &[PreferenceValue]) -> Result<String, ErrorWriting> {
-    let mut document_value =
-        spoken_text
-            .parse::<DocumentMut>()
-            .map_err(|error| ErrorWriting::Syntax {
-                text_line: line_of_error(spoken_text, &error),
-            })?;
-    for &input_value in values {
-        update_value(&mut document_value, input_value)?;
+fn update_text(toml: &str, values: &[PreferenceValue]) -> Result<String, ErrorWriting> {
+    let mut document_value = toml
+        .parse::<DocumentMut>()
+        .map_err(|error| ErrorWriting::Syntax {
+            text_line: line_of_error(toml, &error),
+        })?;
+    for &preference in values {
+        update_value(&mut document_value, preference)?;
     }
     Ok(document_value.to_string())
 }
@@ -71,21 +67,21 @@ fn update_text(spoken_text: &str, values: &[PreferenceValue]) -> Result<String, 
 // Preserve the spelling and decoration of an existing key, and refuse to erase a whole table.
 fn update_value(
     document_value: &mut DocumentMut,
-    input_value: PreferenceValue,
+    preference: PreferenceValue,
 ) -> Result<(), ErrorWriting> {
-    let canonical = key_name(input_value.keycode());
-    let key = legacy_key_name(input_value.keycode())
+    let canonical = key_name(preference.keycode());
+    let key = legacy_key_name(preference.keycode())
         .filter(|legacy| {
             !document_value.contains_key(canonical) && document_value.contains_key(legacy)
         })
         .unwrap_or(canonical);
-    let new_item = value_to_toml(input_value);
+    let new_item = value_to_toml(preference);
     match document_value.get_mut(key) {
         Some(Item::Value(group)) if has_table(group) => return Err(ErrorWriting::Group { key }),
-        Some(Item::Value(current_item)) => {
-            let decoration = current_item.decor().clone();
-            *current_item = new_item;
-            *current_item.decor_mut() = decoration;
+        Some(Item::Value(old_value)) => {
+            let decoration = old_value.decor().clone();
+            *old_value = new_item;
+            *old_value.decor_mut() = decoration;
         }
         Some(Item::Table(_) | Item::ArrayOfTables(_)) => return Err(ErrorWriting::Group { key }),
         Some(Item::None) | None => {
@@ -110,8 +106,8 @@ fn has_table(value: &Value) -> bool {
 /// # Errors
 ///
 /// [`ErrorWriting`] if it could not be read, has a syntax error, or could not be written.
-pub fn put_in_file(file_path: &Path, input_value: PreferenceValue) -> Result<(), ErrorWriting> {
-    put_values_in_file(file_path, &[input_value])
+pub fn put_in_file(file_path: &Path, preference: PreferenceValue) -> Result<(), ErrorWriting> {
+    put_values_in_file(file_path, &[preference])
 }
 
 /// Save a group of preferences in a single file update.
@@ -132,12 +128,12 @@ pub fn put_values_in_file(
     lock_name.push(".lock");
     let _lock = hold_lock(&folder.join(lock_name), LOCK_PATIENCE)
         .map_err(|error| ErrorWriting::Writing(error.kind()))?;
-    let spoken_text = match read_bounded(&destination) {
-        Ok(spoken_text) => spoken_text,
+    let toml = match read_bounded(&destination) {
+        Ok(toml) => toml,
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(ErrorWriting::Reading(error.kind())),
     };
-    let new_item = update_text(&spoken_text, values)?;
+    let new_item = update_text(&toml, values)?;
     if u64::try_from(new_item.len()).unwrap_or(u64::MAX) > LONGEST_FILE {
         return Err(ErrorWriting::Writing(io::ErrorKind::FileTooLarge));
     }
@@ -328,8 +324,8 @@ mod test_suite {
         put_in_file(&file_path, pause(70)).unwrap();
         std::fs::write(&file_path, "# nota\npausa-maxima-ms = 70\notra = 1\n").unwrap();
         put_in_file(&file_path, pause(120)).unwrap();
-        let spoken_text = std::fs::read_to_string(&file_path).unwrap();
-        assert_eq!(spoken_text, "# nota\npausa-maxima-ms = 120\notra = 1\n");
+        let toml = std::fs::read_to_string(&file_path).unwrap();
+        assert_eq!(toml, "# nota\npausa-maxima-ms = 120\notra = 1\n");
         assert_eq!(read_file(&file_path).preferences().pause_maximum.ms(), 120);
         assert_eq!(
             std::fs::read_dir(file_path.parent().unwrap())

@@ -101,11 +101,11 @@ impl SaidCard {
         let data_fields = change.fields;
         let identity = self.write_identity(view, data_fields, phrase, language)?;
         let details = self.description_new(view, data_fields);
-        if let Some(spoken_text) = details {
+        if let Some(details) = details {
             if identity {
                 phrase.write_str(", ")?;
             }
-            phrase.write_str(spoken_text)?;
+            phrase.write_str(details)?;
         }
         if let Some(parent_node) = self.parent_new(mirror, view, data_fields) {
             write_context_changed(
@@ -170,8 +170,8 @@ impl SaidCard {
 }
 
 // Tell whether a data is among the ones that changed, and the mirror has the new one.
-fn is_new(view: &ViewObject<'_>, data_fields: u16, data_field: u16) -> bool {
-    data_fields & data_field != 0 && !view.obsolete(data_field)
+fn is_new(view: &ViewObject<'_>, data_fields: u16, flag: u16) -> bool {
+    data_fields & flag != 0 && !view.obsolete(flag)
 }
 
 /// Tells whether the application has to be asked for the data that changed.

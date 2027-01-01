@@ -15,16 +15,16 @@ use infrastructure_dbus::MessageText;
 
 const FIELD: &str = "/field";
 
-fn mirror_with_question(file_path: &str) -> (Mirror, Question) {
+fn mirror_with_question(path: &str) -> (Mirror, Question) {
     let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
     mirror.register_application(BUS).unwrap();
-    let question = ask(&mut mirror, file_path);
+    let question = ask(&mut mirror, path);
     (mirror, question)
 }
 
-fn ask(mirror: &mut Mirror, file_path: &str) -> Question {
+fn ask(mirror: &mut Mirror, path: &str) -> Question {
     let question = mirror.new_question();
-    mirror.expect_answers(question, BUS, file_path);
+    mirror.expect_answers(question, BUS, path);
     question
 }
 
@@ -94,7 +94,7 @@ fn a_late_card_does_not_undo_the_count_of_children() {
         let question = ask(&mut mirror, "/list");
         let change = EventTest::accessible_object("/list", "Object", "ChildrenChanged", detail)
             .with(1, ValueEvent::Reference(BUS, child));
-        apply(&mut mirror, &armed::input_event(&change));
+        apply(&mut mirror, &armed::event_bytes(&change));
         let mut list = mirror.edit(BUS, "/list").unwrap().of_question(question);
         list.index_card("", "", 2, Some((BUS, ROOT)));
         let list = mirror.id_of(BUS, "/list").unwrap();
@@ -106,7 +106,7 @@ fn a_late_card_does_not_undo_the_count_of_children() {
 
 fn change(path: &str, class: &str, value_type: &str, detail: &str) -> Vec<u8> {
     let event = EventTest::accessible_object(path, class, value_type, detail);
-    armed::input_event(&event)
+    armed::event_bytes(&event)
 }
 
 // What the page before said is asked again, and never takes the place of what the new one says.

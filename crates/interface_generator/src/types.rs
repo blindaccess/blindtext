@@ -93,12 +93,66 @@ pub fn variant_value(signature: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod test_suite {
-    use super::variant_value;
+    use super::{Mapping, map_values, variant_value};
+    use crate::model::{Access, Interface, Property};
+    use crate::properties::generate_properties;
+
+    // The types of D-Bus with the ones of Rust and of the reader, written apart from the generator.
+    const EXPECTED: [(&str, &str, &str); 12] = [
+        ("y", "u8", "Byte"),
+        ("b", "bool", "Boolean"),
+        ("n", "i16", "I16"),
+        ("q", "u16", "U16"),
+        ("i", "i32", "I32"),
+        ("u", "u32", "U32"),
+        ("x", "i64", "I64"),
+        ("t", "u64", "U64"),
+        ("d", "f64", "Double"),
+        ("s", "&'a str", "StringValue"),
+        ("o", "DirectoryPath<'a>", "DirectoryPath"),
+        ("g", "MethodSignature<'a>", "MethodSignature"),
+    ];
+
+    // The function that reads a property gives the type of its signature, from the variant of that type.
+    #[test]
+    fn each_simple_property_is_read_as_its_type() {
+        for (signature, rust, variant) in EXPECTED {
+            assert_eq!(variant_value(signature), Some(variant));
+            let property = Property {
+                object_name: "Value".to_owned(),
+                signature: signature.to_owned(),
+                access_path: Access::Reading,
+                details: None,
+            };
+            let interface = Interface {
+                object_name: "org.example.Test".to_owned(),
+                methods: Vec::new(),
+                signals: Vec::new(),
+                properties: vec![property],
+            };
+            let code = generate_properties(&[interface]);
+            let (_, reading) = code.split_once("pub fn read_property_").unwrap();
+            assert!(
+                reading.contains(&format!("Result<Option<{rust}>, ErrorCable>")),
+                "{code}"
+            );
+            assert!(reading.contains(&format!("!= b\"{signature}\"")), "{code}");
+            let found: Vec<_> = reading.matches("Amount::").collect();
+            assert_eq!(found.len(), 1, "{code}");
+            assert!(
+                reading.contains(&format!("Amount::{variant}(value) =>")),
+                "{code}"
+            );
+            if let Mapping::ScaleUp { rust: written, .. } = map_values(signature) {
+                assert_eq!(written, rust);
+            }
+        }
+    }
 
     // Every simple type names a variant that the generated code will find.
     #[test]
     fn each_simple_type_has_an_existing_variant() {
-        let reader = include_str!("../../infrastructure_dbus/src/input_value.rs");
+        let reader = include_str!("../../infrastructure_dbus/src/amount.rs");
         for signature in "ybnqiuxtdsog".chars() {
             let variant = variant_value(&signature.to_string());
             let exists = |name: &str| reader.contains(&format!("    {name}("));

@@ -39,7 +39,7 @@ fn replace_all(
     }
     for file in files {
         let path = folder.join(file.object_name);
-        prepare(&path, &file.spoken_text, ready).map_err(|cause| (path, cause))?;
+        prepare(&path, &file.contents, ready).map_err(|cause| (path, cause))?;
     }
     for (temporary, path) in ready.iter() {
         fs::rename(temporary, path).map_err(|cause| (path.clone(), cause))?;

@@ -103,12 +103,12 @@ impl Session<'_, '_> {
             ipa.push_str(text_of(order)?);
             return self.speak_pieces(ipa, order, &mut destination);
         }
-        let spoken_text = text_c(order)?;
+        let text = text_c(order)?;
         let mut first = 0;
         loop {
             let round = Round::new(ipa, first);
             let is_wanted = || destination.current_state();
-            let outcome = self.phonemize(spoken_text, round, (clean, prepared_item), is_wanted);
+            let outcome = self.phonemize(text, round, (clean, prepared_item), is_wanted);
             // nobody waits for the rest of an order that was cut
             if !destination.current_state() {
                 return Ok(());
@@ -141,7 +141,7 @@ impl Session<'_, '_> {
     /// one, if not all of them fitted.
     fn phonemize(
         &mut self,
-        spoken_text: &CStr,
+        text: &CStr,
         mut round: Round<'_>,
         (clean, prepared_item): (&mut String, &mut String),
         is_wanted: impl FnMut() -> bool,
@@ -150,14 +150,13 @@ impl Session<'_, '_> {
             .engine
             .as_mut()
             .ok_or(ErrorPiperEngine::ModeIncompatible)?;
-        let outcome =
-            engine.phonemize_clauses(spoken_text, self.area_phonemes, is_wanted, |clause| {
-                round.take(|| {
-                    adapt_in(clause.ipa, clause.terminator, clean, prepared_item)
-                        .map_err(|_| ErrorPiperEngine::Clause)?;
-                    Ok(prepared_item.as_str())
-                })
-            });
+        let outcome = engine.phonemize_clauses(text, self.area_phonemes, is_wanted, |clause| {
+            round.take(|| {
+                adapt_in(clause.ipa, clause.terminator, clean, prepared_item)
+                    .map_err(|_| ErrorPiperEngine::Clause)?;
+                Ok(prepared_item.as_str())
+            })
+        });
         match outcome.map_err(ErrorPiperEngine::Espeak)? {
             ControlFlow::Break(next) => next.map(Some),
             ControlFlow::Continue(()) => Ok(None),
@@ -211,7 +210,7 @@ impl Session<'_, '_> {
 /// Lends the order's text.
 fn text_of(order: &Order) -> Result<&str, ErrorPiperEngine> {
     let bytes = order
-        .spoken_text
+        .text
         .get(..order.length)
         .ok_or(ErrorPiperEngine::TextContent)?;
     std::str::from_utf8(bytes).map_err(|_| ErrorPiperEngine::TextContent)
@@ -221,7 +220,7 @@ fn text_of(order: &Order) -> Result<&str, ErrorPiperEngine> {
 fn text_c(order: &Order) -> Result<&CStr, ErrorPiperEngine> {
     text_of(order)?;
     let with_terminator = order
-        .spoken_text
+        .text
         .get(..=order.length)
         .ok_or(ErrorPiperEngine::TextContent)?;
     CStr::from_bytes_with_nul(with_terminator).map_err(|_| ErrorPiperEngine::TextContent)

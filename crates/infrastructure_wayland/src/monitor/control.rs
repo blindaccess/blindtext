@@ -83,7 +83,7 @@ impl MonitorKeyboard {
     ) -> Result<(), ErrorMonitorKeyboard> {
         self.check_reception()?;
         let asset_owner = self.owner()?;
-        let mut candidate = Self::prepare_shortcuts(asset_owner.spoken_text(), shortcuts)?;
+        let mut candidate = Self::prepare_shortcuts(asset_owner.text(), shortcuts)?;
         candidate.set_explicit_chords(self.current_status.explicit_chords.needed());
         self.control
             .pane
@@ -197,10 +197,10 @@ impl MonitorKeyboard {
             Some(deadline),
             |buffer_data, serial| match operation {
                 OperationControlKeyboard::Shortcuts => {
-                    pending.author(buffer_data, serial, asset_owner.spoken_text())
+                    pending.author(buffer_data, serial, asset_owner.text())
                 }
                 OperationControlKeyboard::CaptureTotal(activate) => {
-                    write_capture_total(buffer_data, serial, asset_owner.spoken_text(), activate)
+                    write_capture_total(buffer_data, serial, asset_owner.text(), activate)
                 }
             },
         ) {
@@ -281,7 +281,7 @@ impl MonitorKeyboard {
             .current_status
             .asset_owner
             .get()
-            .map(|object_name| object_name.spoken_text().as_bytes());
+            .map(|object_name| object_name.text().as_bytes());
         let mut outcome = None;
         let pickup = self.client.gather(|completed_record| {
             let expected = active_state.filter(|request| {

@@ -39,6 +39,8 @@ pub(super) enum ErrorMeasurement {
     StreamInterrupted(StateStreamPiper),
     #[error("El flujo terminó sin entregar PCM con voz")]
     WithoutPcm,
+    #[error("El reposo terminó sin ningún latido")]
+    NoHeartbeat,
 }
 
 #[derive(Debug)]
@@ -118,7 +120,7 @@ impl<'model> MeterPiper<'model> {
     }
 
     pub(super) fn measure(&mut self, phonemes: &str) -> Result<MeasurementPiper, ErrorMeasurement> {
-        let validity = ValidityPiper::of_order(&self.generations, self.generations.current_item());
+        let validity = ValidityPiper::of_order(&self.generations, self.generations.current());
         let frequency_hz = self.configuration.frequency_hz();
         let mut receiver = ReceiverPcm::new(frequency_hz, self.duration);
         let mut area = AreaEncodingPiper::new(&mut self.ids);

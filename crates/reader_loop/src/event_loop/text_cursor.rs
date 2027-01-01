@@ -5,7 +5,7 @@
 //! and End request the character; Ctrl+horizontal arrow requests the word. without a key waiting
 //! for its movement —the program moved the cursor— nothing is said.
 //!
-//! the text is requested without blocking with [`Service::start_text`] and collected on
+//! the text is requested without blocking with `Service::start_text` and collected on
 //! each pass. a single request in flight: the last movement wins and waits for the previous reply
 //! to arrive. the text is copied into a fixed buffer and the phrase is assembled right there: the
 //! path does not reserve memory.

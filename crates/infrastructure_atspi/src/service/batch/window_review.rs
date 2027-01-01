@@ -84,11 +84,11 @@ impl RequestWindowReview {
 
     // Start discovery from the document on the original provider.
     fn new_document_discovery(&self, mirror: &Mirror) -> Option<Box<DocumentDiscovery>> {
-        let (sender, file_path) = mirror.reference(self.root)?;
+        let (sender, path) = mirror.reference(self.root)?;
         if sender != self.origin.sender {
             return None;
         }
-        DocumentDiscovery::new(file_path, DiscoveryScope::DocumentWithFrames).map(Box::new)
+        DocumentDiscovery::new(path, DiscoveryScope::DocumentWithFrames).map(Box::new)
     }
 
     const fn is_expanded(&self) -> bool {
@@ -120,7 +120,7 @@ impl RequestWindowReview {
 fn source_fragments(source: &WindowReviewSource) -> impl Iterator<Item = ReviewFragment<'_>> {
     source.content.iter().flat_map(move |content| {
         content.fragments.iter().map(|fragment| {
-            let text = fragment.spoken_text.as_str();
+            let text = fragment.text.as_str();
             ReviewFragment {
                 text,
                 window_position: content
@@ -134,7 +134,7 @@ fn source_fragments(source: &WindowReviewSource) -> impl Iterator<Item = ReviewF
                 continues_line: false,
                 measure: RunMeasure {
                     is_wide: fragment.is_wide,
-                    is_cut: fragment.spoken_text.trimmed(),
+                    is_cut: fragment.text.trimmed(),
                 },
             }
         })
@@ -253,7 +253,7 @@ impl ServiceMirror {
         let mut request = RequestWindowReview {
             origin: AccessibleObject {
                 sender: origin.sender.to_owned(),
-                file_path: origin.path.to_owned(),
+                path: origin.path.to_owned(),
             },
             anchor,
             anchor_check: AnchorCheck::Pending,

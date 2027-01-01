@@ -70,7 +70,7 @@ mod linux {
         fn prepare_announcement(&mut self) -> Outcome<()> {
             let mark = self
                 .audio
-                .current_item()
+                .current()
                 .ok_or_else(|| failure("pasivo.sin_marca"))?;
             self.producer.prepare_generation(&mark)?;
             self.producer.author(&[0.5, 0.25])?;
@@ -92,25 +92,41 @@ mod linux {
             )?;
             crate::cancelled_voice::check_cancelled(&mut self.engine)
         }
-        /// With the policy, so many keys cut, and another reader still sees every event.
+        /// With the policy, each key cuts so many times, and another reader still sees every event.
         fn policy(
             &mut self,
             own: &mut Published,
             policy: PolicyCutoffKeyboard,
-            cuts_expected: usize,
+            cuts_expected: [usize; 2],
         ) -> Outcome<()> {
             let mut observer = open_idle(own.index)?;
             let (mut reader, descriptor) = open_reader(own.index, policy)?;
             self.prepare_announcement()?;
             // Both openings already exist.
-            emit_sequence(own)?;
-            let cuts = self.handle_batch(&mut reader, cuts_expected)?;
+            let cuts = self.cuts_of_keys(own, &mut reader, cuts_expected)?;
             self.check_nothing_left(&mut reader)?;
             self.effect()?;
             check_sequence(&mut observer)?;
             close_reader(reader, descriptor)?;
             println!("pasivo {policy:?}: 12 eventos intactos, {cuts} cortes y cero reservas Rust");
             Ok(())
+        }
+
+        /// Sends each key and counts its cuts before the other one is sent.
+        fn cuts_of_keys(
+            &self,
+            own: &mut Published,
+            reader: &mut ReaderPassiveCutoff,
+            expected: [usize; 2],
+        ) -> Outcome<usize> {
+            let mut cuts = 0;
+            for (code, expected) in CODES_SENT.into_iter().zip(expected) {
+                for state in [PressedKey, Repeated, ReleasedResource] {
+                    own.send(code, state)?;
+                }
+                cuts += self.handle_batch(reader, expected)?;
+            }
+            Ok(cuts)
         }
 
         fn check_nothing_left(&self, reader: &mut ReaderPassiveCutoff) -> Outcome<()> {
@@ -129,7 +145,7 @@ mod linux {
         ) -> Outcome<usize> {
             let upper_bound = Instant::now() + Duration::from_secs(3);
             let (mut read_values, mut processed_values, mut cuts) = (0, 0, 0);
-            while read_values < 12 {
+            while read_values < 6 {
                 require(Instant::now() < upper_bound, "pasivo.plazo_atencion")?;
                 let (report, reservations) =
                     count_reservations(|| reader.manage(&self.voice, &self.audio));
@@ -140,7 +156,7 @@ mod linux {
                 wait_attention(report.current_status(), reader, upper_bound)?;
             }
             require(
-                read_values == 12 && processed_values == 12 && cuts == expected_values,
+                read_values == 6 && processed_values == 6 && cuts == expected_values,
                 "pasivo.conteos",
             )?;
             Ok(cuts)
@@ -206,8 +222,8 @@ mod linux {
         require(published.trim_end() == name, "pasivo.nombre_no_propio")?;
         check_off_by_default()?;
         let mut trial = Trial::new()?;
-        trial.policy(&mut own, AnyKeystroke, 4)?;
-        trial.policy(&mut own, OnlyControl, 2)?;
+        trial.policy(&mut own, AnyKeystroke, [2, 2])?;
+        trial.policy(&mut own, OnlyControl, [0, 2])?;
         trial.withdrawal_event(own)?;
         println!(
             "default apagado, lector pasivo y observador concurrentes, cierre idempotente y retiro comprobados"
@@ -251,15 +267,6 @@ mod linux {
             }
             StateAttentionPassive::Completed(_) => Err(failure("pasivo.fin_inesperado").into()),
         }
-    }
-
-    fn emit_sequence(own: &mut Published) -> Outcome<()> {
-        for code in CODES_SENT {
-            for state in [PressedKey, Repeated, ReleasedResource] {
-                own.send(code, state)?;
-            }
-        }
-        Ok(())
     }
 
     /// The other reader of the keyboard got every event as it was sent.

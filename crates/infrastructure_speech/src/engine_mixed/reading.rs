@@ -25,10 +25,10 @@ impl Phonemizer {
     pub(super) fn launch(
         espeak: &mut Espeak,
         id: u64,
-        spoken_text: &str,
+        text: &str,
     ) -> Result<IdPhonemes, ErrorEngineSpeech> {
         let deadline = Instant::now() + Duration::from_secs(30);
-        request_ipa_daniela(espeak, spoken_text, deadline)
+        request_ipa_daniela(espeak, text, deadline)
             .map_err(|source_object| failure_ipa(id, source_object))
     }
 

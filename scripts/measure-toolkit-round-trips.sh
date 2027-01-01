@@ -2,16 +2,16 @@
 # f06.030 and f06.031: bus round trips per focus, hits of the mirror and of the key to first sound,
 # by toolkit, with blindtext and with orca in the same run. Linux only.
 #
-# uso: scripts/measure-toolkit-round-trips.sh DIRECTORIO [--toolkits "gtk3 gtk4 qt firefox chromium"]
+# usage: scripts/measure-toolkit-round-trips.sh DIRECTORY [--toolkits "gtk3 gtk4 qt firefox chromium"]
 #        [--recorridos "tab flecha"] [--sujetos "blindtext orca"] [--teclas N] [--intervalo-ms MS]
-#        [--binario RUTA]
+#        [--binario PATH]
 #
 # routes: tab (12 buttons, the virtual keyboard sends Tab) and arrow (list of 40 rows, down arrow).
 # The application is `scripts/application-toolkit.py` (gtk3, gtk4, qt) or a page written by
 # `scripts/toolkit-page.py` in firefox or chromium (only one at a time: the VM has 3 GiB). Each
 # combination is one run of `scripts/measure-external-focus.sh` with --aplicacion, and leaves
-# DIRECTORIO/TOOLKIT-RECORRIDO-SUJETO.{interno,teclas,tramos,notas,...}. A failing run is noted in
-# DIRECTORIO/fallos.txt and does not stop the others. Each run takes the VM's lock on its own (the
+# DIRECTORY/TOOLKIT-TRAVERSAL-SUBJECT.{interno,teclas,tramos,notas,...}. A failing run is noted in
+# DIRECTORY/fallos.txt and does not stop the others. Each run takes the VM's lock on its own (the
 # whole script is not wrapped).
 
 set -u
@@ -34,16 +34,20 @@ while [ "$#" -gt 0 ]; do
     --teclas) keycaps=$2; shift 2 ;;
     --intervalo-ms) interval=$2; shift 2 ;;
     --binario) binary=$2; shift 2 ;;
-    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 2 ;;
   esac
 done
-[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
+[ "$(uname -s)" = Linux ] || { echo "error: only Linux" >&2; exit 2; }
 for amount in "$keycaps" "$interval"; do
-  case "$amount" in '' | *[!0-9]* | 0*) echo "error: --teclas e --intervalo-ms piden un entero mayor que cero" >&2; exit 2 ;; esac
+  case "$amount" in '' | *[!0-9]* | 0*) echo "error: --teclas and --intervalo-ms need an integer above zero" >&2; exit 2 ;; esac
+done
+# Without one of each there is nothing to measure, and the results of before are not touched.
+for names in "$toolkits" "$traversals" "$subjects"; do
+  case "$names" in *[![:space:]]*) ;; *) echo "error: --toolkits, --recorridos and --sujetos need at least one element" >&2; exit 2 ;; esac
 done
 # The arrows start on the first of forty rows, and one more would find nothing new.
 case " $traversals " in
-  *" flecha "*) [ "$keycaps" -le 39 ] || { echo "error: hay lugar para 39 flechas, no para $keycaps" >&2; exit 2; } ;;
+  *" flecha "*) [ "$keycaps" -le 39 ] || { echo "error: there is room for 39 arrows, not for $keycaps" >&2; exit 2; } ;;
 esac
 # What the keys take, with room for the start and the end of the session.
 limit=$((keycaps * interval / 1000 + 300))
@@ -59,7 +63,7 @@ failed=0
 : >"$directory/corridas.txt" || exit 2
 for toolkit in $toolkits; do
   for traversal in $traversals; do
-    case "$traversal" in tab) operation_mode=controles ;; flecha) operation_mode=lista ;; *) echo "error: recorrido $traversal" >&2; exit 2 ;; esac
+    case "$traversal" in tab) operation_mode=controles ;; flecha) operation_mode=lista ;; *) echo "error: traversal $traversal" >&2; exit 2 ;; esac
     case "$toolkit" in
       gtk3 | gtk4 | qt)
         reader_command="QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_QPA_PLATFORM=wayland exec python3 $directory_script/application-toolkit.py $toolkit $operation_mode 1000" ;;
@@ -82,12 +86,12 @@ for toolkit in $toolkits; do
           --eventos "$keycaps" --intervalo-teclas-ms "$interval" --binario "$binary" \
           --aplicacion "$reader_command" --salida "$directory/$object_name" >"$directory/$object_name.salida" 2>&1
         current_status=$?
-        [ "$current_status" -ne 0 ] && grep -q "no se pudo abrir el teclado virtual" "$directory/$object_name.salida" && continue
+        [ "$current_status" -ne 0 ] && grep -q "the virtual keyboard could not be opened" "$directory/$object_name.salida" && continue
         break
       done
       if [ "$current_status" -ne 0 ]; then
         failed=1
-        echo "$object_name: falló con código $current_status (intentos: $attempt)" >>"$directory/fallos.txt"
+        echo "$object_name: failed with code $current_status (attempts: $attempt)" >>"$directory/fallos.txt"
       else
         echo "$object_name" >>"$directory/corridas.txt"
       fi

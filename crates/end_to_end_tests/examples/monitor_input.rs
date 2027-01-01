@@ -157,7 +157,7 @@ mod linux {
         keyboard_common::control_positive();
         check_cut_of_event(&control_speech, &audio)?;
         let mark = audio
-            .current_item()
+            .current()
             .ok_or_else(|| keyboard_common::failure("entrada.sin_marca"))?;
         producer.prepare_generation(&mark)?;
         producer.author(&[0.5, 0.25])?;
@@ -195,8 +195,8 @@ mod linux {
             if reservations != 0 {
                 return Err(keyboard_common::failure("entrada.getter_reservo").into());
             }
-            if let Some(input_event) = outcome? {
-                return Ok(input_event);
+            if let Some(event) = outcome? {
+                return Ok(event);
             }
             let remaining = upper_bound
                 .checked_duration_since(Instant::now())
@@ -257,7 +257,7 @@ mod linux {
             require_cut(must_cut, delivered.result_cutoff.as_ref())?;
             self.cuts += usize::from(must_cut);
             self.check_trace()?;
-            expected.validate(delivered.input_event, &mut self.codes)?;
+            expected.validate(delivered.key, &mut self.codes)?;
             if must_cut && !self.effect_verified {
                 self.check_effect()?;
             }

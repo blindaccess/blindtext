@@ -23,11 +23,9 @@ mod probe {
         let mut rounds = [rounds];
         let mut starting = [5.0];
         let quantity = session.tensor(&[], DataTensorOnnx::Integers(&mut rounds))?;
-        let input_value = session.tensor(&[], DataTensorOnnx::Real(&mut starting))?;
-        let output_result = order.execute(
-            [(c"vueltas", quantity), (c"inicial", input_value)],
-            c"salida",
-        )?;
+        let initial = session.tensor(&[], DataTensorOnnx::Real(&mut starting))?;
+        let output_result =
+            order.execute([(c"vueltas", quantity), (c"inicial", initial)], c"salida")?;
         Ok(output_result.view_f32()?.project_data[0])
     }
 

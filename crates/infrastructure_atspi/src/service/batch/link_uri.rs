@@ -37,7 +37,7 @@ fn copy_uri<const N: usize>(
     let Some(Amount::StringValue(uri)) = only_value(correspondence) else {
         return false;
     };
-    let Ok(uri) = uri.spoken_text() else {
+    let Ok(uri) = uri.text() else {
         return false;
     };
     destination.clear();
@@ -82,9 +82,9 @@ impl AddressQueries for ServiceMirror {
         &mut self,
         request: &mut RequestUri,
         bus: &str,
-        file_path: &str,
+        path: &str,
     ) -> Result<(), QueryRefusal> {
-        self.start_individual(&mut request.0, bus, file_path, Query::Uri)
+        self.start_individual(&mut request.0, bus, path, Query::Uri)
     }
 
     fn advance_uri<const N: usize>(

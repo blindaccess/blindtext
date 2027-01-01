@@ -56,7 +56,7 @@ impl ServiceMirror {
             .masthead()
             .data_fields
             .sender
-            .and_then(|r| r.spoken_text().ok());
+            .and_then(|r| r.text().ok());
         if let Some(sender) = sender {
             self.give_life(sender);
         }

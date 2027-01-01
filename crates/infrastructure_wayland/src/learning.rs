@@ -204,7 +204,7 @@ impl<'a> LearningKeyboard<'a> {
             Err(error) => return Err(self.fail_operation(CauseLearning::Monitor(error))),
         };
         self.cycle.confirm(self.monitor.state_control());
-        let decision = match self.cycle.parse(&mut self.processor, plot.input_event) {
+        let decision = match self.cycle.parse(&mut self.processor, plot.key) {
             Ok(decision) => Ok(decision),
             Err(cause) => Err(self.fail_operation(cause)),
         };

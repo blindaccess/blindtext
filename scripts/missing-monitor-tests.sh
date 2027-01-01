@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests five monitor-availability failures on a private bus. Usage: missing-monitor-tests.sh
-# --binario RUTA
+# --binario PATH
 
 set -u
 
@@ -9,13 +9,13 @@ error() {
   exit 2
 }
 
-[ "$(uname -s 2>/dev/null || true)" = Linux ] || error "esta prueba solo se ejecuta en linux"
+[ "$(uname -s 2>/dev/null || true)" = Linux ] || error "this test only runs on Linux"
 
 binary=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --binario)
-      [ "$#" -ge 2 ] || error "falta la ruta después de --binario"
+      [ "$#" -ge 2 ] || error "the path after --binario is missing"
       binary=$2
       shift 2
       ;;
@@ -23,25 +23,25 @@ while [ "$#" -gt 0 ]; do
       sed -n '2,3p' "$0"
       exit 0
       ;;
-    *) error "opción desconocida: $1" ;;
+    *) error "unknown option: $1" ;;
   esac
 done
 
-[ -n "$binary" ] || error "falta --binario RUTA"
-[ -x "$binary" ] && [ -f "$binary" ] || error "el binario no existe o no es ejecutable: $binary"
-binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary") || error "no se pudo resolver el binario"
+[ -n "$binary" ] || error "--binario PATH is missing"
+[ -x "$binary" ] && [ -f "$binary" ] || error "the program does not exist or cannot be run: $binary"
+binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary") || error "the path of the program could not be resolved"
 
 python=$(command -v python3 2>/dev/null || true)
-[ -n "$python" ] || error "falta python3"
-python=$(CDPATH='' cd -- "$(dirname -- "$python")" && pwd)/$(basename -- "$python") || error "no se pudo resolver python3"
-command -v timeout >/dev/null 2>&1 || error "falta timeout"
+[ -n "$python" ] || error "python3 is missing"
+python=$(CDPATH='' cd -- "$(dirname -- "$python")" && pwd)/$(basename -- "$python") || error "the path of python3 could not be resolved"
+command -v timeout >/dev/null 2>&1 || error "timeout is missing"
 
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || error "no se pudo resolver el directorio del script"
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || error "the folder of the script could not be resolved"
 script_python=$script_dir/probe-monitor-missing.py
-[ -f "$script_python" ] || error "falta probe-monitor-missing.py junto al lanzador"
+[ -f "$script_python" ] || error "probe-monitor-missing.py is missing next to the launcher"
 
 lib_session=$script_dir/lib/session-isolated.sh
-[ -r "$lib_session" ] || error "no se encontró scripts/lib/session-isolated.sh"
+[ -r "$lib_session" ] || error "scripts/lib/session-isolated.sh was not found"
 # shellcheck source=lib/session-isolated.sh
 . "$lib_session"
 

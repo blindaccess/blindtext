@@ -19,7 +19,7 @@ use super::{CAPACITY_REFERENCE, REQUESTS_PER_ROUND};
 #[derive(Clone, Copy)]
 pub(super) struct Task {
     bus: TextFixed<CAPACITY_REFERENCE>,
-    file_path: TextFixed<CAPACITY_REFERENCE>,
+    path: TextFixed<CAPACITY_REFERENCE>,
     queries: [Query; QUERIES_OF_PLAN],
     quantity: usize,
 }
@@ -29,7 +29,7 @@ impl Task {
     pub(super) const fn new() -> Self {
         Self {
             bus: TextFixed::new(),
-            file_path: TextFixed::new(),
+            path: TextFixed::new(),
             queries: [Query::EntryRecord; QUERIES_OF_PLAN],
             quantity: 0,
         }
@@ -39,15 +39,15 @@ impl Task {
     pub(super) fn load_data(
         &mut self,
         bus: &str,
-        file_path: &str,
+        path: &str,
         plan: PlanQuery,
         operation_mode: ModeToken,
     ) {
         self.bus.clear();
-        self.file_path.clear();
+        self.path.clear();
         // The fixed buffers never return an error.
         let _ = self.bus.write_str(bus);
-        let _ = self.file_path.write_str(file_path);
+        let _ = self.path.write_str(path);
         self.quantity = queries_of_plan(plan, operation_mode, &mut self.queries);
     }
 
@@ -55,8 +55,8 @@ impl Task {
         self.bus.as_str()
     }
 
-    pub(super) fn file_path(&self) -> &str {
-        self.file_path.as_str()
+    pub(super) fn path(&self) -> &str {
+        self.path.as_str()
     }
 
     pub(super) fn queries(&self) -> &[Query] {
@@ -67,7 +67,7 @@ impl Task {
 /// Empty request, to initialize the fixed array without reserving.
 const REQUEST_EMPTY: RequestBatch<'static> = RequestBatch {
     destination: None,
-    file_path: &[],
+    path: &[],
     interface: "",
     member: "",
     call_arguments: ArgumentsBatch::NothingSelected,
@@ -95,7 +95,7 @@ impl<'a> RequestsRound<'a> {
             };
             *gap = RequestBatch {
                 destination: Some(task.bus()),
-                file_path: task.file_path().as_bytes(),
+                path: task.path().as_bytes(),
                 interface: search_query.interface(),
                 member: search_query.member(),
                 call_arguments: search_query.call_arguments(),
