@@ -1,5 +1,6 @@
 //! Which applications answer in time, and what to do when one of them answers again.
 
+use crate::application_latency::add_to;
 use std::time::Instant;
 
 use infrastructure_dbus::MessageText;
@@ -14,7 +15,7 @@ impl ServiceMirror {
             let was = latency.without_response();
             latency.health.to_the_expire(Instant::now(), pause);
             if !was {
-                self.summary_statistics.marked_without_response += 1;
+                add_to(&mut self.summary_statistics.marked_without_response, 1);
             }
         }
     }
@@ -42,10 +43,13 @@ impl ServiceMirror {
             .iter_mut()
             .find(|l| l.without_response() && l.bus == bus)
             .is_some_and(|latency| {
-                latency.recoveries += 1;
+                add_to(&mut latency.recoveries, 1);
                 latency.health.to_the_give_life()
             });
-        self.summary_statistics.restored_items += u32::from(recovered_state);
+        add_to(
+            &mut self.summary_statistics.restored_items,
+            u32::from(recovered_state),
+        );
         recovered_state
     }
 

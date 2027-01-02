@@ -76,6 +76,12 @@ pub(in super::super) struct DocumentDiscovery {
 }
 
 impl DocumentDiscovery {
+    // Count an object as visited, for the tests of what reads them.
+    #[cfg(test)]
+    pub(super) fn note_seen(&mut self, path: &str) {
+        self.seen.insert(path.into());
+    }
+
     // Expose the references seen in this document traversal.
     pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
         self.seen.iter().map(AsRef::as_ref)

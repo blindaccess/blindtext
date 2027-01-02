@@ -340,6 +340,35 @@ mod tests {
         }
     }
 
+    // The change is kept for the time that was asked, and the way back waits for its end.
+    #[test]
+    fn a_change_rests_for_the_time_that_was_asked() {
+        let options = AccessibilitySettingsOptions {
+            toolkit: true,
+            screen_reader: false,
+            even_with_orca: false,
+            preserve_state: false,
+            seconds: 60,
+            json: false,
+        };
+        let kept = Kept {
+            value: Cell::new(false),
+            written: std::cell::RefCell::default(),
+        };
+        let adapters = Adapters {
+            settings: SettingsGsettings::with_executor(&kept),
+            orca: AutostartOrcaXdg::of_environment(),
+        };
+        let mut rests = Vec::new();
+        let rest = |time| {
+            rests.push((time, kept.value.get()));
+            Ok(())
+        };
+        execute_with(&mut Vec::new(), &adapters, &options, rest).unwrap();
+        assert_eq!(rests, [(Duration::from_mins(1), true)]);
+        assert_eq!(*kept.written.borrow(), [true, false]);
+    }
+
     // An output whose reader has left.
     struct Closed;
 

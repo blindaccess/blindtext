@@ -310,6 +310,9 @@ mod test_suite {
             let _ = count_reservations(|| panic!("fallo de prueba"));
         }));
         assert!(outcome.is_err());
+        // a count that had not ended would refuse an interval of its own
+        let guard = start_count_thread().expect("the panic ended its count");
+        assert_eq!(guard.complete(), 0);
 
         let (_, reservations_after) = count_reservations(|| black_box(Box::new(43_u64)));
         assert_eq!(reservations_after, 1);

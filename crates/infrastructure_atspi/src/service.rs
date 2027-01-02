@@ -8,6 +8,7 @@
 //! Requests block the thread that makes them, with a deadline. Loading and the batch run on the
 //! event consumer's thread; while they wait, events pile up in the channel ring.
 
+use crate::application_latency::add_to;
 use std::time::Duration;
 
 use accessible_mirror::{LimitsMirror, Mirror};
@@ -203,7 +204,7 @@ impl ServiceMirror {
         for connection in self.direct_routes.extract_if(.., is_its_own) {
             // Closing returns the loop's error, which at this point changes nothing.
             let _ = connection.session.shut();
-            self.summary_statistics.direct_closed += 1;
+            add_to(&mut self.summary_statistics.direct_closed, 1);
             closed = true;
         }
         closed
@@ -223,7 +224,7 @@ impl ServiceMirror {
             self.latencies.swap_remove(item_position);
         }
         if was || had_direct {
-            self.summary_statistics.applications_removed += 1;
+            add_to(&mut self.summary_statistics.applications_removed, 1);
         }
     }
 

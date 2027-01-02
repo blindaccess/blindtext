@@ -34,7 +34,8 @@ pub fn spawn_confirmed(
 
 #[cfg(test)]
 mod test_suite {
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, mpsc};
     use std::thread;
     use std::time::Duration;
 
@@ -67,15 +68,15 @@ mod test_suite {
         let (began, beginning) = mpsc::channel();
         let (returned, result) = mpsc::channel();
         let (ended, end) = mpsc::channel();
+        let taken = Arc::new(AtomicU32::new(0));
+        let counted = Arc::clone(&taken);
         thread::spawn(move || {
-            let mut turns = 0;
             let turn = move || {
-                if turns == 0 {
+                if counted.load(Ordering::Acquire) == 0 {
                     let _ = began.send(());
                     let _ = held.recv();
                 }
-                turns += 1;
-                turns < 3
+                counted.fetch_add(1, Ordering::AcqRel) < 2
             };
             let started = spawn_confirmed("held", || Ok(()), turn);
             let _ = returned.send(started.is_ok());
@@ -88,6 +89,8 @@ mod test_suite {
         for told in [result, end] {
             assert_eq!(told.recv_timeout(Duration::from_secs(30)), Ok(true));
         }
+        // a thread that ended after its first turn would leave the processor free
+        assert_eq!(taken.load(Ordering::Acquire), 3);
     }
 
     #[test]

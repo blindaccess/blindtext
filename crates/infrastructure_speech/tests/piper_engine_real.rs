@@ -188,15 +188,28 @@ mod linux {
         let [mut short, mut long, mut after_cut] = [const { Vec::new() }; 3];
         // each round has words of its own, so that no answer comes from what is remembered
         for name in ["Ana", "Bruno", "Carla", "Dardo", "Elena"] {
+            // nothing sounds before the short one, so its time has no cut in it
             short.push(first_sound(engine, &format!("{name} llegó temprano.")));
+            finish(engine);
             let text = format!("{name} cerró la ventana. {}", [PHRASE; 40].join(" "));
             long.push(first_sound(engine, &text));
             after_cut.push(first_sound(engine, &format!("{name} salió tarde.")));
+            finish(engine);
         }
-        engine.cancel().expect("cancelar");
         let [short, long, after_cut] = [short, long, after_cut].map(median);
-        assert!(long < short * 4, "{short:?} y {long:?}");
-        assert!(after_cut < short * 4, "{short:?} y {after_cut:?}");
+        assert!(is_as_quick(long, short), "{short:?} y {long:?}");
+        assert!(is_as_quick(after_cut, short), "{short:?} y {after_cut:?}");
+    }
+
+    // Let the phrase sound to its end.
+    fn finish(engine: &mut Piper) {
+        let (_, end) = drain_contents(engine, FREQUENCY * 12, PHRASE_WAIT);
+        assert_eq!(end, End::Completed, "la frase no llegó a su final");
+    }
+
+    // Tell whether an answer takes about the same as one of an engine that had nothing to do.
+    fn is_as_quick(time: Duration, free: Duration) -> bool {
+        time < free * 4
     }
 
     // The one in the middle, which a pause of the computer in one of them does not change.
@@ -213,8 +226,9 @@ mod linux {
             times[place] += Duration::from_millis(300);
             assert_eq!(median(times), usual);
         }
-        // a delay of every cut is not a pause
-        assert!(median(vec![usual * 15; 5]) >= usual * 4);
+        // a second in every cut is not a pause, and the free engine does not have it
+        let cut = median(vec![usual + Duration::from_secs(1); 5]);
+        assert!(!is_as_quick(cut, usual) && is_as_quick(usual * 2, usual));
     }
 
     // Time from an urgent order to its first sample.

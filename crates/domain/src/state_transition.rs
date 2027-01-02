@@ -67,6 +67,8 @@ fn phrase_to_the_be_removed(
             [State::ExpandedState, State::Collapsed]
                 .into_iter()
                 .find(|end| current_states.includes(*end))
+                // with none of them a branch is closed, and the loss of its open end tells it
+                .or((changed == State::ExpandedState).then_some(State::Collapsed))
                 .filter(|end| allows_say_state(current_states, *end))
                 .map(PresentationData::State)
         }
@@ -123,6 +125,13 @@ pub fn remember_state(
         }
     } else {
         recalled_state.remove_from(changed);
+        // a branch that only loses the mark of its closed end is still closed, and that was said
+        let is_still_closed = changed == State::Collapsed
+            && !current_states.includes(State::ExpandedState)
+            && current_states.includes(State::Expandable);
+        if is_still_closed && declared_value.includes(changed) {
+            recalled_state.insert_item(State::Collapsed);
+        }
         if changed == State::ExpandedState && declared_value.includes(changed) {
             recalled_state.insert_item(State::Collapsed);
         }
@@ -359,6 +368,20 @@ mod test_suite {
                 let said = replay(Role::ElementOfTree, &[tree], &batches);
                 assert_eq!(said, [format!("{stays:?}")]);
             }
+        }
+    }
+
+    // A branch that said both ends and loses them together is closed, and it says so once.
+    #[test]
+    fn both_ends_that_go_away_together_close_the_branch() {
+        let (open, closed, tree) = (State::ExpandedState, State::Collapsed, State::Expandable);
+        for changes in [[open, closed], [closed, open]] {
+            let first = [tree, open, closed];
+            let batches = [(&[tree][..], &changes[..]), (&[tree, closed], &[closed])];
+            assert_eq!(replay(Role::ElementOfTree, &first, &batches), ["Collapsed"]);
+            // what cannot be expanded any more is neither open nor closed
+            let plain = replay(Role::ElementOfTree, &first, &[(&[], &changes[..])]);
+            assert_eq!(plain, [""; 0]);
         }
     }
 

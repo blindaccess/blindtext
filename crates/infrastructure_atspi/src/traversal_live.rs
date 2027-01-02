@@ -164,8 +164,8 @@ impl Traversal {
     }
 }
 
-/// pushes the children that are new, in reverse so that siblings are read in their order. returns how
-/// many were not new.
+/// pushes the children that are new, in reverse so that siblings are read in their order. one that is
+/// repeated keeps its first place. returns how many were not new.
 fn push_children(
     children: Vec<ReferenceLive>,
     tier: usize,
@@ -173,15 +173,11 @@ fn push_children(
     mut fresh: impl FnMut(&ReferenceLive) -> bool,
 ) -> usize {
     let total = children.len();
-    let before = pending_items.len();
-    pending_items.extend(
-        children
-            .into_iter()
-            .rev()
-            .filter(|child| fresh(child))
-            .map(|child| (child, tier)),
-    );
-    total - (pending_items.len() - before)
+    let children = children.into_iter().filter(|child| fresh(child));
+    let children: Vec<_> = children.map(|child| (child, tier)).collect();
+    let repeated = total - children.len();
+    pending_items.extend(children.into_iter().rev());
+    repeated
 }
 
 /// traverses the tree from `root` depth-first, reading each node with `read_from`.
@@ -403,6 +399,17 @@ mod test_suite {
         let r = traverse(ref_("/a"), limits(10, 2), reader(TREE));
         assert_eq!(r.nodes.len(), 2);
         assert_eq!(r.end_point, EndTraversal::Cap);
+    }
+
+    // A child that comes twice is read in its first place, also when the limit leaves no room for more.
+    #[test]
+    fn a_repeated_child_keeps_its_first_place() {
+        let tree: &[(&str, &[&str])] = &[("/root", &["/a", "/b", "/a"])];
+        let whole = traverse(ref_("/root"), limits(10, 100), reader(tree));
+        assert_eq!(routes(&whole), [(0, "/root"), (1, "/a"), (1, "/b")]);
+        assert_eq!(whole.reiterated_items, 1);
+        let cut = traverse(ref_("/root"), limits(10, 2), reader(tree));
+        assert_eq!(routes(&cut), [(0, "/root"), (1, "/a")]);
     }
 
     #[test]

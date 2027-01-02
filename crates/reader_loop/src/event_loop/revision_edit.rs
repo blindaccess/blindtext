@@ -37,11 +37,14 @@ impl ReaderLoop {
         if !self.focus_allows_edition() || (!is_erasure && self.focused_terminal().is_some()) {
             return;
         }
+        let selection = &self.announcement.selection;
+        let had_selection = selection.memory.is_known(self.focus_current());
         if let Some(key_button) = self.desk.causes.claim_key_of_edition() {
             self.writing.edits.save_key(EditKey {
                 edition: revision_edit,
                 cause: key_button.cause,
                 arrival_ns: key_button.arrival_ns,
+                had_selection,
             });
         }
     }

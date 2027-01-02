@@ -665,9 +665,14 @@ mod test_suite {
                 -5
             },
         );
+        // the rejection is what counts, and it allows another attempt
+        let ctx = context(Tone, 2);
+        ctx.register_entry(FailureOutput::BufferNotWritable);
         register_result_buffer(&ctx, false, outcome, true);
         assert_eq!((pending_queue.get(), return_code.get()), (1, 1));
-        assert_eq!(ctx.cause_failure(), Some(FailureOutput::Return(-5)));
+        assert_eq!(ctx.cause_failure(), Some(FailureOutput::BufferNotWritable));
+        assert!(ctx.cause_failure().is_some_and(FailureOutput::recoverable));
+        assert_eq!(ctx.provided.load(Ordering::Acquire), 0);
     }
 
     #[test]

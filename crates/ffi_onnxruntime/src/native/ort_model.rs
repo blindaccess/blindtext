@@ -158,6 +158,8 @@ struct Region {
 
 impl Region {
     fn book(sequence_length: u64) -> Result<Self, ErrorMappingOrt> {
+        #[cfg(test)]
+        test_suite::BOOKED.with(|booked| booked.set(booked.get() + 1));
         let sequence_length = length_validates(sequence_length)?;
         // SAFETY: a new anonymous region is requested, with no fixed address and valid length.
         let startup_state = unsafe {

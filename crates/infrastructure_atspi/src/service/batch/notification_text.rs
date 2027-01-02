@@ -237,7 +237,16 @@ impl ServiceMirror {
         pending: &mut RequestNotification,
     ) -> Result<bool, QueryRefusal> {
         self.send_notification_step(pending, pending.step)?;
-        Ok(pending.is_postponed && pending.has_run_out(Instant::now()))
+        Ok(pending.is_postponed && self.leaves_late_notice(pending, Instant::now()))
+    }
+
+    // Tell whether the time is over while an answer, or the room for its question, is still awaited.
+    fn leaves_late_notice(&self, pending: &mut RequestNotification, now: Instant) -> bool {
+        let is_over = pending.has_run_out(now);
+        if is_over {
+            self.note_missing_answer(pending);
+        }
+        is_over
     }
 
     // A notice that did not answer all is cut short.
@@ -255,7 +264,7 @@ impl ServiceMirror {
         let reply = self.collect_notification_step(pending, text, step)?;
         let now = Instant::now();
         let valid = match reply {
-            EndIndividual::InProgress => return Ok(pending.has_run_out(now)),
+            EndIndividual::InProgress => return Ok(self.leaves_late_notice(pending, now)),
             EndIndividual::Response(valid) => valid,
             EndIndividual::Unsuccessful if self.asks_role_again(pending, now)? => return Ok(false),
             EndIndividual::Unsuccessful => {

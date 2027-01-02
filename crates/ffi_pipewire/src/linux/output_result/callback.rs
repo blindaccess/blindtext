@@ -86,11 +86,11 @@ pub(super) fn register_result_buffer<P>(
     if valid_state && processed_item && outcome >= 0 {
         context.provided.fetch_add(1, Ordering::Release);
     }
-    if outcome < 0 {
+    // Why a buffer was rejected is already noted and decides what comes next. One that could not be
+    // returned either goes away with its stream.
+    if valid_state && outcome < 0 {
         // queue may have enqueued before the error: do not touch or return it again.
-        let cause = if !valid_state {
-            FailureOutput::Return(outcome)
-        } else if outcome == -22 {
+        let cause = if outcome == -22 {
             FailureOutput::QueueInvalidates(outcome)
         } else {
             FailureOutput::Queue(outcome)

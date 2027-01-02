@@ -4,7 +4,7 @@ use crate::LoopError;
 use application_layer::queries::EventBatch;
 use std::fmt::Write as _;
 
-use domain::{ClassAnnouncement, TextFixed, object_current, whole_words};
+use domain::{ClassAnnouncement, ObjectId, TextFixed, object_current, whole_words};
 use messages::{speak_focus::CAPACITY_PHRASE_FOCUS, window_minimization_text};
 
 use super::ReaderLoop;
@@ -23,11 +23,16 @@ impl ReaderLoop {
         }
     }
 
-    // Queues the window state after the new focus.
+    // Queues what happened to each window after the new focus.
     pub(super) fn say_minimized_window(&mut self) -> Result<(), LoopError> {
-        let Some((window, minimized)) = self.minimized_window.take() else {
-            return Ok(());
-        };
+        while let Some((window, minimized)) = self.minimized_window.take() {
+            self.say_state_of_window(window, minimized)?;
+        }
+        Ok(())
+    }
+
+    // Queues the state of a window that is still there.
+    fn say_state_of_window(&mut self, window: ObjectId, minimized: bool) -> Result<(), LoopError> {
         let mirror = self.desk.live.service_ref().mirror();
         let Some(view) = mirror
             .accessible_object(window)

@@ -94,9 +94,13 @@ cut -f2- "$output_result.dichos" | grep -Ev '^(Main stage, ventana|Aviso: el aud
   awk 'NR == 1 { first = $0 } $0 != first { moved = 1 } NR == 1 || moved' >"$output_result.obtenido"
 
 if python3 -B "$directory_script/compare-sayings.py" "$anticipated" "$output_result.obtenido" >"$output_result.diff"; then
+  # only what passes this can take the place of the expected file
+  python3 -B "$directory_script/compare-sayings.py" --normalize "$output_result.obtenido" >"$output_result.nuevo-esperado" || exit 1
   echo "passed: what was said is that of $anticipated ($(wc -l <"$output_result.obtenido") phrases)"
   exit 0
 fi
 echo "error: what was said is not what was expected; the diff is in $output_result.diff" >&2
 cat "$output_result.diff" >&2
+python3 -B "$directory_script/compare-sayings.py" --normalize "$output_result.obtenido" >"$output_result.nuevo-esperado" ||
+  rm -f -- "$output_result.nuevo-esperado"
 exit 1

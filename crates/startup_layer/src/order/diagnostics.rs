@@ -23,6 +23,8 @@ use crate::screen_reader::configuration::{CoreAffinity, ReaderConfig};
 
 /// More trips than any measurement needs.
 const MAXIMUM_ROUND_TRIPS: u64 = 1_000_000;
+/// The longest pause of the test that stops the core.
+const LONGEST_STOP_MS: u64 = 600_000;
 
 #[derive(Debug, Subcommand)]
 pub enum DiagnosticCommand {
@@ -169,6 +171,7 @@ pub struct SpeakFocusOptions {
     #[arg(
         long = "stop-core-ms", alias = "detener-nucleo-ms",
         value_name = "MS",
+        value_parser = clap::value_parser!(u64).range(0..=LONGEST_STOP_MS),
         help = messages::speak_focus::HELP_SPEAK_FOCUS_STOP_CORE
     )]
     pub stop_core_ms: Option<u64>,

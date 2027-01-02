@@ -928,7 +928,11 @@ fn renew_then_release_cancels_timeout_without_closing_connection() {
 
 #[test]
 fn timeout_is_terminal_and_records_shutdown_error() {
-    let guard = GuardCapture::new();
+    // the limit passed a second ago, whatever the clock says between two looks
+    let guard = GuardCapture {
+        origin_state: Instant::now().checked_sub(Duration::from_secs(1)).unwrap(),
+        ..GuardCapture::new()
+    };
     guard.deadline.store(1, Ordering::Release);
     let (following, halt) = guard.watch(|| Err(std::io::Error::from_raw_os_error(9)));
     assert_eq!(following, None);

@@ -9,14 +9,18 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use ffi_linux::{check_replaceable, replace_private};
 
 /// Samples that fit in the dump (about three minutes at 22,050 Hz).
 const CAPACITY: usize = 4_000_000;
+/// How long another reader that writes its dump in the same place is waited for.
+const LONGEST_TURN: Duration = Duration::from_secs(10);
 /// Orders that fit in the index, far more than anybody hears in that time.
 const ORDERS: usize = 65_536;
 
@@ -95,6 +99,8 @@ impl Dump {
         let index = suffixed(&self.destination, ".txt");
         check_replaceable(&pcm)?;
         check_replaceable(&index)?;
+        // another reader with the same place puts both of its files before these ones, or after them
+        let _turn = take_turn(&suffixed(&self.destination, ".lock"))?;
         let mut bytes = Vec::with_capacity(self.samples.len() * 2);
         for demonstration in &self.samples {
             bytes.extend_from_slice(&demonstration.to_le_bytes());
@@ -127,6 +133,21 @@ impl Dump {
             self.samples.len(),
             self.truncated_value
         )
+    }
+}
+
+// Wait for whoever is writing in the same place, but not for ever.
+fn take_turn(path: &Path) -> io::Result<fs::File> {
+    let lock = ffi_linux::open_private(path)?;
+    let limit = Instant::now() + LONGEST_TURN;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) if Instant::now() < limit => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
 }
 
@@ -275,6 +296,38 @@ mod tests {
         assert!(failed.is_err());
         assert_ne!(fs::read(&pcm).unwrap(), before);
         assert!(!index.exists());
+    }
+
+    // Another reader ends while the first one is between its two files, and the pair is of only one of them.
+    #[test]
+    fn two_dumps_at_once_do_not_mix_their_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let base = folder.path().join("voice");
+        let (ended, end) = std::sync::mpsc::channel();
+        let second = base.clone();
+        let first = dump_in(base.clone());
+        first
+            .publish(|path, bytes| {
+                replace_private(path, bytes)?;
+                if path.extension().is_some_and(|name| name == "pcm") {
+                    let (second, ended) = (second.clone(), ended.clone());
+                    thread::spawn(move || {
+                        let mut dump = empty_dump(second, 64, 8);
+                        dump.push_block(1, &[0.25; 9]);
+                        ended.send(dump.shut().is_ok())
+                    });
+                    // it has all the time to go in between, if nothing holds it
+                    let early = end.recv_timeout(Duration::from_millis(200));
+                    assert!(early.is_err(), "the other dump went in between");
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(end.recv_timeout(Duration::from_secs(20)), Ok(true));
+        let samples = fs::read(base.with_extension("pcm")).unwrap().len() / 2;
+        let index = fs::read_to_string(base.with_extension("txt")).unwrap();
+        assert_eq!(samples, 9);
+        assert!(index.contains("orden 1 0 9\n") && index.contains("total 9 "));
     }
 
     // A pipe without a reader does not hold the end of the reader, nor empties the other file.

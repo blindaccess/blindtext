@@ -1219,6 +1219,26 @@ mod test_suite {
         assert!(engine.setting_applied(submission).unwrap());
     }
 
+    // Whoever reads the voice sleeps, and no phrase comes after the setting. It is still told.
+    #[test]
+    fn a_setting_wakes_who_waits_for_it() {
+        let (mut engine, mut orders, _pcm) = scenario(2);
+        let (mut send_failure, mut failures) = create_ring(2).unwrap();
+        engine
+            .register_consumer(std::thread::current())
+            .expect("the only one");
+        // the token of before would end the wait by itself
+        std::thread::park_timeout(Duration::ZERO);
+        engine.adjust(SettingEspeak::tone(61).unwrap()).unwrap();
+        refuse_setting(&mut orders, &mut send_failure, &engine.shared_value);
+        let start = Instant::now();
+        std::thread::park_timeout(Duration::from_secs(20));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(matches!(failures.receive(), Reading::Element(_)));
+        assert!(matches!(failures.receive(), Reading::Blank));
+        assert!(engine.shared_value.error().is_none());
+    }
+
     #[test]
     fn failed_setting_is_not_confirmed_by_later_success() {
         let (mut engine, mut orders, _pcm) = scenario(2);

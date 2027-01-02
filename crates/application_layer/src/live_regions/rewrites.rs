@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use domain::{LiveChange, ObjectAddress, ReferenceObject};
 
-use super::{Change, ChangedContent};
+use super::{Change, ChangedContent, sources::EMBEDDED};
 use crate::waiting_speech::NoticeText as Phrase;
 
 /// How many objects are followed at once.
@@ -37,6 +37,9 @@ struct Removed {
     when: Instant,
 }
 
+/// How many parts of the same text may wait to be said.
+const MOST_TOLD: usize = 8;
+
 /// A text of which only a part was told.
 struct Told {
     whole: Phrase,
@@ -54,7 +57,8 @@ struct Followed {
     lost: Option<Instant>,
     /// When its text last came.
     came: Option<Instant>,
-    told: Option<Box<Told>>,
+    /// From the oldest. Each one is said, or not, by itself.
+    told: VecDeque<Box<Told>>,
 }
 
 /// The objects whose texts have changed lately.
@@ -93,7 +97,10 @@ impl Rewrites {
         let followed = self.of(emitter)?;
         if kind == LiveChange::Text {
             let part = followed.new_part(text, start, now)?;
-            followed.told = Some(Box::new(Told {
+            if followed.told.len() == MOST_TOLD {
+                followed.told.pop_front();
+            }
+            followed.told.push_back(Box::new(Told {
                 whole: phrase_of(text),
                 part: phrase_of(&text[part.clone()]),
                 when: now,
@@ -113,17 +120,24 @@ impl Rewrites {
     /// Forgets the words of the objects that are not surely public any more.
     pub fn keep_words_of(&mut self, is_public: impl Fn(ReferenceObject<'_>) -> bool) {
         for followed in &mut self.0 {
-            if followed.told.is_some() && !is_public(followed.emitter.as_reference()) {
-                followed.told = None;
+            if !followed.told.is_empty() && !is_public(followed.emitter.as_reference()) {
+                followed.told.clear();
             }
         }
     }
 
-    /// Notes that what was new in the text of an object was said.
-    pub fn note_said(&mut self, emitter: ReferenceObject<'_>) {
+    /// Notes that these words, which were new in the text of an object, were said.
+    pub fn note_said(&mut self, emitter: ReferenceObject<'_>, words: &str) {
         let known = |followed: &&mut Followed| followed.emitter.as_reference() == emitter;
         let followed = self.0.iter_mut().find(known);
-        if let Some(told) = followed.and_then(|followed| followed.told.as_mut()) {
+        let Some(followed) = followed else {
+            return;
+        };
+        let mut waiting = followed.told.iter().filter(|told| !told.is_said);
+        let is_only_one = waiting.next().is_some() && waiting.next().is_none();
+        // the words of the objects inside the text may be among the ones that were said
+        let unsaid = followed.told.iter_mut().filter(|told| !told.is_said);
+        for told in unsaid.filter(|told| is_only_one || has_same_words(&told.part, words)) {
             told.is_said = true;
         }
     }
@@ -134,8 +148,9 @@ impl Rewrites {
     pub fn has_told(&self, parent: ReferenceObject<'_>, (words, added): (&str, Instant)) -> bool {
         let words = words.trim();
         let known = |followed: &&Followed| followed.emitter.as_reference() == parent;
-        let told = self.0.iter().find(known).and_then(|one| one.told.as_ref());
-        told.is_some_and(|told| {
+        let followed = self.0.iter().find(known);
+        let mut told = followed.iter().flat_map(|followed| &followed.told);
+        told.any(|told| {
             let apart = told.when.max(added) - told.when.min(added);
             let is_covered = told.whole.as_str() == words || told.part.as_str().contains(words);
             told.is_said && apart < SAME_CHANGE && is_covered
@@ -158,7 +173,7 @@ impl Rewrites {
             added: None,
             lost: None,
             came: None,
-            told: None,
+            told: VecDeque::new(),
         });
         self.0.back_mut()
     }
@@ -200,6 +215,15 @@ impl Removed {
             is_old(first..text.len()).then_some((0..first, first))
         }
     }
+}
+
+// Compare two texts without their spaces and the marks of their objects.
+fn has_same_words(part: &Phrase, words: &str) -> bool {
+    let letters = |text: &str| {
+        let is_letter = |letter: &char| !letter.is_whitespace() && *letter != EMBEDDED;
+        text.chars().filter(is_letter).collect::<String>()
+    };
+    letters(part.as_str()) == letters(words)
 }
 
 fn is_recent(when: Option<Instant>, limit: Duration, now: Instant) -> bool {
@@ -375,7 +399,7 @@ mod tests {
         assert_eq!(new_changes(&line, &parts).len(), 2);
         // its page may not want to hear the text, and then only the object is said
         assert!(!rewrites.has_told(EMITTER, ("Two", now)));
-        rewrites.note_said(EMITTER);
+        rewrites.note_said(EMITTER, "Two");
         let soon = now + Duration::from_millis(100);
         for (words, when, expected) in [
             ("One\nTwo", now, true),
@@ -396,6 +420,26 @@ mod tests {
         assert!(!rewrites.has_told(other, ("Two", now)));
     }
 
+    // Two lines come together, and the voice takes only the first one.
+    #[test]
+    fn a_line_that_nobody_took_is_not_told() {
+        let now = Instant::now();
+        let text = |kind, text| (EMITTER, kind, ChangedContent::Text(text, 0));
+        let lines = [
+            text(LiveChange::Removal, "One"),
+            text(LiveChange::Text, "One\nTwo"),
+            text(LiveChange::Removal, "One\nTwo"),
+            text(LiveChange::Text, "One\nTwo\nThree"),
+        ];
+        let mut rewrites = Rewrites::default();
+        rewrites.follow(&lines, now);
+        rewrites.note_said(EMITTER, "Two");
+        let has_told = |rewrites: &Rewrites, words| rewrites.has_told(EMITTER, (words, now));
+        assert!(has_told(&rewrites, "Two") && !has_told(&rewrites, "Three"));
+        rewrites.note_said(EMITTER, "Three");
+        assert!(has_told(&rewrites, "Three"));
+    }
+
     // The words of an object that may be a password now are not kept.
     #[test]
     fn words_that_are_not_public_are_forgotten() {
@@ -404,7 +448,7 @@ mod tests {
             let mut rewrites = Rewrites::default();
             let long = "Una línea. ".repeat(20);
             said(&mut rewrites, &long, &format!("{long}Dos."), now).unwrap();
-            rewrites.note_said(EMITTER);
+            rewrites.note_said(EMITTER, "Dos.");
             rewrites.keep_words_of(|emitter| is_public && emitter == EMITTER);
             assert_eq!(rewrites.has_told(EMITTER, ("Dos.", now)), is_public);
         }

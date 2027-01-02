@@ -2,6 +2,7 @@
 
 mod word_cache;
 
+use std::io::Write as _;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
@@ -135,7 +136,7 @@ pub(super) fn labor(
     if let Some(dump_data) = outputs.dump_data.take()
         && let Err(error) = dump_data.shut()
     {
-        eprintln!("espeak.volcado: {error}");
+        let _ = writeln!(std::io::stderr(), "espeak.volcado: {error}");
     }
 }
 
@@ -274,6 +275,8 @@ pub(super) fn process_setting<E>(
         apply(engine, setting)
     });
     let Err(error) = applied else {
+        // whoever waits for the setting may be asleep
+        shared_value.consumer.wake();
         return StepWork::Proceed;
     };
     match recover(engine, error) {
@@ -287,6 +290,7 @@ pub(super) fn process_setting<E>(
                 source_object,
             };
             publish_failure(failures, failure, shared_value);
+            shared_value.consumer.wake();
         }
         Err(error) => shared_value.fail_operation(error),
     }

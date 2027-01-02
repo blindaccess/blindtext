@@ -20,7 +20,8 @@ use application_layer::{
     window_notice::ActivatedWindow,
 };
 use domain::{
-    AccessibleObject, ClassAnnouncement, Happening, Role, State, WindowChange, object_current,
+    AccessibleObject, ClassAnnouncement, Happening, ObjectId, Role, State, WindowChange,
+    object_current,
 };
 use messages::speak_focus::write_focus;
 
@@ -71,6 +72,7 @@ impl ReaderLoop {
                 }
             }
         }
+        self.follow_window_of_retry(activation.map(|(id, _)| id), disabling.map(|(id, _)| id));
         let last_focus = &mut self.announcement.last_focus;
         if last_focus.follow_windows(activation, disabling) {
             self.forget_announcement();
@@ -82,6 +84,19 @@ impl ReaderLoop {
         }
         self.cancel_notice_of_window_inactive();
         self.leave_title_of_window();
+    }
+
+    // The name of a control that waits for the voice is only for its own window.
+    fn follow_window_of_retry(&mut self, activated: Option<ObjectId>, left: Option<ObjectId>) {
+        let Some(pane) = self.pane_of_focus() else {
+            return;
+        };
+        if activated.or(left).is_some() {
+            let is_back = activated == Some(pane);
+            let is_replaced = activated.is_some() && !is_back;
+            let is_left = !is_back && left == Some(pane);
+            self.retry.follow_window(is_left, is_replaced);
+        }
     }
 
     // Leave the notice of a window that is not in front any more. Its next activation brings it back.

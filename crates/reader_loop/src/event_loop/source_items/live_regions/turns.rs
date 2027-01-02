@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
 use accessible_mirror::{Mirror, page_order::compare_places};
 use application_layer::live_regions::{
     CAPACITY, ReadyRegion, Stage, Turn, free_turn, next_turn, page_orders,
@@ -47,7 +47,7 @@ impl PendingRegion {
     }
 
     // Resolve the change and keep its phrase for its turn.
-    pub(super) fn prepare(&mut self, service: &mut Service, now: Instant) {
+    pub(super) fn prepare(&mut self, service: &mut AppQueries, now: Instant) {
         if self.ready.is_none() {
             self.ready = self.advance(service, now).map(|region| (region, now));
         }
@@ -66,7 +66,7 @@ pub(super) fn turns_of(pending: &[PendingRegion]) -> [Turn; CAPACITY] {
 // Give the slot for a change, without what it had.
 pub(super) fn free_slot<'a>(
     pending: &'a mut [PendingRegion],
-    service: &mut Service,
+    service: &mut AppQueries,
     (kind, is_sure): (LiveChange, bool),
 ) -> Option<&'a mut PendingRegion> {
     let index = free_turn(&turns_of(pending), kind, is_sure)?;

@@ -171,7 +171,7 @@ impl ReaderLoop {
         // what the batch brings may be instead of what waits
         self.start_selection_change();
         self.advance_unsaid()?;
-        self.start_notifications();
+        self.start_notifications()?;
         self.start_app_switcher();
         self.collect_progress_event();
         self.collect_live_regions();

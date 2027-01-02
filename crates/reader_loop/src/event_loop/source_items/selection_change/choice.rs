@@ -6,9 +6,9 @@
 
 use std::time::{Duration, Instant};
 
+use crate::applications::AppQueries;
 use crate::applications::RequestNameRelated;
 use crate::applications::RequestSelectedChild;
-use crate::applications::Service;
 use domain::{ObjectAddress, ReferenceObject, TextFixed};
 
 use super::REFERENCE_BYTES;
@@ -52,7 +52,7 @@ pub(super) struct Choice {
 impl Choice {
     // Follow a new choice, unless its owner cannot be asked.
     pub(super) fn start(
-        service: &mut Service,
+        service: &mut AppQueries,
         focus: ReferenceObject<'_>,
         (owner, scope, order): (ReferenceObject<'_>, SelectionScope, u32),
     ) -> Option<Self> {
@@ -74,7 +74,7 @@ impl Choice {
     }
 
     // Send the question that waits, when it is time. A choice that is refused ends here.
-    pub(super) fn ask(mut self, service: &mut Service) -> Option<Self> {
+    pub(super) fn ask(mut self, service: &mut AppQueries) -> Option<Self> {
         if self.ask_at.is_some_and(|when| Instant::now() < when) {
             return Some(self);
         }
@@ -97,7 +97,7 @@ impl Choice {
     // Go from the chosen child to its name, unless it already has the focus.
     pub(super) fn follow_child(
         mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         focus: (&str, &str),
     ) -> Option<Self> {
         let ChoiceStep::Child(request) = &mut self.step else {
@@ -142,7 +142,7 @@ impl Choice {
     }
 
     // Withdraw the question that is on its way.
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         match &mut self.step {
             ChoiceStep::Child(request) => service.cancel_selected_child(request),
             ChoiceStep::Name { request, .. } => service.cancel_name_related(request),
@@ -153,7 +153,7 @@ impl Choice {
 
 // Ask for the object that an owner has chosen, or first what the owner is.
 fn ask_owner(
-    service: &mut Service,
+    service: &mut AppQueries,
     owner: ReferenceObject<'_>,
     scope: SelectionScope,
 ) -> Result<ChoiceStep, QueryRefusal> {
@@ -167,7 +167,7 @@ fn ask_owner(
     Ok(ChoiceStep::Child(request))
 }
 
-fn ask_name(service: &mut Service, bus: &str, path: &str) -> Result<ChoiceStep, QueryRefusal> {
+fn ask_name(service: &mut AppQueries, bus: &str, path: &str) -> Result<ChoiceStep, QueryRefusal> {
     let mut request = RequestNameRelated::default();
     service.start_name_related(&mut request, bus, path)?;
     Ok(ChoiceStep::Name {

@@ -9,10 +9,14 @@ use crate::request_table::EndRequest;
 impl LoopDbus {
     // End every request whose time has passed.
     pub(super) fn expire_deadlines(&mut self) {
+        self.expire_at(Instant::now());
+    }
+
+    // The same, at a moment of the clock.
+    pub(super) fn expire_at(&mut self, currently: Instant) {
         let Some(upper_bound) = self.closest_deadline() else {
             return;
         };
-        let currently = Instant::now();
         if upper_bound > currently {
             return;
         }

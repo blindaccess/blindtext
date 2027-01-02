@@ -47,6 +47,10 @@ fn urgent_announcements_that_arrive_together_do_not_cut_each_other() {
     assert_eq!(unsaid.paced(urgent, soon, Some(1)), polite);
     assert_eq!(unsaid.paced(polite, soon, Some(1)), polite);
     assert_eq!(unsaid.paced(urgent, soon, Some(2)), urgent);
+    // the same key only waits for a second
+    let almost = start + Duration::from_millis(999);
+    assert_eq!(unsaid.paced(urgent, almost, Some(1)), polite);
+    assert_eq!(unsaid.paced(urgent, start + TOGETHER, Some(1)), urgent);
     let later = start + Duration::from_secs(3);
     assert_eq!(unsaid.paced(urgent, later, Some(2)), urgent);
 }

@@ -4,8 +4,8 @@ use crate::LoopError;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+use crate::applications::AppQueries;
 use crate::applications::RequestFocusRescued;
-use crate::applications::Service;
 use accessible_mirror::Mirror;
 use application_layer::{
     focus_confirmation::{ConfirmationTurn, FocusConfirmation, FocusMoment},
@@ -45,7 +45,12 @@ impl RescueFocus {
     }
 
     // Take an object to confirm before making it the reader's focus, and ask for its state.
-    fn confirm(&mut self, service: &mut Service, object: ReferenceObject<'_>, moment: FocusMoment) {
+    fn confirm(
+        &mut self,
+        service: &mut AppQueries,
+        object: ReferenceObject<'_>,
+        moment: FocusMoment,
+    ) {
         service.cancel_focus_rescued(&mut self.request);
         self.is_guess = false;
         self.confirmation.begin(object, moment, Instant::now());
@@ -53,7 +58,7 @@ impl RescueFocus {
     }
 
     // Ask for the state of the object, or leave it for a bit later if there is no room.
-    fn ask(&mut self, service: &mut Service) {
+    fn ask(&mut self, service: &mut AppQueries) {
         let Some((object, _)) = self.confirmation.candidate() else {
             return;
         };

@@ -2,8 +2,8 @@
 
 use std::fmt::Write as _;
 
+use crate::applications::AppQueries;
 use crate::applications::RequestText;
-use crate::applications::Service;
 use accessible_mirror::{Mirror, interfaces::Interface};
 use domain::{LivePoliteness, ObjectId};
 
@@ -20,7 +20,7 @@ use application_layer::{
 
 // Requests plain text, with the accessible name as fallback.
 pub(super) fn read_object(
-    service: &mut Service,
+    service: &mut AppQueries,
     request: &mut RequestText,
     object: ObjectId,
     politeness: LivePoliteness,
@@ -52,7 +52,7 @@ pub(super) fn read_object(
 
 // Avoids saying incomplete spans or unresolved embedded objects.
 pub(super) fn finish_text(
-    service: &mut Service,
+    service: &mut AppQueries,
     (request, embedded): (&mut RequestText, &mut Embedded),
     object: ObjectId,
     politeness: LivePoliteness,

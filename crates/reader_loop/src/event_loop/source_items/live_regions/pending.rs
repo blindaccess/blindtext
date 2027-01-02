@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
+use crate::applications::AppQueries;
 use crate::applications::BatchFocus;
 use crate::applications::RequestObjectAttributes;
 use crate::applications::RequestText;
-use crate::applications::Service;
 use accessible_mirror::{Mirror, ViewObject, live_attributes::knows_live_attributes, option_flags};
 use domain::{LivePoliteness, ObjectId};
 
@@ -150,7 +150,7 @@ impl PendingRegion {
     }
 
     // Cancels a query for a document that lost focus.
-    pub(super) fn discard(&mut self, service: &mut Service) {
+    pub(super) fn discard(&mut self, service: &mut AppQueries) {
         service.cancel_object_attributes(&mut self.attributes);
         service.cancel_text(&mut self.text);
         self.embedded.cancel(service);
@@ -166,7 +166,11 @@ impl PendingRegion {
     }
 
     // Advances without waiting for the provider and returns the finished utterances.
-    pub(super) fn advance(&mut self, service: &mut Service, now: Instant) -> Option<ReadyRegion> {
+    pub(super) fn advance(
+        &mut self,
+        service: &mut AppQueries,
+        now: Instant,
+    ) -> Option<ReadyRegion> {
         if self.unresolved.is_some() {
             self.advance_resolution(service);
         }
@@ -228,7 +232,7 @@ impl PendingRegion {
 
 // Checks that the object keeps its role before querying or reading its reply.
 fn advance_step(
-    service: &mut Service,
+    service: &mut AppQueries,
     requests: &mut Requests<'_>,
     event: &RegionChange,
     step: &Step,
@@ -277,7 +281,7 @@ fn advance_step(
 // Take the answer about the attributes, and go on with what they say. What did not come is asked
 // again, and at the end an answer with little is enough, but not the one from before a change.
 fn finish_attributes(
-    service: &mut Service,
+    service: &mut AppQueries,
     requests: &mut Requests<'_>,
     event: &RegionChange,
     (object, target): (ObjectId, Target),
@@ -315,7 +319,7 @@ fn has_whole_attributes(mirror: &Mirror, object: ObjectId) -> bool {
 
 // Continues with the next embedded object of the atomic region.
 fn advance_embedded(
-    service: &mut Service,
+    service: &mut AppQueries,
     embedded: &mut Embedded,
     object: ObjectId,
     politeness: LivePoliteness,
@@ -346,7 +350,7 @@ fn embedded_outcome(
 
 // Starts GetAttributes when the local copy has expired.
 fn start_attributes(
-    service: &mut Service,
+    service: &mut AppQueries,
     requests: &mut Requests<'_>,
     object: ObjectId,
     target: Target,

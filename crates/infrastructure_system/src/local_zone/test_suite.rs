@@ -77,14 +77,28 @@ fn an_offset_of_more_than_a_day_is_not_a_zone() {
         let farthest = zone(version, &[], &[(14 * 3600, 0)], "");
         assert_eq!(offset_of(&farthest, 0), Some(14 * 3600));
     }
-    let folder = std::env::temp_dir().join(format!("damaged-zone-{}", std::process::id()));
-    std::fs::write(&folder, zone(0, &[], &[(8_640_000, 0)], "")).expect("archivo");
-    let error = local_offset_in(&folder, 0).expect_err("zona dañada");
-    std::fs::remove_file(&folder).expect("archivo");
+    let folder = tempfile::tempdir().expect("carpeta");
+    let file = folder.path().join("zone");
+    std::fs::write(&file, zone(0, &[], &[(8_640_000, 0)], "")).expect("archivo");
+    let error = local_offset_in(&file, 0).expect_err("zona dañada");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     // a footer like that leaves the offset of the last type
     let footer = zone(b'2', &[], &[(3600, 0)], "<-99>99");
     assert_eq!(offset_of(&footer, 0), Some(3600));
+}
+
+// The counts of the second header look right, but it is no header of a zone.
+#[test]
+fn a_damaged_second_header_gives_no_hour() {
+    let whole = zone(b'2', &[], &[(3600, 0)], "");
+    assert_eq!(offset_of(&whole, 0), Some(3600));
+    let second = (1..whole.len()).find(|&place| whole[place..].starts_with(b"TZif"));
+    let second = second.expect("segunda cabecera");
+    for place in [second, second + 4] {
+        let mut damaged = whole.clone();
+        damaged[place] = b'X';
+        assert_eq!(offset_of(&damaged, 0), None, "{place}");
+    }
 }
 
 #[test]

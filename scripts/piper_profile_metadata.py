@@ -65,6 +65,23 @@ def read_record(record: Path) -> list[str]:
 # noted before stays, because a file that this version no longer has may still be there.
 def record_files(record: Path, contents: Mapping[Path, Path]) -> None:
     record.parent.mkdir(parents=True, exist_ok=True)
+    with record_turn(record):
+        replace_record(record, contents)
+
+
+# Two writers of a record go one after the other, or the last one would forget what the first noted.
+@contextlib.contextmanager
+def record_turn(record: Path) -> Iterator[None]:
+    folder = os.open(record.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)
+
+
+# Add these files to a record, in one step.
+def replace_record(record: Path, contents: Mapping[Path, Path]) -> None:
     lines = read_record(record)
     lines += [f"{file_digest(source)}  {path}" for path, source in contents.items()]
     descriptor, name = tempfile.mkstemp(prefix=f"{record.name}.", dir=record.parent)

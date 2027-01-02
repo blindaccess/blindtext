@@ -1,5 +1,6 @@
 //! How long each application takes to answer, and which ones are left alone for a while.
 
+use crate::application_latency::add_to;
 use std::time::{Duration, Instant};
 
 use application_layer::queries::ResultBatch;
@@ -104,9 +105,11 @@ impl ServiceMirror {
         outcome: &mut ResultBatch,
     ) {
         outcome.duration = startup_state.elapsed();
-        self.summary_statistics.lots += 1;
-        self.summary_statistics.round_trips +=
-            u32::try_from(outcome.round_trips).unwrap_or(u32::MAX);
+        add_to(&mut self.summary_statistics.lots, 1);
+        add_to(
+            &mut self.summary_statistics.round_trips,
+            u32::try_from(outcome.round_trips).unwrap_or(u32::MAX),
+        );
         let measured = BatchMeasured {
             duration: outcome.duration,
             timeout_used: deadline,

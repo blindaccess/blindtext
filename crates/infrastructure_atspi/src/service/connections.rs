@@ -1,5 +1,6 @@
 //! The identity of a direct connection is kept even if it changes place in the list.
 
+use crate::application_latency::add_to;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use accessible_mirror::PATH_ROOT;
@@ -52,7 +53,7 @@ impl ServiceMirror {
         }
         self.close_direct(bus);
         self.direct_routes.push(DirectConnection::new(bus, session));
-        self.summary_statistics.direct_open += 1;
+        add_to(&mut self.summary_statistics.direct_open, 1);
     }
 
     /// Asks the application for its own address and opens the direct connection if it differs from

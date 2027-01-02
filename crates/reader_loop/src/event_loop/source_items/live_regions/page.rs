@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
 use accessible_mirror::navigation_target::web_place;
 use application_layer::live_regions::{is_too_old, permissions::is_page_of};
 use domain::{ObjectId, WebPlace};
@@ -17,7 +17,7 @@ use super::turns::follow_page;
 
 impl LiveRegions {
     // Go on with the changes that waited to know that this is their page.
-    fn adopt(&mut self, service: &mut Service, document: ObjectId) {
+    fn adopt(&mut self, service: &mut AppQueries, document: ObjectId) {
         let mut found = false;
         for slot in &mut self.pending {
             found |= slot.enter_page(service, document);
@@ -32,7 +32,7 @@ impl LiveRegions {
     }
 
     // Leave the changes that nobody needs any more while the page is not known.
-    fn leave(&mut self, service: &mut Service, is_old: impl Fn(&PendingRegion) -> bool) {
+    fn leave(&mut self, service: &mut AppQueries, is_old: impl Fn(&PendingRegion) -> bool) {
         for slot in &mut self.pending {
             if slot.busy() && is_old(slot) {
                 slot.discard(service);
@@ -43,7 +43,7 @@ impl LiveRegions {
     // Follow the page of the focus, and tell whether its changes can be said now.
     fn follow(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         (place, bus): (WebPlace, &str),
         now: Instant,
     ) -> bool {

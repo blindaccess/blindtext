@@ -132,6 +132,8 @@ impl Drop for SignalsTermination {
     }
 }
 
+const TERMINATION: [i32; 4] = [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM];
+
 thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
@@ -199,13 +201,31 @@ fn mask_termination() -> io::Result<libc::sigset_t> {
     }
     // SAFETY: sigemptyset initialized the mask.
     let mut mask = unsafe { mask.assume_init() };
-    for event_signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM] {
+    for event_signal in TERMINATION {
         // SAFETY: mask initialized and signal valid for sigaddset.
         if unsafe { libc::sigaddset(&raw mut mask, event_signal) } != 0 {
             return Err(io::Error::last_os_error());
         }
     }
     Ok(mask)
+}
+
+/// Tells whether one of the termination signals waits for its guard, without taking it.
+///
+/// # Errors
+/// The system does not tell the signals that wait.
+pub fn is_termination_pending() -> io::Result<bool> {
+    let mut pending = MaybeUninit::<libc::sigset_t>::zeroed();
+    // SAFETY: sigpending writes the set to valid memory, which was also initialized to zero.
+    if unsafe { libc::sigpending(pending.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: sigpending initialized the set.
+    let pending = unsafe { pending.assume_init() };
+    Ok(TERMINATION
+        .into_iter()
+        // SAFETY: the set is initialized and the signal is valid.
+        .any(|signal| unsafe { libc::sigismember(&raw const pending, signal) } == 1))
 }
 
 /// Keeps this process running when a terminal asks it to stop.
@@ -263,6 +283,19 @@ mod test_suite {
         assert_ne!(current_status, -1);
         assert_ne!(close_out & libc::FD_CLOEXEC, 0);
         assert_ne!(current_status & libc::O_NONBLOCK, 0);
+    }
+
+    // Whoever sleeps on purpose can look for a signal, which its guard still receives afterwards.
+    #[test]
+    fn a_signal_that_waits_is_seen_and_not_taken() {
+        let guard = SignalsTermination::install_project().unwrap();
+        assert!(!is_termination_pending().unwrap());
+        // SAFETY: SIGTERM is blocked on this thread.
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        assert!(is_termination_pending().unwrap() && is_termination_pending().unwrap());
+        assert_eq!(guard.receive().unwrap(), Some(SignalTermination::Term));
+        assert!(!is_termination_pending().unwrap());
+        guard.restore().unwrap();
     }
 
     #[test]

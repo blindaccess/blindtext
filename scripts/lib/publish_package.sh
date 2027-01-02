@@ -13,20 +13,34 @@ publish_package() { # STAGING NAME OUTPUT
     return 1
   fi
   # Two publications at once would mix the folder of one with the archive of the other.
-  if command -v flock >/dev/null 2>&1; then
-    exec 9<"$3" && flock 9 || return 1
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "error: flock is missing; without it two publications could mix, so nothing was published" >&2
+    return 1
   fi
+  exec 9<"$3" && flock 9 || return 1
   package_is_intact=1
   if is_taken "$3/$2"; then
     is_unpacked_archive "$1" "$2" "$3" || package_is_intact=0
-    mv -- "$3/$2" "$1/previous" || {
+  fi
+  # A signal between the folder and its archive would leave two versions, so it waits until both are there.
+  trap '' HUP INT TERM
+  replace_package "$1" "$2" "$3"
+  published=$?
+  trap 'exit 143' HUP INT TERM
+  return "$published"
+}
+
+# Change the folder and its archive, or leave both as they were.
+replace_package() { # STAGING NAME OUTPUT
+  if is_taken "$3/$2"; then
+    mv -T -- "$3/$2" "$1/previous" || {
       echo "error: the package could not be published; the previous one stays" >&2
       return 1
     }
   fi
-  if mv -- "$1/$2" "$3/$2"; then
+  if mv -T -- "$1/$2" "$3/$2"; then
     # The new archive takes the name of the old one in a single step.
-    if mv -f -- "$1/$2.tar.gz" "$3/$2.tar.gz"; then
+    if mv -fT -- "$1/$2.tar.gz" "$3/$2.tar.gz"; then
       if [ "$package_is_intact" -eq 1 ]; then
         rm -rf -- "$1/previous"
       else
@@ -34,12 +48,12 @@ publish_package() { # STAGING NAME OUTPUT
       fi
       return 0
     fi
-    mv -- "$3/$2" "$1/$2"
+    mv -T -- "$3/$2" "$1/$2"
   fi
   # What could not be taken away again is not mixed with the package from before.
   if is_taken "$3/$2"; then
     echo "error: the package could not be published; the new one has no archive" >&2
-  elif ! is_taken "$1/previous" || mv -- "$1/previous" "$3/$2"; then
+  elif ! is_taken "$1/previous" || mv -T -- "$1/previous" "$3/$2"; then
     echo "error: the package could not be published; the previous one stays" >&2
   else
     echo "error: the package could not be published" >&2

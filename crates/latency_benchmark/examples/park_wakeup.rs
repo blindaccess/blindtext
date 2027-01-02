@@ -75,7 +75,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wake(&quotation, &goal, options, &begin);
     occupant.stop_operation()?;
     let mut metric = sleeping.join().map_err(|_| "el hilo dormido murió")??;
-    print_output(&mut metric, options)
+    println!("{}", describe(&mut metric, options)?);
+    Ok(())
 }
 
 /// Reads the options; those missing keep their default. Each option is its name followed by the
@@ -217,13 +218,25 @@ fn micros(nanos: u64) -> f64 {
     nanos as f64 / 1000.0
 }
 
-/// Prints the percentiles, the wake-ups caught in the spin, and the sleeping thread's CPU.
-fn print_output(
+/// The percentiles of the wake-ups, or that nobody had to wait.
+fn percentiles_of(wakeups: &mut [u64]) -> String {
+    let Ok(found) = calculate(wakeups) else {
+        return "sin percentiles, porque ninguna señal encontró al hilo esperando".to_owned();
+    };
+    let [p50, p95, p99, most] = [found.p50, found.p95, found.p99, found.greatest].map(micros);
+    format!("p50 {p50:.1} us, p95 {p95:.1} us, p99 {p99:.1} us, máximo {most:.1} us")
+}
+
+/// Tells the percentiles, the wake-ups caught in the spin, and the sleeping thread's CPU.
+fn describe(
     metric: &mut Measurement,
     options: Options,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let summary = calculate(&mut metric.wakeups)?;
+) -> Result<String, Box<dyn std::error::Error>> {
     let whole = metric.wakeups.len() + metric.without_wait.len();
+    if whole == 0 {
+        return Err("no hubo ninguna repetición".into());
+    }
+    let summary = percentiles_of(&mut metric.wakeups);
     let repetitions = u32::try_from(whole.max(1)).unwrap_or(u32::MAX);
     let skipped = match metric.without_wait.len() {
         0 => "0".to_owned(),
@@ -246,8 +259,8 @@ fn print_output(
     } else {
         "sin medir".to_owned()
     };
-    println!(
-        "despertar de park_timeout: {} repeticiones, giro {} us, cpus {cpus}, pausa {}-{} us, trabajo {} us, ocupante {}, porción {} us; p50 {:.1} us, p95 {:.1} us, p99 {:.1} us, máximo {:.1} us; en giro {}; sin esperar {skipped}; cpu del dormido {cpu}",
+    Ok(format!(
+        "despertar de park_timeout: {} repeticiones, giro {} us, cpus {cpus}, pausa {}-{} us, trabajo {} us, ocupante {}, porción {} us; {summary}; en giro {}; sin esperar {skipped}; cpu del dormido {cpu}",
         metric.wakeups.len(),
         options.rotation.as_micros(),
         options.pause_us.0,
@@ -257,13 +270,8 @@ fn print_output(
         options
             .time_slice
             .map_or(0, |time_slice| time_slice.as_micros()),
-        micros(summary.p50),
-        micros(summary.p95),
-        micros(summary.p99),
-        micros(summary.greatest),
         metric.in_rotation,
-    );
-    Ok(())
+    ))
 }
 
 /// The sleeping thread: it arms, spins if requested, sleeps, and records how long it took to
@@ -355,4 +363,41 @@ const fn following(mut current_status: u64) -> u64 {
     current_status ^= current_status >> 7;
     current_status ^= current_status << 17;
     current_status
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::*;
+
+    // Every signal came before the wait, which the scheduler may do with one repetition.
+    #[test]
+    fn a_measurement_without_waits_is_told() {
+        let options = Options {
+            repetitions: 1,
+            rotation: Duration::ZERO,
+            cpus: None,
+            pause_us: (0, 0),
+            work: Duration::ZERO,
+            occupant: false,
+            time_slice: None,
+        };
+        let mut metric = Measurement {
+            wakeups: Vec::new(),
+            in_rotation: 0,
+            without_wait: vec![7],
+            cpu: Duration::ZERO,
+            wall: Duration::ZERO,
+        };
+        let text = describe(&mut metric, options).unwrap();
+        assert!(text.contains("park_timeout: 0 repeticiones") && text.contains("sin percentiles"));
+        assert!(text.contains("sin esperar 1 (p50 0.0 us"), "{text}");
+        metric.without_wait.clear();
+        assert!(describe(&mut metric, options).is_err());
+        metric.wakeups.push(2_000);
+        let text = describe(&mut metric, options).unwrap();
+        assert!(
+            text.contains("p50 2.0 us") && text.contains("sin esperar 0"),
+            "{text}"
+        );
+    }
 }

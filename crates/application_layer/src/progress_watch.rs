@@ -38,6 +38,8 @@ pub struct ProgressWatch {
     is_turn_of_end: bool,
     /// The end that is being asked, and how many times its answer did not come.
     asked_end: Option<(ObjectId, u8)>,
+    /// The last bar that was given is the one of that end, and not one that changed.
+    is_asking_end: bool,
 }
 
 impl Default for ProgressWatch {
@@ -50,6 +52,7 @@ impl Default for ProgressWatch {
             ended: VecDeque::with_capacity(RECENT_BARS),
             is_turn_of_end: false,
             asked_end: None,
+            is_asking_end: false,
         }
     }
 }
@@ -62,9 +65,15 @@ impl ProgressWatch {
         }
     }
 
-    /// Keeps a bar whose question had no room. It may be its last change.
+    /// Keeps a bar whose question had no room. It may be its last change, and an end goes back to its own
+    /// place, whatever the changes that wait are.
     pub fn ask_later(&mut self, object: ObjectId, now: Instant) {
-        self.enqueue(object);
+        if self.asks_end_of(object) {
+            self.ended.push_front(object);
+            self.is_turn_of_end = true;
+        } else {
+            self.enqueue(object);
+        }
         self.ask_at = Some(now + PAUSE_WITHOUT_ROOM);
     }
 
@@ -75,12 +84,14 @@ impl ProgressWatch {
             return None;
         }
         self.ask_at = None;
+        self.is_asking_end = false;
         let can_end = !self.is_close(now) && !self.ended.is_empty();
         if self.queued.is_empty() || can_end && self.is_turn_of_end {
             self.is_turn_of_end = false;
             let end = can_end.then(|| self.ended.pop_front()).flatten();
             let before = self.asked_end.take().filter(|(bar, _)| Some(*bar) == end);
             self.asked_end = before.or(end.map(|bar| (bar, 0)));
+            self.is_asking_end = end.is_some();
             return end;
         }
         self.is_turn_of_end = true;
@@ -90,7 +101,10 @@ impl ProgressWatch {
     /// The answer about a bar did not come. Its end is asked again some times, because the bar does not
     /// change any more.
     pub fn note_unanswered(&mut self, object: ObjectId, now: Instant) {
-        let Some((_, times)) = self.asked_end.as_mut().filter(|(bar, _)| *bar == object) else {
+        if !self.asks_end_of(object) {
+            return;
+        }
+        let Some((_, times)) = self.asked_end.as_mut() else {
             return;
         };
         *times += 1;
@@ -98,6 +112,11 @@ impl ProgressWatch {
             self.ended.push_front(object);
             self.ask_at = Some(now + PAUSE_WITHOUT_ROOM);
         }
+    }
+
+    // Tell whether the question on its way is about the end of this bar.
+    fn asks_end_of(&self, object: ObjectId) -> bool {
+        self.is_asking_end && self.asked_end.is_some_and(|(bar, _)| bar == object)
     }
 
     /// Decides if a value is said, and remembers it if so.
@@ -130,6 +149,7 @@ impl ProgressWatch {
         self.recent.fill(None);
         self.ended.clear();
         self.asked_end = None;
+        self.is_asking_end = false;
     }
 
     // Keep the bar if this is its end, to tell it later.

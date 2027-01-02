@@ -158,18 +158,19 @@ fn print_hits(output_result: &mut Output<'_>, counters: &Counters) -> io::Result
             SourceName::ApplicationInstance => SOURCE_APPLICATION,
             SourceName::NothingSelected => SOURCE_NONE,
         };
-        output_result.text_line(
-            TYPE_HITS_MIRROR,
-            &[
-                ("toolkit", toolkit.object_name.as_str().into()),
-                ("origen", origin_state.into()),
-                ("focos", Data::Number(i64::from(toolkit.item_count.focuses))),
-                (
-                    "cero_viajes",
-                    Data::Number(i64::from(toolkit.item_count.zero_round_trips)),
-                ),
-            ],
-        )?;
+        // two names that were cut may look the same
+        let mark = toolkit.cut_mark().map(|mark| format!("{mark:016x}"));
+        let mut data = vec![
+            ("toolkit", toolkit.object_name.as_str().into()),
+            ("origen", origin_state.into()),
+            ("focos", Data::Number(i64::from(toolkit.item_count.focuses))),
+            (
+                "cero_viajes",
+                Data::Number(i64::from(toolkit.item_count.zero_round_trips)),
+            ),
+        ];
+        data.extend(mark.as_deref().map(|mark| ("recortado", mark.into())));
+        output_result.text_line(TYPE_HITS_MIRROR, &data)?;
     }
     Ok(())
 }

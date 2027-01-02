@@ -17,12 +17,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Duration::from_secs(2)
     };
-    let outcome = MonitorKeyboard::open_resource(
-        &direction_value,
-        ConfigurationMonitor::default(),
-        Instant::now() + duration,
-    );
+    let limit = Instant::now() + duration;
+    let outcome =
+        MonitorKeyboard::open_resource(&direction_value, ConfigurationMonitor::default(), limit);
+    let ended = Instant::now();
 
+    // a wait that ends before its time did not wait for the answer
+    if operation_mode == OperatingMode::Deadline && ended < limit {
+        return Err(keyboard_common::failure("teclado.plazo_anticipado").into());
+    }
+    tell(operation_mode, outcome)
+}
+
+/// Says that the monitor was refused, if it was for the reason of this case.
+#[cfg(target_os = "linux")]
+fn tell(
+    operation_mode: OperatingMode,
+    outcome: Result<
+        infrastructure_wayland::MonitorKeyboard,
+        infrastructure_wayland::ErrorMonitorKeyboard,
+    >,
+) -> Result<(), Box<dyn std::error::Error>> {
     match outcome {
         Err(error) if operation_mode.anticipated(&error) => {
             println!("monitor rechazado: {}", operation_mode.object_name());

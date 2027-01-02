@@ -4,6 +4,7 @@ import importlib.util
 import json
 import math
 import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 from types import ModuleType
 
 from fifo_orders import send_order
+from lib.script_tests import with_deadline
 
 SCRIPTS = Path(__file__).resolve().parent
 
@@ -312,7 +314,11 @@ class MeasurementGuardTests(unittest.TestCase):
         self.assertEqual((self.folder / "orca-3.bloques").read_text(), "kept")
 
     # A rule is a small file: neither a pipe that nobody writes to nor a huge file is read whole.
+    @with_deadline(30)
     def test_only_a_small_file_is_a_rule(self) -> None:
+        # a reading without a limit fails at once, instead of taking the memory of the computer
+        if sys.platform == "linux":
+            resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
         read_rule = load("udev-rule-tests").read_rule
         with tempfile.TemporaryDirectory() as folder:
             rule, pipe, huge = (Path(folder) / name for name in ("rule", "pipe", "huge"))

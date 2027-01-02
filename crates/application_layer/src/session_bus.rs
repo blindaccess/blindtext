@@ -20,6 +20,9 @@ pub trait SessionBus: Send {
     /// Whether another copy of this reader has taken its place.
     fn is_replaced(&self) -> bool;
 
+    /// Lets another copy take the place of this one, which attends the request from now on.
+    fn accept_replacement(&mut self);
+
     /// Asks again, without waiting, for what the session refused to tell.
     fn keep_watching(&mut self);
 

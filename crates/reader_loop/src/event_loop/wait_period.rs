@@ -35,6 +35,7 @@ impl ReaderLoop {
             self.announcement.live_regions.deadline(currently),
             self.announcement.selection.questions.deadline(),
             self.announcement.selection_change.deadline(),
+            self.announcement.notifications.deadline(),
             self.commands.selection.deadline(),
             self.value_copy.selection.deadline(),
             self.commands.lock_keys.deadline(),

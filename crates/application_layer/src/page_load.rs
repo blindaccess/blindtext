@@ -4,6 +4,7 @@ mod deferred;
 
 use std::time::Instant;
 
+use accessible_mirror::navigation_target::LoadPlace;
 use domain::{ObjectId, ReferenceObject};
 
 use deferred::DeferredLoads;
@@ -36,20 +37,20 @@ pub struct PageLoad {
 }
 
 impl PageLoad {
-    /// Keeps the ends of the pages that do not have the focus.
+    /// Keeps the ends of the pages that do not have the focus. Without room for all of them, `place`
+    /// tells which ones are only parts of a page.
     pub fn defer_others<'a>(
         &mut self,
         changes: impl Iterator<Item = (ReferenceObject<'a>, LoadChange)>,
         focused: Option<(&str, &str)>,
-        is_page: impl Fn(ReferenceObject<'_>) -> bool,
+        place: impl Fn(ReferenceObject<'_>) -> LoadPlace,
         now: Instant,
     ) {
         self.deferred.expire(now);
         for (origin, change) in changes {
             let has_ended =
                 change == LoadChange::Ended && focused != Some((origin.sender, origin.path));
-            let is_frame = has_ended && !is_page(origin);
-            self.deferred.note(origin, (has_ended, is_frame), now);
+            self.deferred.note(origin, has_ended, now, &place);
         }
     }
 
@@ -114,14 +115,19 @@ impl PageLoad {
         self.notice == LoadNotice::Announced
     }
 
-    /// The structure of the page was asked, to say it with the notice.
-    pub const fn start_summary(&mut self) {
-        self.notice = LoadNotice::Summarizing;
+    /// Tells whether this is the page whose load is followed.
+    #[must_use]
+    pub fn is_of(&self, document: ObjectId) -> bool {
+        self.document == Some(document)
     }
 
-    /// The summary came, and it is going to be said.
-    pub const fn end_summary(&mut self) {
-        self.notice = LoadNotice::Pending;
+    /// The structure of the page was asked, to say it with the notice, or it came and is going to be said.
+    pub const fn await_summary(&mut self, is_awaited: bool) {
+        self.notice = if is_awaited {
+            LoadNotice::Summarizing
+        } else {
+            LoadNotice::Pending
+        };
     }
 
     /// Nobody waits for the summary any more. What was already said stays as it was.
@@ -203,7 +209,7 @@ mod test_suite {
         let mut load = PageLoad::default();
         for (focused, waits) in [(Some(place), false), (None, true)] {
             let changes = std::iter::once((origin, LoadChange::Ended));
-            load.defer_others(changes, focused, |_| true, now);
+            load.defer_others(changes, focused, |_| LoadPlace::Page, now);
             assert_eq!(load.has_deferred(now), waits);
         }
         assert!(load.meet_page(page, place, now));
@@ -216,7 +222,7 @@ mod test_suite {
     fn a_summary_belongs_to_its_page() {
         let mut load = PageLoad::default();
         assert!(follow(&mut load, PAGE, &[LoadChange::Ended], PAGE));
-        load.start_summary();
+        load.await_summary(true);
         assert!(load.is_summarizing(PAGE.unwrap()));
         assert!(!load.is_summarizing(OTHER.unwrap()));
         load.leave_summary();

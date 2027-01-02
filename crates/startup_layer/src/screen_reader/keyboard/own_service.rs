@@ -6,7 +6,7 @@
 use std::env;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread::{Builder, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,8 @@ const SOURCES: [(Source, u64); 3] = [
     (Source::Layout, LAYOUT),
 ];
 const OPENING: Duration = Duration::from_secs(2);
+/// The longest time that the reader waits for the service. It also has to look for the keyboards.
+const STARTING: Duration = Duration::from_secs(4);
 /// Time between attempts to give the compositor its keyboard back.
 const WAKING: Duration = Duration::from_millis(200);
 /// Time for the first capture. A keyboard in use is captured as soon as its keys are up.
@@ -78,13 +80,22 @@ impl OwnKeyboard {
                 let _ = serve(&address, &alarm, &written, &ready);
             })
             .ok()?;
-        let service = Self {
+        let mut service = Self {
             stop,
             shared,
             thread: Some(thread),
             deadline: Some(Instant::now() + CAPTURING),
         };
-        started.recv().is_ok().then_some(service)
+        service.confirm(&started, STARTING).then_some(service)
+    }
+
+    /// Waits until the service is ready. One that is late is told to stop and is not waited for.
+    fn confirm(&mut self, started: &Receiver<()>, patience: Duration) -> bool {
+        let answer = started.recv_timeout(patience);
+        if answer == Err(RecvTimeoutError::Timeout) {
+            self.thread = None;
+        }
+        answer.is_ok()
     }
 
     /// Whether the thread still serves.
@@ -280,6 +291,39 @@ mod test_suite {
             assert!(!service.take_without_keyboard(start));
             assert_eq!(service.take_without_keyboard(start + CAPTURING), !captured);
             assert!(!service.take_without_keyboard(start + 2 * CAPTURING));
+        }
+    }
+
+    // A service that is late is told to stop, and nobody waits for its thread.
+    #[test]
+    fn a_late_service_does_not_hold_the_reader() {
+        for is_late in [false, true] {
+            let stop = Arc::new(Alarm::new().expect("an alarm"));
+            let (ready, started) = sync_channel(1);
+            let (finish, held) = sync_channel::<()>(1);
+            let thread = std::thread::spawn(move || {
+                if !is_late {
+                    let _ = ready.send(());
+                }
+                let _ = held.recv();
+                drop(ready);
+            });
+            let mut service = OwnKeyboard {
+                stop: Arc::clone(&stop),
+                shared: Arc::new(Shared::default()),
+                thread: Some(thread),
+                deadline: None,
+            };
+            let is_ready = service.confirm(&started, Duration::from_millis(50));
+            assert_eq!(is_ready, !is_late);
+            assert_eq!(service.thread.is_some(), !is_late);
+            if is_ready {
+                finish.send(()).expect("the thread waits");
+            }
+            drop(service);
+            let reading = ffi_linux::InterestSocket::Reading;
+            assert!(ffi_linux::wait_socket(&*stop, reading, Instant::now()).is_ok());
+            let _ = finish.try_send(());
         }
     }
 

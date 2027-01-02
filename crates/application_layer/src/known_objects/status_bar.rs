@@ -67,9 +67,12 @@ fn has_text(view: &ViewObject<'_>) -> bool {
         || view.object_name.is_some_and(|name| !name.trim().is_empty())
 }
 
+/// A part of the bar, in the order of its place. Of two in the same place, the one that came last goes first.
+type Part = (u32, bool, ObjectId);
+
 /// The bar's children with a text, in screen order, and how many there are, which may be more.
-fn parts_of(mirror: &Mirror, bar: &ViewObject<'_>) -> ([(u32, ObjectId); MAXIMUM_PARTS], usize) {
-    let mut parts = [(0, bar.id); MAXIMUM_PARTS];
+fn parts_of(mirror: &Mirror, bar: &ViewObject<'_>) -> ([Part; MAXIMUM_PARTS], usize) {
+    let mut parts = [(0, false, bar.id); MAXIMUM_PARTS];
     let (mut length, mut total) = (0, 0);
     for child in mirror
         .objects_of(bar.application_layer)
@@ -77,7 +80,12 @@ fn parts_of(mirror: &Mirror, bar: &ViewObject<'_>) -> ([(u32, ObjectId); MAXIMUM
         .filter(has_text)
     {
         total += 1;
-        let part = (child.index_in_parent.unwrap_or(u32::MAX), child.id);
+        let place = child.index_in_parent.unwrap_or(u32::MAX);
+        let part = (
+            place,
+            child.obsolete(option_flags::OBSOLETE_INDEX),
+            child.id,
+        );
         let place = parts[..length].partition_point(|earlier| *earlier < part);
         if place == MAXIMUM_PARTS {
             continue;
@@ -90,6 +98,19 @@ fn parts_of(mirror: &Mirror, bar: &ViewObject<'_>) -> ([(u32, ObjectId); MAXIMUM
     (parts, total)
 }
 
+// Tell whether the bar has several parts and nobody knows now which one goes first.
+fn has_lost_order(mirror: &Mirror, bar: &ViewObject<'_>) -> bool {
+    let parts = mirror
+        .objects_of(bar.application_layer)
+        .filter(|view| view.as_domain().parent_node == Some(bar.id) && is_shown(view))
+        .filter(has_text);
+    let mut lost = parts.map(|part| mirror.has_lost_order(part.id));
+    let first = lost.next();
+    first
+        .zip(lost.next())
+        .is_some_and(|(one, other)| one || other || lost.any(|is_lost| is_lost))
+}
+
 /// Tells whether what the bar says is not known now. Its own name is enough if it has one.
 #[must_use]
 pub fn is_in_doubt(mirror: &Mirror, bar: &ViewObject<'_>) -> bool {
@@ -98,11 +119,12 @@ pub fn is_in_doubt(mirror: &Mirror, bar: &ViewObject<'_>) -> bool {
         return false;
     }
     let (parts, total) = parts_of(mirror, bar);
-    let parts = parts.iter().take(total).map(|(_, id)| *id);
-    std::iter::once(bar.id)
+    let parts = parts.iter().take(total).map(|(.., id)| *id);
+    let has_old_name = std::iter::once(bar.id)
         .chain(parts)
         .filter_map(|id| mirror.accessible_object(id))
-        .any(|view| view.obsolete(option_flags::OBSOLETE_NAME))
+        .any(|view| view.obsolete(option_flags::OBSOLETE_NAME));
+    has_old_name || has_lost_order(mirror, bar)
 }
 
 /// Writes the bar, or that it cannot be read now: another question may be before it in the phrase.
@@ -144,7 +166,7 @@ pub fn write_bar(
     let names = parts
         .iter()
         .take(total)
-        .filter_map(|(_, id)| mirror.accessible_object(*id))
+        .filter_map(|(.., id)| mirror.accessible_object(*id))
         .filter_map(|view| view.as_domain().object_name);
     write_status_bar(destination, names, language)?;
     if total > MAXIMUM_PARTS {
@@ -155,12 +177,79 @@ pub fn write_bar(
 
 #[cfg(test)]
 mod test_suite {
-    use accessible_mirror::{LimitsMirror, interfaces::Interfaces};
-    use domain::StateSet;
+    use accessible_mirror::{Change, ChangeNotice, LimitsMirror, interfaces::Interfaces};
+    use domain::{ReferenceObject, StateSet};
 
     use super::*;
 
     const SENDER: &str = ":1.7";
+
+    // Put a visible object in its place among its siblings.
+    fn place(mirror: &mut Mirror, path: &str, index: i32, (role, name): (Role, &str)) {
+        let parent = if path == "/bar" { "/window" } else { "/bar" };
+        let mut object = mirror.edit(SENDER, path).unwrap();
+        object.index_card(name, "", 0, Some((SENDER, parent)));
+        object.role(role.number());
+        object.states(StateSet::from_bits(1 << State::VisibleInScreen as u8));
+        object.interfaces(Interfaces::default());
+        object.item_index(index);
+    }
+
+    // What the user hears of the bar.
+    fn said(mirror: &Mirror) -> String {
+        let bar = mirror.id_of(SENDER, "/bar").unwrap();
+        let bar = mirror.accessible_object(bar).unwrap();
+        let mut said = String::new();
+        write_known_bar(&mut said, mirror, &bar, SessionLanguage::English).unwrap();
+        said
+    }
+
+    // A bar with its parts in another order is not read until it is known again.
+    #[test]
+    fn the_parts_are_read_only_in_an_order_that_is_known() {
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
+        mirror.register_application(SENDER).unwrap();
+        let notify = |mirror: &mut Mirror, change| {
+            let object = ReferenceObject {
+                sender: SENDER,
+                path: "/bar",
+            };
+            mirror.apply(&ChangeNotice { object, change });
+        };
+        place(&mut mirror, "/bar", 0, (Role::BarOfState, ""));
+        place(&mut mirror, "/line", 0, (Role::Caption, "line"));
+        place(&mut mirror, "/five", 1, (Role::Caption, "five"));
+        let before = said(&mirror);
+        assert!(before.find("line") < before.find("five"), "{before}");
+        // a part that comes does not change the order of the others
+        let child = ReferenceObject {
+            sender: SENDER,
+            path: "/unseen",
+        };
+        notify(
+            &mut mirror,
+            Change::Children {
+                adds: Some(true),
+                child: Some(child),
+                index: 2,
+            },
+        );
+        assert_eq!(said(&mirror), before);
+        notify(
+            &mut mirror,
+            Change::Children {
+                adds: None,
+                child: None,
+                index: -1,
+            },
+        );
+        let unknown = CommandNotice::Unavailable.text(SessionLanguage::English);
+        assert_eq!(said(&mirror), unknown);
+        place(&mut mirror, "/five", 0, (Role::Caption, "five"));
+        place(&mut mirror, "/line", 1, (Role::Caption, "line"));
+        let after = said(&mirror);
+        assert!(after.find("five") < after.find("line"), "{after}");
+    }
 
     // A dialog hangs from the main window, and what it has is not of that window.
     #[test]

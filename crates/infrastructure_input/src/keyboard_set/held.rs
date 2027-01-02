@@ -125,16 +125,15 @@ impl HeldKeys {
         (!self.is_dropping).then_some(self.codes)
     }
 
-    /// Releases the keys that went up in a loss: they are not down, and no later event says so.
+    /// Releases the keys that went up in a loss. What came right after it knows better than the keyboard,
+    /// which only tells how it is now: a press says that the key was up, and a release that it was down.
     pub(super) fn release_absent(
         &mut self,
         is_down: impl Fn(u16) -> bool,
         later: &[EventInputRaw],
     ) -> Vec<KeyChange> {
-        let goes_up = |code: u16| later.iter().any(|event| is_release(*event, code));
-        let absent = self
-            .codes
-            .extract_if(.., |code| !is_down(*code) && !goes_up(*code));
+        let went_up = |code: u16| first_move(later, code).unwrap_or_else(|| !is_down(code));
+        let absent = self.codes.extract_if(.., |code| went_up(*code));
         absent.map(release_of).collect()
     }
 
@@ -162,6 +161,17 @@ pub(super) const fn is_press(event: EventInputRaw) -> bool {
 /// Whether an event is the release of a key.
 pub(super) const fn is_release(event: EventInputRaw, code: u16) -> bool {
     event.value_type == KEY && event.value == RELEASED && event.source_code == code
+}
+
+/// Whether the first move of a key is a press. Another loss may hide one, so nothing after it counts.
+pub(super) fn first_move(events: &[EventInputRaw], code: u16) -> Option<bool> {
+    let is_loss = |event: &&EventInputRaw| {
+        event.value_type == SYNCHRONIZATION && event.source_code == DROPPED
+    };
+    let known = events.iter().take_while(|event| !is_loss(event));
+    let mut moves = known.filter(|event| event.value_type == KEY && event.source_code == code);
+    let first = moves.find(|event| matches!(event.value, PRESSED | RELEASED));
+    first.map(|event| event.value == PRESSED)
 }
 
 /// The last keys and turns of a keyboard in their order, so that a chord stays a chord, and whether the
@@ -415,6 +425,29 @@ mod test_suite {
             changes,
             [change(46, true), change(46, false), change(29, false)]
         );
+    }
+
+    // Ctrl went up in the loss and down again after the letter, so the keyboard says that it is down. Its
+    // first move is a press, which tells that the letter was alone.
+    #[test]
+    fn a_press_after_a_loss_ends_the_one_of_before() {
+        let mut held = HeldKeys::new();
+        held.apply(event(KEY, 29, 1));
+        let later = [event(KEY, 46, 1), event(KEY, 46, 0), event(KEY, 29, 1)];
+        assert_eq!(
+            held.release_absent(|code| code == 29, &later),
+            [release_of(29)]
+        );
+        let changes = later.map(|event| held.apply(event));
+        let expected = [change(46, true), change(46, false), change(29, true)];
+        assert_eq!(changes, expected);
+        // a repetition says nothing, and neither does what comes after another loss
+        let unsure = [
+            event(KEY, 29, 2),
+            event(SYNCHRONIZATION, DROPPED, 0),
+            event(KEY, 29, 1),
+        ];
+        assert_eq!(held.release_absent(|_| true, &unsure), []);
     }
 
     // The fine steps of a wheel come with its whole ones, which the desktop needs alone.

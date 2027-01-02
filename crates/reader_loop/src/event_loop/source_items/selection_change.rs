@@ -6,7 +6,8 @@
 use crate::LoopError;
 use std::time::Instant;
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
+use accessible_mirror::Mirror;
 use domain::{ClassAnnouncement, Happening, ReferenceObject, TextFixed, say_if_cut};
 
 use super::super::ReaderLoop;
@@ -25,18 +26,88 @@ use choice::{Choice, ChoiceStep};
 const REFERENCE_BYTES: usize = 256;
 const NAME_BYTES: usize = 256;
 
-/// The last choice of a known owner, and the one of an owner that is asked what it is. That one may be
-/// nothing that the user wants to hear, so it does not take the place of the other until it answers.
+/// The choices that are followed at the same time.
+const MOST_CHOICES: usize = 5;
+
+/// The last choice of a known owner, and the ones of the owners that are asked what they are. Those may
+/// be nothing that the user wants to hear, so none takes the place of another until it answers.
 #[derive(Default)]
 pub(in super::super) struct SelectionChange {
-    choices: [Option<Choice>; 2],
+    choices: [Option<Choice>; MOST_CHOICES],
     /// The choices that came so far.
     arrived: u32,
 }
 
+/// An owner whose choice changed, whether it has to be asked what it is, and when it came.
+type Source<'a> = (ReferenceObject<'a>, SelectionScope, u32);
+
+// Where to put the choice of an owner that has to be asked: in the place of its own one, in a free place
+// or in the one of the oldest. The first place is of the owner that is already known.
+fn place_of_asked<T>(
+    places: &[Option<T>; MOST_CHOICES],
+    is_same: impl Fn(&T) -> bool,
+    order: impl Fn(&T) -> u32,
+) -> usize {
+    let asked = || places.iter().enumerate().skip(1);
+    let own = asked().find(|(_, place)| place.as_ref().is_some_and(&is_same));
+    own.or_else(|| asked().min_by_key(|(_, place)| place.as_ref().map(&order)))
+        .map_or(0, |(place, _)| place)
+}
+
+// The last choice of each owner that the focus may have to do with. The one of a known owner goes first.
+fn chosen_sources<'a>(
+    mirror: &Mirror,
+    focus: ReferenceObject<'_>,
+    owners: impl Iterator<Item = ReferenceObject<'a>>,
+    arrived: &mut u32,
+) -> [Option<Source<'a>>; MOST_CHOICES] {
+    let focus = (focus.sender, focus.path);
+    let ancestors = ancestors_of(mirror, focus);
+    let mut sources = [None; MOST_CHOICES];
+    for owner in owners {
+        let Some(scope) = selection_scope(mirror, focus, &ancestors, owner) else {
+            continue;
+        };
+        let place = if matches!(scope, SelectionScope::Asked(_)) {
+            let is_same = |(other, ..): &Source<'_>| *other == owner;
+            place_of_asked(&sources, is_same, |(_, _, order)| *order)
+        } else {
+            0
+        };
+        *arrived = arrived.wrapping_add(1);
+        sources[place] = Some((owner, scope, *arrived));
+    }
+    sources
+}
+
 impl SelectionChange {
+    // Ask for the choices that came, in the place of the ones that their owners had before.
+    fn follow(
+        &mut self,
+        service: &mut AppQueries,
+        focus: ReferenceObject<'_>,
+        mut sources: [Option<Source<'_>>; MOST_CHOICES],
+    ) {
+        for (from, _, _) in sources.iter().flatten() {
+            self.leave_choice_of(service, *from);
+        }
+        sources.sort_unstable_by_key(|source| source.map(|(_, _, order)| order));
+        for source in sources.into_iter().flatten() {
+            let place = if matches!(source.1, SelectionScope::Asked(_)) {
+                place_of_asked(&self.choices, |_| false, |choice| choice.order)
+            } else {
+                0
+            };
+            let slot = &mut self.choices[place];
+            if let Some(mut old) = slot.take() {
+                old.cancel(service);
+            }
+            *slot = Choice::start(service, focus, source);
+        }
+    }
+
     // Leave the choices that are older than this one.
-    fn supersede(&mut self, service: &mut Service, order: u32) {
+    fn supersede(&mut self, service: &mut AppQueries, order: u32) {
         for slot in &mut self.choices {
             if let Some(mut old) = slot.take_if(|choice| choice.order < order) {
                 old.cancel(service);
@@ -45,7 +116,7 @@ impl SelectionChange {
     }
 
     // Leave what this owner had chosen before, also if nobody knew yet what it was.
-    fn leave_choice_of(&mut self, service: &mut Service, owner: ReferenceObject<'_>) {
+    fn leave_choice_of(&mut self, service: &mut AppQueries, owner: ReferenceObject<'_>) {
         for slot in &mut self.choices {
             if let Some(mut old) = slot.take_if(|choice| choice.owner.as_reference() == owner) {
                 old.cancel(service);
@@ -68,46 +139,22 @@ impl ReaderLoop {
             return;
         }
         let service = self.desk.live.service();
-        let mirror = service.mirror();
-        let focus = (self.desk.bus.as_str(), self.desk.path.as_str());
-        let ancestors = ancestors_of(mirror, focus);
-        let mut sources = [None, None];
-        let mut arrived = self.announcement.selection_change.arrived;
-        for (event, _) in self.events.told() {
-            if event.what != Happening::ChosenItems {
-                continue;
-            }
-            let from = event.source;
-            if let Some(scope) = selection_scope(mirror, focus, &ancestors, from) {
-                if matches!(scope, SelectionScope::Local) {
-                    // the title that waits for the voice is of the choice before
-                    self.announcement
-                        .unsaid
-                        .leave_if(|scope| matches!(scope, Scope::Choice(_)));
-                }
-                let place = usize::from(matches!(scope, SelectionScope::Asked(_)));
-                arrived = arrived.wrapping_add(1);
-                sources[place] = Some((from, scope, arrived));
-            }
-        }
+        let focus = ReferenceObject {
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
+        };
+        let chosen = self.events.told();
+        let chosen = chosen.filter(|(event, _)| event.what == Happening::ChosenItems);
+        let owners = chosen.map(|(event, _)| event.source);
         let selection = &mut self.announcement.selection_change;
-        selection.arrived = arrived;
-        for (from, _, _) in sources.iter().flatten() {
-            selection.leave_choice_of(service, *from);
+        let sources = chosen_sources(service.mirror(), focus, owners, &mut selection.arrived);
+        if sources[0].is_some() {
+            // the title that waits for the voice is of the choice before
+            self.announcement
+                .unsaid
+                .leave_if(|scope| matches!(scope, Scope::Choice(_)));
         }
-        for (slot, source) in selection.choices.iter_mut().zip(sources) {
-            let Some(source) = source else {
-                continue;
-            };
-            if let Some(mut old) = slot.take() {
-                old.cancel(service);
-            }
-            let focus = ReferenceObject {
-                sender: focus.0,
-                path: focus.1,
-            };
-            *slot = Choice::start(service, focus, source);
-        }
+        selection.follow(service, focus, sources);
     }
 
     /// Goes from the chosen child to its name and says it, unless focus is already on it.
@@ -221,5 +268,28 @@ impl ReaderLoop {
                 choice.cancel(self.desk.live.service());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::*;
+
+    // The suggestions of a browser may turn out to be nothing, so its tabs are asked too.
+    #[test]
+    fn an_unknown_owner_does_not_take_the_place_of_another() {
+        let mut places: [Option<(&str, u32)>; MOST_CHOICES] = [None; MOST_CHOICES];
+        let mut put = |owner, order| {
+            let is_same = |(other, _): &(&str, u32)| *other == owner;
+            let place = place_of_asked(&places, is_same, |(_, order)| *order);
+            places[place] = Some((owner, order));
+            place
+        };
+        assert_eq!(put("tabs", 1), 1);
+        assert_eq!(put("suggestions", 2), 2);
+        assert_eq!(put("tabs", 3), 1);
+        assert_eq!((put("three", 4), put("four", 5)), (3, 4));
+        // without a free place the oldest leaves its own
+        assert_eq!(put("five", 6), 2);
     }
 }

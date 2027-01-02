@@ -105,8 +105,8 @@ BUILD
   binary_generic="$package_scratch/blindtext-generico"
 fi
 
-[ -x "$binary" ] || { echo "error: the program $binary is missing" >&2; exit 2; }
-[ -x "$binary_generic" ] || { echo "error: the program $binary_generic is missing" >&2; exit 2; }
+[ -f "$binary" ] && [ -x "$binary" ] || { echo "error: the program $binary is missing" >&2; exit 2; }
+[ -f "$binary_generic" ] && [ -x "$binary_generic" ] || { echo "error: the program $binary_generic is missing" >&2; exit 2; }
 
 # Everything is prepared apart, so a failure leaves the package that was there.
 mkdir -p "$output_result" || exit 1

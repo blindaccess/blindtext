@@ -1,20 +1,17 @@
 //! Names a list row after the labels it shows when the application leaves it unnamed.
 
 use application_layer::queries::{AskedRowLabels, RowLabelQueries};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use crate::applications::AppQueries;
 use crate::applications::RequestRowLabels;
-use crate::applications::Service;
 use domain::{AccessibleObject, ReferenceObject, Role, say_if_cut};
 use messages::language::SessionLanguage;
 use messages::screen_reader::name_cut;
 
+use super::patience::Patience;
 use super::table_row::{RowCell, TableRowName};
 use super::{TextContent, without_text};
-
-/// Time that each answer gives for the next one, and the longest of a whole row.
-const PATIENCE: Duration = Duration::from_millis(150);
-const LONGEST_NAME: Duration = Duration::from_millis(800);
 
 pub(super) struct RowName {
     request: RequestRowLabels,
@@ -25,8 +22,7 @@ pub(super) struct RowName {
     /// The text is the one of a cell and the others beside it.
     is_of_table: bool,
     pending: bool,
-    deadline: Instant,
-    limit: Instant,
+    patience: Patience,
 }
 
 impl RowName {
@@ -37,18 +33,17 @@ impl RowName {
             text: TextContent::new(),
             is_of_table: false,
             pending: false,
-            deadline: Instant::now(),
-            limit: Instant::now(),
+            patience: Patience::start(Instant::now()),
         }
     }
 
     // When to stop waiting for the name, if it is on its way.
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.pending.then_some(self.deadline)
+        self.pending.then(|| self.patience.deadline())
     }
 
     // Ask for the row content without waiting for it.
-    pub(super) fn launch(&mut self, service: &mut Service, row: ReferenceObject<'_>) {
+    pub(super) fn launch(&mut self, service: &mut AppQueries, row: ReferenceObject<'_>) {
         self.cancel(service);
         self.clear();
         self.pending = service
@@ -58,7 +53,7 @@ impl RowName {
     }
 
     // Ask for the cells beside the one that has the focus.
-    pub(super) fn launch_cell(&mut self, service: &mut Service, place: &RowCell) {
+    pub(super) fn launch_cell(&mut self, service: &mut AppQueries, place: &RowCell) {
         self.cancel(service);
         self.clear();
         self.is_of_table = true;
@@ -78,7 +73,7 @@ impl RowName {
     }
 
     // Leave out what may be private by now, right before it is said, and tell if something is missing.
-    pub(super) fn leave_private(&mut self, service: &Service, language: SessionLanguage) {
+    pub(super) fn leave_private(&mut self, service: &AppQueries, language: SessionLanguage) {
         if self.text.is_empty() {
             return;
         }
@@ -94,12 +89,11 @@ impl RowName {
     }
 
     fn give_time(&mut self) {
-        let now = Instant::now();
-        (self.deadline, self.limit) = (now + PATIENCE, now + LONGEST_NAME);
+        self.patience = Patience::start(Instant::now());
     }
 
     // Add each label to the name as it arrives.
-    pub(super) fn move_ahead(&mut self, service: &mut Service) {
+    pub(super) fn move_ahead(&mut self, service: &mut AppQueries) {
         if !self.pending {
             return;
         }
@@ -115,12 +109,13 @@ impl RowName {
         };
         self.pending = !is_whole;
         if self.answers() != answers {
-            self.deadline = self.limit.min(Instant::now() + PATIENCE);
+            self.patience.renew(Instant::now());
         }
     }
 
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         if self.pending {
+            self.table_row.take_unfinished(service, &mut self.text);
             self.note_unfinished();
             service.cancel_row_labels(&mut self.request);
             self.table_row.cancel(service);

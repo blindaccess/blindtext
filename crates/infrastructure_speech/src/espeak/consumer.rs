@@ -22,6 +22,9 @@ pub(super) struct ConsumerWakeable {
     thread: OnceLock<Thread>,
     #[cfg(test)]
     wakes: std::sync::atomic::AtomicUsize,
+    /// The last thread that was woken.
+    #[cfg(test)]
+    woken: std::sync::Mutex<Option<std::thread::ThreadId>>,
 }
 
 impl ConsumerWakeable {
@@ -37,6 +40,11 @@ impl ConsumerWakeable {
             #[cfg(test)]
             self.wakes
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
+            #[cfg(test)]
+            self.woken
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .replace(threadlet.id());
             threadlet.unpark();
         }
     }
@@ -105,16 +113,29 @@ mod test_suite {
         let registration = std::sync::Arc::new(ConsumerWakeable::default());
         let (tell, told) = std::sync::mpsc::channel();
         let consumer = std::sync::Arc::clone(&registration);
+        let is_sent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal = std::sync::Arc::clone(&is_sent);
         let sleeper = thread::spawn(move || {
             consumer.register_entry(thread::current()).unwrap();
-            tell.send(()).unwrap();
-            let start = std::time::Instant::now();
-            thread::park_timeout(LIMIT);
-            start.elapsed() < LIMIT
+            tell.send(thread::current().id()).unwrap();
+            let limit = std::time::Instant::now() + LIMIT;
+            // a sleep may end by itself, and then the signal has not been sent
+            loop {
+                let left = limit.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return false;
+                }
+                thread::park_timeout(left);
+                if signal.load(Ordering::Acquire) {
+                    return std::time::Instant::now() < limit;
+                }
+            }
         });
-        told.recv_timeout(LIMIT).unwrap();
+        let registered = told.recv_timeout(LIMIT).unwrap();
+        is_sent.store(true, Ordering::Release);
         registration.wake();
         assert!(sleeper.join().unwrap(), "nobody woke the consumer");
+        assert_eq!(*registration.woken.lock().unwrap(), Some(registered));
     }
 
     #[test]

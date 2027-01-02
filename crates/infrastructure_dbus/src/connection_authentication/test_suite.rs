@@ -204,16 +204,12 @@ fn silent_server_does_not_extend_deadline() -> Result<(), Box<dyn Error>> {
     let mut receiver = Reception::new(&mut storage);
 
     let started = Instant::now();
+    let deadline = started + Duration::from_millis(50);
 
-    let outcome = authenticate_connection(
-        &mut connection,
-        1000,
-        false,
-        &mut receiver,
-        started + Duration::from_millis(10),
-    );
+    let outcome = authenticate_connection(&mut connection, 1000, false, &mut receiver, deadline);
 
-    // room for a busy machine, and far from a wait of a second
+    // the server had all its time, with room for a busy machine and far from a wait of a second
+    assert!(Instant::now() >= deadline);
     assert!(started.elapsed() < Duration::from_millis(500));
 
     assert!(matches!(

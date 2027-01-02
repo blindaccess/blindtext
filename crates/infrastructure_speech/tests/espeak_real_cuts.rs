@@ -46,14 +46,19 @@ fn cutting_hundreds_of_long_lines_does_not_silence_the_voice() {
     }
 }
 
-// Read until something sounds, and tell which order the samples are of.
+// Read until something sounds, and tell which order the samples are of. Every block since the cut is of
+// that order, also the silent ones, and none goes before its beginning.
 fn wait_for_sound(engine: &mut EngineReader, line: usize) -> u64 {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut samples = [0.0_f32; 512];
     let mut order = None;
     loop {
-        let length = engine.synthesize(&mut samples).unwrap().samples;
+        let length = engine.synthesize_per_order(&mut samples).unwrap().samples;
         order = take_start_order(engine).or(order);
+        if length > 0 {
+            let id = order.expect("samples without their beginning");
+            assert_eq!(id, line as u64, "samples of a line that was cut");
+        }
         if samples[..length].iter().any(|sample| *sample != 0.0) {
             return order.expect("a sound without its beginning");
         }

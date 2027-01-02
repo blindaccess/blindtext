@@ -3,8 +3,8 @@
 //! Some providers announce from an object that no other event mentions, like the workspace notice
 //! of niri. The reader asks for its role first, so that a password field stays silent.
 
+use crate::applications::AppQueries;
 use crate::applications::BatchFocus;
-use crate::applications::Service;
 use accessible_mirror::{Mirror, option_flags};
 use domain::{ClassAnnouncement, ReferenceObject, Role, object_current};
 
@@ -40,7 +40,7 @@ impl UnknownSources {
     // polite one. Tells whether nothing was lost.
     pub(super) fn hold(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         (told, class_kind): (ToldText, ClassAnnouncement),
     ) -> bool {
         let urgent = ClassAnnouncement::AnnouncementAssertive;
@@ -63,7 +63,7 @@ impl UnknownSources {
     // Return the next announcement whose object proved to be public.
     pub(super) fn next_ready(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
     ) -> Option<(ToldText, ClassAnnouncement)> {
         self.slots
             .iter_mut()
@@ -72,7 +72,7 @@ impl UnknownSources {
     }
 
     // Forget what waits for a connection that is gone.
-    pub(super) fn discard(&mut self, service: &mut Service) {
+    pub(super) fn discard(&mut self, service: &mut AppQueries) {
         for slot in &mut self.slots {
             slot.waiting = None;
             if let Some(batch) = slot.batch.as_mut() {
@@ -84,7 +84,7 @@ impl UnknownSources {
 
 impl Slot {
     // Advance the request without waiting for the provider.
-    fn advance(&mut self, service: &mut Service) -> Option<(ToldText, ClassAnnouncement)> {
+    fn advance(&mut self, service: &mut AppQueries) -> Option<(ToldText, ClassAnnouncement)> {
         if let Some(batch) = self.batch.as_mut()
             && matches!(
                 service.advance_batch_focus(batch),

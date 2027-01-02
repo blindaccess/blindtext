@@ -4,11 +4,13 @@
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 LIBRARY = Path(__file__).resolve().parent / "lib" / "output_result.sh"
 PROGRAM = """
@@ -47,6 +49,12 @@ class SummaryTests(unittest.TestCase):
 
 
 class ContractOutput(unittest.TestCase):
+    # The steps leave their records in a folder that goes away with the test.
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.environment = os.environ | {"TMPDIR": temporary.name}
+
     def execute(
         self, codes: list[int], value_format: str = "--json", **environment: str
     ) -> subprocess.CompletedProcess[str]:
@@ -55,7 +63,7 @@ class ContractOutput(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=10,
-            env=os.environ | environment,
+            env=self.environment | environment,
             check=False,
         )
 
@@ -116,12 +124,69 @@ class ContractOutput(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=10,
+            env=self.environment,
             check=False,
         )
         data = json.loads(procedure.stdout)
         self.assertEqual(procedure.returncode, 2)
         self.assertEqual((data["pasaron"], data["salteadas"]), (0, 1))
         self.assertEqual(data["pasos"][0]["estado"], "salteada")
+
+
+class ScriptsWithSteps(unittest.TestCase):
+    # Prepare a folder of substitutes, which go before the programs of the system.
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+        self.root = LIBRARY.parents[2]
+        self.environment = os.environ | {
+            "PATH": f"{self.folder}:{os.environ['PATH']}",
+            "TMPDIR": temporary.name,
+        }
+
+    def program(self, name: str, body: str) -> None:
+        path = self.folder / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    def report(self, script: Path) -> tuple[int, dict[str, Any]]:
+        result = subprocess.run(
+            ["bash", str(script), "--json"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=self.environment,
+            check=False,
+        )
+        return result.returncode, json.loads(result.stdout)
+
+    # A list of processes that could not be read is not an empty one.
+    def test_a_failed_search_of_processes_is_a_failure(self) -> None:
+        copy = self.folder / "tree/scripts"
+        (copy / "lib").mkdir(parents=True)
+        shutil.copy(self.root / "scripts/clean_up.sh", copy)
+        shutil.copy(LIBRARY, copy / "lib")
+        self.program("cargo", "exit 0")
+        for status in (1, 0):
+            self.program("ps", f"exit {status}")
+            code, data = self.report(copy / "clean_up.sh")
+            with self.subTest(status=status):
+                self.assertEqual((code, data["fallidas"]), (status, status))
+
+    # The sources could not be noted: the report says so, and nothing else runs.
+    def test_sources_that_cannot_be_noted_are_told(self) -> None:
+        self.program("uname", "echo Linux")
+        self.program("cargo", f": >'{self.folder}/ran'")
+        evidence = self.folder / "evidence.json"
+        self.environment["BLINDTEXT_EMITIR_EVIDENCIA_LINUX"] = str(evidence)
+        for status, result in ((1, "fallo"), (2, "salteada")):
+            self.program("python3", f"exit {status}")
+            with self.subTest(status=status):
+                code, data = self.report(self.root / "scripts/verify_project.sh")
+                self.assertEqual((code, data["resultado"]), (status, result))
+                self.assertEqual(data["pasos"][0]["estado"], result)
+                self.assertFalse(evidence.exists() or (self.folder / "ran").exists())
 
 
 if __name__ == "__main__":

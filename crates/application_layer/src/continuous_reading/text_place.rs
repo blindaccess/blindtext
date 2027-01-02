@@ -18,6 +18,8 @@ pub struct TextPlace {
     asked_again: bool,
     /// The end of the last sentence that was said by parts, to go back inside it.
     sentence_end: Option<i32>,
+    /// The last sentence came without a separator, so its next character tells whether there is one.
+    is_edge_unknown: bool,
 }
 
 /// What to ask the application.
@@ -61,6 +63,7 @@ pub struct Piece<'a> {
     /// Where the next text starts once this one is said whole.
     following: i32,
     is_cut: bool,
+    is_edge_unknown: bool,
 }
 
 /// What came of a text.
@@ -78,11 +81,9 @@ impl Piece<'_> {
     }
 }
 
-// Skip the separator that a sentence left out. A line may have none, so its next character is asked.
-fn place_after(end: i32, text: &str, granularity: TextGranularity) -> i32 {
-    let has_separator = text.ends_with(char::is_whitespace);
-    let skips = !has_separator && granularity != TextGranularity::Line;
-    end.saturating_add(i32::from(skips))
+// Tell whether a sentence may have left its separator out. Some languages have none between sentences.
+fn lacks_separator(text: &str, granularity: TextGranularity) -> bool {
+    !text.ends_with(char::is_whitespace) && granularity != TextGranularity::Line
 }
 
 impl TextPlace {
@@ -94,12 +95,16 @@ impl TextPlace {
             asked_rest: None,
             asked_again: false,
             sentence_end: None,
+            is_edge_unknown: false,
         }
     }
 
     /// The unit of the next text.
     #[must_use]
     pub const fn unit(&self) -> TextGranularity {
+        if self.is_edge_unknown {
+            return TextGranularity::Character;
+        }
         self.unit
     }
 
@@ -123,33 +128,51 @@ impl TextPlace {
         self.asked_again = false;
         let place = self.next.unwrap_or(received.asked);
         self.next = Some(place);
+        if received.unit == TextGranularity::Character && self.is_edge_unknown {
+            return Received::Nothing(self.cross_edge(received, place));
+        }
         let end = self.rest.unwrap_or(received.end);
         let line = received.text.trim_end_matches(['\n', '\r']);
         if received.unit == TextGranularity::Character || line.is_empty() || received.end <= place {
             return Received::Nothing(self.after_empty(received.unit, place, received.end));
         }
         let is_cut = received.is_trimmed || received.end < end;
-        let following = place_after(end, received.text, received.unit);
         Received::Piece(Piece {
             text: if is_cut { whole_words(line) } else { line },
             start: received.start,
             end,
-            following: following.max(place.saturating_add(1)),
+            following: end.max(place.saturating_add(1)),
             is_cut,
+            is_edge_unknown: lacks_separator(received.text, received.unit),
         })
     }
 
     /// Goes on after a piece, or inside it if only these places of it were written.
     pub fn go_on(&mut self, piece: &Piece<'_>, inside: Option<i32>) {
-        match inside {
-            Some(places) => self.advance(piece.start.saturating_add(places), Some(piece.end)),
-            None => self.advance(piece.following, None),
+        if let Some(places) = inside {
+            self.advance(piece.start.saturating_add(places), Some(piece.end));
+        } else {
+            self.advance(piece.following, None);
+            self.is_edge_unknown = piece.is_edge_unknown;
         }
+    }
+
+    // The character after a sentence came: only a separator is skipped.
+    fn cross_edge(&mut self, received: &ReceivedText<'_>, place: i32) -> NextStep {
+        self.is_edge_unknown = false;
+        if received.text.is_empty() || received.end <= place {
+            return self.after_empty(received.unit, place, received.end);
+        }
+        if received.text.chars().all(char::is_whitespace) {
+            self.next = Some(received.end);
+        }
+        NextStep::Ask(self.unit)
     }
 
     // Go on inside a long sentence, or after the end of one that was said whole.
     fn advance(&mut self, next: i32, end: Option<i32>) {
         self.next = Some(next);
+        self.is_edge_unknown = false;
         self.rest = end;
         self.sentence_end = end.or(self.sentence_end);
     }
@@ -189,6 +212,11 @@ impl TextPlace {
         cursor: Option<i32>,
         has_answered: bool,
     ) -> NextStep {
+        if std::mem::take(&mut self.is_edge_unknown) {
+            // most sentences leave out a separator, and the next one is asked after it
+            self.next = self.next.map(|place| place.saturating_add(1));
+            return NextStep::Ask(self.unit);
+        }
         if self.rest.is_some() {
             // The rest of a sentence is asked once more, and is never skipped in silence.
             return if std::mem::replace(&mut self.asked_again, true) {
@@ -225,6 +253,7 @@ impl TextPlace {
     // Start at the beginning of the text of another object.
     pub(super) const fn enter_object(&mut self) {
         self.next = Some(0);
+        self.is_edge_unknown = false;
     }
 
     // Say again the last text, which started here and has not sounded.
@@ -235,6 +264,7 @@ impl TextPlace {
     // Go back to a place, which may be inside the last long sentence.
     pub(super) fn return_to(&mut self, start: i32, is_piece: bool) {
         self.next = Some(start);
+        self.is_edge_unknown = false;
         self.rest = self.sentence_end.filter(|_| is_piece);
     }
 

@@ -10,6 +10,7 @@ use accessible_mirror::{
 };
 use domain::{ObjectId, ReferenceObject, Role, object_current};
 
+use super::embedded::DocumentLinks;
 use super::targets;
 use super::{RequestWindowReview, ReviewScope, WindowReviewSource};
 use crate::review_content::{reuse_completed_sources, reviewable_document_text};
@@ -128,6 +129,12 @@ impl ServiceMirror {
         if Instant::now() < request.deadline {
             return StateReview::InProgress;
         }
+        // the objects inside the text that nobody reached are missing from it
+        let mirror = self.mirror();
+        request.partial |= match &request.links {
+            Some(links) => links.has_waiting(),
+            None => DocumentLinks::new(mirror, &request.sources, true).has_waiting(),
+        };
         self.finish_expanded_review(request)
     }
 

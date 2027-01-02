@@ -214,6 +214,25 @@ mod test_suite {
             Normal,
         );
         assert_eq!(messages_of(&object_graph), Vec::<String>::new());
+        // the other table is the one that tells it
+        let whole = crate::report::verify_graph(&object_graph);
+        let [
+            Violation::LayerNoAllowed {
+                origin_state,
+                destination,
+                provenance,
+                ..
+            },
+        ] = whole.as_slice()
+        else {
+            panic!("only the layer table tells it: {whole:?}");
+        };
+        assert_eq!(
+            (origin_state.as_str(), destination.as_str()),
+            ("application_layer", "ffi_linux")
+        );
+        let expected = crate::violations::Provenance::Manifest(Normal);
+        assert_eq!(*provenance, expected);
     }
 
     #[test]

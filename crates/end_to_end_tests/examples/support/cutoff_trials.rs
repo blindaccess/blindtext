@@ -67,10 +67,17 @@ impl Drop for Ending<'_> {
     }
 }
 
-/// Types, and then lets the readers that look at this mark end, however the typing did.
-pub(crate) fn while_active<T>(active: &AtomicBool, typing: impl FnOnce() -> T) -> T {
-    let _ending = Ending(active);
-    typing()
+/// Gives a typing that lets the readers that look at this mark end, however it did. They also end if
+/// nobody can run it, as when there is no room for its thread.
+pub(crate) fn while_active<T>(
+    active: &AtomicBool,
+    typing: impl FnOnce() -> T,
+) -> impl FnOnce() -> T {
+    let ending = Ending(active);
+    move || {
+        let _ending = ending;
+        typing()
+    }
 }
 
 /// Something else keeps cutting if the silence takes longer than this.
@@ -85,6 +92,7 @@ fn in_time(sent: Instant, cuts: (Instant, Instant), answer: Duration) -> Option<
 /// Presses once, and gives when it did and when each clock got its cut. There is nothing if one of
 /// them did not get it in time, or if another key goes on cutting. It only ends in silence, so the
 /// next press gets nothing of this one.
+#[allow(dead_code, reason = "the tests use a time of their own")]
 pub(crate) fn trial<E>(
     clocks: [&Clock; 2],
     waits: &Waits,
@@ -125,14 +133,12 @@ pub(crate) fn trial_with<E>(
 /// Presses until one gets no answer in time, and gives the ones that did. The late cut of that one
 /// would pass for the cut of the next, so the series cannot go on.
 pub(crate) fn series<E>(
-    clocks: [&Clock; 2],
-    waits: &Waits,
     presses: usize,
-    mut press: impl FnMut() -> Result<(), E>,
+    mut trial: impl FnMut() -> Result<Option<[Instant; 3]>, E>,
 ) -> Result<Vec<[Instant; 3]>, E> {
     let mut answered = Vec::new();
     for _ in 0..presses {
-        match trial(clocks, waits, &mut press)? {
+        match trial()? {
             Some(marks) => answered.push(marks),
             None => break,
         }

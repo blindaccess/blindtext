@@ -187,6 +187,7 @@ esac
         )
 
     # A request that comes before the number of a new process is known still ends it.
+    @unittest.skipUnless(sys.platform == "linux", "the search by session is of Linux")
     def test_a_stop_request_during_a_start_leaves_nobody(self) -> None:
         gap, go = self.directory / "gap", self.directory / "go"
         hold = f": >'{gap}'; until [ -e '{go}' ]; do sleep 0.02; done\n"
@@ -208,7 +209,8 @@ esac
                 left = subprocess.run(
                     ["pgrep", "-s", str(launcher.pid)], check=False, capture_output=True, text=True
                 )
-                self.assertEqual(left.stdout, "")
+                # 1 is a search that found nobody, and any other failure says nothing
+                self.assertEqual((left.returncode, left.stdout), (1, ""), left.stderr)
 
     # A reader that does not end does not hold the session of the user.
     def test_a_reader_that_ignores_the_request_is_ended(self) -> None:
@@ -224,8 +226,10 @@ esac
             "greeter", f"for _ in $(seq 100); do\n[ -e '{ready}' ] && exit 7; sleep 0.05; done\n"
         )
         start = time.monotonic()
-        result = subprocess.run(["sh", str(self.launcher), str(greeter)], timeout=20, check=False)
-        self.assertEqual(result.returncode, 7)
+        # a launcher that hangs takes its reader with it
+        command = ["sh", str(self.launcher), str(greeter)]
+        with self.launched(command, self.directory / "nobody") as launcher:
+            self.assertEqual(launcher.wait(timeout=20), 7)
         self.assertLess(time.monotonic() - start, 5)
         reader_pid = (self.directory / "pid").read_text().strip()
         self.assertNotEqual(
@@ -234,6 +238,22 @@ esac
             ).returncode,
             0,
         )
+
+    # A greeter that does not listen does not stay on the screen without its launcher.
+    def test_a_greeter_that_ignores_the_request_is_ended(self) -> None:
+        ready = self.directory / "pid"
+        greeter = self.write_program(
+            "greeter", f"trap '' TERM\n: >'{ready}'\nwhile :; do sleep 0.05; done\n"
+        )
+        command = ["sh", str(self.launcher), str(greeter)]
+        with self.launched(command, self.directory / "nobody") as launcher:
+            self.wait_until(lambda: ready.exists() and self.record.exists())
+            launcher.send_signal(signal.SIGTERM)
+            self.assertEqual(launcher.wait(timeout=15), 0)
+            left = ["pgrep", "-g", str(launcher.pid)]
+            self.wait_until(
+                lambda: subprocess.run(left, check=False, stdout=subprocess.DEVNULL).returncode == 1
+            )
 
     # Without a greeter there is nothing to run.
     def test_missing_greeter_is_rejected(self) -> None:

@@ -5,10 +5,9 @@ use domain::ObjectId;
 use crate::marks::Key;
 
 pub(super) const CAPACITY: usize = 8;
-const MAXIMUM_DELAY_NS: u64 = 120_000_000;
 const MAXIMUM_LEAD_NS: u64 = 20_000_000;
 /// A terminal in an old computer takes longer to write what is typed.
-const LONGEST_SPACE_NS: u64 = 1_000_000_000;
+const LONGEST_DELAY_NS: u64 = 1_000_000_000;
 
 #[derive(Clone, Copy, Debug)]
 struct TerminalKey {
@@ -54,8 +53,7 @@ impl TerminalKeys {
         if text != " " {
             return None;
         }
-        self.take_first(' ', timestamp, LONGEST_SPACE_NS)
-            .map(|key| key.cause)
+        self.take_first(' ', timestamp).map(|key| key.cause)
     }
 
     /// Consumes a single temporal match.
@@ -64,15 +62,14 @@ impl TerminalKeys {
         let (Some(character), None) = (characters.next(), characters.next()) else {
             return false;
         };
-        self.take_first(character, timestamp, MAXIMUM_DELAY_NS)
-            .is_some()
+        self.take_first(character, timestamp).is_some()
     }
 
     // Takes the key that came first among the ones that may have written this character.
-    fn take_first(&mut self, character: char, timestamp: u64, longest: u64) -> Option<TerminalKey> {
+    fn take_first(&mut self, character: char, timestamp: u64) -> Option<TerminalKey> {
         self.recent
             .iter_mut()
-            .filter(|key| key.is_some_and(|key| key.fits(character, timestamp, longest)))
+            .filter(|key| key.is_some_and(|key| key.fits(character, timestamp)))
             .min_by_key(|key| key.map(|key| key.arrival))?
             .take()
     }
@@ -80,9 +77,9 @@ impl TerminalKeys {
 
 impl TerminalKey {
     // Tolerates the accessibility bus arriving before the keyboard monitor.
-    fn fits(self, character: char, timestamp: u64, longest: u64) -> bool {
+    fn fits(self, character: char, timestamp: u64) -> bool {
         self.character == character
-            && timestamp.saturating_sub(self.arrival) <= longest
+            && timestamp.saturating_sub(self.arrival) <= LONGEST_DELAY_NS
             && self.arrival.saturating_sub(timestamp) <= MAXIMUM_LEAD_NS
     }
 }
@@ -137,9 +134,24 @@ mod tests {
         let focus = ObjectId::new(1).unwrap();
         keys.record(focus, Some('m'), key(1, 200_000_000));
         assert!(!keys.consume_echo("m\n", 201_000_000));
-        assert!(!keys.consume_echo("m", 400_000_000));
+        assert!(!keys.consume_echo("m", 1_300_000_000));
         assert!(keys.consume_echo("m", 195_000_000));
         assert!(!keys.consume_echo("m", 201_000_000));
+    }
+
+    // A slow terminal takes more than a moment to write a letter, and a command leaves the ones before.
+    #[test]
+    fn a_late_letter_is_still_of_its_key() {
+        let focus = ObjectId::new(1).unwrap();
+        for (is_command, expected) in [(false, true), (true, false)] {
+            let mut keys = TerminalKeys::default();
+            keys.record(focus, Some('m'), key(1, 200_000_000));
+            if is_command {
+                keys.record(focus, None, key(2, 210_000_000));
+            }
+            assert_eq!(keys.consume_echo("m", 350_000_000), expected);
+            assert!(!keys.consume_echo("m", 360_000_000));
+        }
     }
 
     #[test]

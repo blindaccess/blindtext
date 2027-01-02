@@ -25,11 +25,23 @@ struct Document {
     interfaces: Vec<Interface>,
     /// Names of the elements still open.
     open_elements: Vec<String>,
+    /// Whether the element that has all the others has come.
+    has_root: bool,
     /// Comment that describes the element that comes next.
     pending: Option<String>,
 }
 
 impl Document {
+    /// Refuses a text that no element holds.
+    fn check_text(&self, text: &str) -> Result<(), ErrorReader> {
+        let is_outside = self.open_elements.is_empty() && !text.trim().is_empty();
+        if is_outside {
+            Err(ErrorReader::TextOutside)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Reads the mark at the start of the text and returns what follows it.
     fn read_mark<'a>(&mut self, text: &'a str) -> Result<&'a str, ErrorReader> {
         if let Some(rest) = text.strip_prefix("<!--") {
@@ -65,6 +77,9 @@ impl Document {
     /// Adds an element with the description that preceded it.
     fn open_element<'a>(&mut self, text: &'a str) -> Result<&'a str, ErrorReader> {
         let (label, following) = read_label(text)?;
+        if self.open_elements.is_empty() && std::mem::replace(&mut self.has_root, true) {
+            return Err(ErrorReader::ElementOutsideOfPlace(label.object_name));
+        }
         let details = self.pending.take();
         apply(&label, &self.open_elements, &mut self.interfaces)?;
         let parent = self.open_elements.last().map(String::as_str);
@@ -84,10 +99,13 @@ pub fn read_interfaces(xml: &str) -> Result<Vec<Interface>, ErrorReader> {
     let mut document = Document::default();
     let mut remainder = xml;
     while let Some(position) = remainder.find('<') {
+        document.check_text(&remainder[..position])?;
         remainder = document.read_mark(&remainder[position..])?;
     }
+    document.check_text(remainder)?;
     match document.open_elements.pop() {
         Some(name) => Err(ErrorReader::WithoutClose(name)),
+        None if !document.has_root => Err(ErrorReader::WithoutRoot),
         None => Ok(document.interfaces),
     }
 }

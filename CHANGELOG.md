@@ -1,5 +1,27 @@
 # Cambios
 
+## 1.08.28
+
+- Si Daniela pasa al procesador y el aviso no se puede escribir en el registro, el lector sigue hablando en vez de cerrarse.
+- Si una selección no se pudo leer, se vuelve a preguntar y, si no hay caso, se avisa. También con el foco en un botón
+  dentro de la página.
+- El nombre que viene de una etiqueta y el mensaje de error de un campo avisan cuando hay más texto, y no cortan un número
+  por la mitad. La etiqueta se espera más en un equipo lento.
+- Si el valor de un control cambia mientras la frase espera a la voz, se dice solo el nuevo.
+- Que un diálogo bloquee el resto de la ventana se oye aunque todavía no se haya dicho el nombre del control.
+- Firefox dice la pestaña nueva aunque a la vez cambien las sugerencias de la barra de direcciones.
+- En una página, dos mensajes iguales de un chat se dicen los dos, y una palabra borrada se avisa si la página lo pide.
+- Al entrar en una lista muy adentro de otras se dice solo esa, y no la salida y la entrada de todas.
+- La lectura de corrido no se saltea una última oración de un solo carácter.
+- El eco de palabra funciona si la palabra termina en un emoji, y el de letras no pierde la segunda si se escribe rápido.
+- Cortar una frase y borrar una letra enseguida dice «Cortado» y después la letra, aunque la aplicación tarde.
+- Con el eco apagado, una terminal lenta ya no repite las letras.
+- Cada ventana minimizada se anuncia al volver, aunque haya varias.
+- El final de una barra de progreso y las notificaciones del escritorio no se pierden si la aplicación tarda en contestar.
+- La barra de estado no lee sus partes en un orden viejo.
+- En inglés, el error de `--echo` nombra los mismos valores que la ayuda; en español, la ayuda ya no mezcla inglés.
+- Los instaladores y desinstaladores tratan mejor lo que encuentran a medias o cambiado por otro programa.
+
 ## 1.08.27
 
 - Si elegís Bloq Mayús como tecla del lector mientras la tenés apretada, ya no queda trabada en la aplicación.

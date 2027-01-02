@@ -1,6 +1,7 @@
 //! Serves `org.freedesktop.a11y.KeyboardMonitor` on the session bus to one screen reader.
 
 use std::os::fd::{BorrowedFd, OwnedFd};
+use std::time::Instant;
 
 use ffi_linux::MAX_DESCRIPTORS_RECEIVED;
 use infrastructure_dbus::{
@@ -58,8 +59,12 @@ enum Reply {
 
 impl<'a> Bus<'a> {
     /// Connects and asks for the manager's name, without waiting for the answer.
-    pub(super) fn open(address: &str, storage: &'a mut [u8]) -> Result<Self, ErrorOwnMonitor> {
-        let (connection, input) = connect_bus(address, storage)?;
+    pub(super) fn open(
+        address: &str,
+        storage: &'a mut [u8],
+        limit: Instant,
+    ) -> Result<Self, ErrorOwnMonitor> {
+        let (connection, input) = connect_bus(address, storage, limit)?;
         let mut bus = Self {
             connection,
             input,

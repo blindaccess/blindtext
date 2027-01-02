@@ -1,6 +1,7 @@
 //! Raises the threads between a key or an event and its speech above ordinary programs.
 
 use std::fs;
+use std::io::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -105,7 +106,8 @@ impl ThreadPriority {
                     .collect();
                 threads.extend(audio_threads_without_real_time());
                 if let Err(error) = raise_threads(PriorityBroker::detect(), &threads) {
-                    eprintln!("{} {error}", notice_priority_unavailable(language));
+                    let notice = notice_priority_unavailable(language);
+                    let _ = writeln!(std::io::stderr(), "{notice} {error}");
                 }
                 let denied = !audio_threads_without_real_time().is_empty();
                 audio_denied.store(denied, Ordering::Release);

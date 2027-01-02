@@ -55,6 +55,11 @@ missing_packages() {
   done
 }
 
+# Bring packages without installing them, so that they can be put back without the network.
+download_runtime_packages() {
+  sudo apt-get -q -o Dpkg::Use-Pty=false -o APT::Color=false install -y --reinstall --download-only "$@"
+}
+
 # Install only the missing packages with readable terminal output.
 install_runtime_packages() {
   case "$package_manager" in

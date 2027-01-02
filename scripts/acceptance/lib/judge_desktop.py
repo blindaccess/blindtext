@@ -346,14 +346,23 @@ def value_slider(session: Session) -> None:
     names = [name for _, name in marks]
     # the application writes its step just after the change, so the voice may be a little before
     early = SECOND // 2
-    for value in ("12.75", "37.5", "81.25"):
-        require(f"valor-{value}" in names, f"the step valor-{value} never came")
-        place = names.index(f"valor-{value}")
+
+    # how many times a value is said in a step
+    def times(step: str, value: str) -> int:
+        place = names.index(step)
         start = marks[place][0] - early
         end = marks[place + 1][0] - early if place + 1 < len(marks) else sys.maxsize
-        said = [phrase.text for phrase in session.phrases if start <= phrase.at < end]
         pattern = rf"(?<!\d){value.replace('.', '[.,]')}(?!\d)"
-        require(any(re.search(pattern, text) for text in said), f"{value} was not said: {said}")
+        said = [phrase.text for phrase in session.phrases if start <= phrase.at < end]
+        return sum(bool(re.search(pattern, text)) for text in said)
+
+    for value in ("12.75", "37.5", "81.25"):
+        require(f"valor-{value}" in names, f"the step valor-{value} never came")
+        count = times(f"valor-{value}", value)
+        require(count == 1, f"{value} was said {count} times")
+    # the application may write the same value again, which is no news
+    if "repite-37.5" in names:
+        require(times("repite-37.5", "37.5") == 0, "a value that did not change was said again")
     require("pierde-foco" in names, "the step pierde-foco never came")
     lost = marks[names.index("pierde-foco")][0] - early
     after = [phrase.text for phrase in session.phrases if phrase.at >= lost]

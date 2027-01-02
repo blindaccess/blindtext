@@ -9,7 +9,7 @@ mod cutoff_trials;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod linux {
-    use super::cutoff_trials::{Clock, Waits, distance, report, series, while_active};
+    use super::cutoff_trials::{Clock, Waits, distance, report, series, trial, while_active};
     use application_layer::CutoffImmediate;
     use domain::PolicyCutoffKeyboard::AnyKeystroke;
     use ffi_linux::{
@@ -91,11 +91,12 @@ mod linux {
         presses: usize,
         clocks: [&Clock; 2],
     ) -> Outcome<Vec<[Instant; 3]>> {
-        series(clocks, &WAITS, presses, || {
+        let mut press = || {
             send(&mut keyboard, StateKeyVirtual::PressedKey)?;
             thread::sleep(HOLD);
             send(&mut keyboard, StateKeyVirtual::ReleasedResource)
-        })
+        };
+        series(presses, || trial(clocks, &WAITS, &mut press))
     }
 
     // Cut from the passive reader, which only hears the virtual keyboard, until typing ends.
@@ -163,11 +164,10 @@ mod linux {
         let active = AtomicBool::new(true);
         let answered = thread::scope(|scope| -> Outcome<Vec<[Instant; 3]>> {
             let reading = scope.spawn(|| read_passively(reader, &passive, &active));
-            let typing = scope.spawn(|| {
-                while_active(&active, || {
-                    type_keys(keyboard, presses, [&passive, &desktop])
-                })
+            let typing = while_active(&active, || {
+                type_keys(keyboard, presses, [&passive, &desktop])
             });
+            let typing = scope.spawn(typing);
             read_monitor(&mut monitor, &desktop, &active)?;
             reading.join().map_err(|_| "the passive thread failed")??;
             typing.join().map_err(|_| "the typing thread failed")?

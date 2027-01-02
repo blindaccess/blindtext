@@ -128,9 +128,9 @@ mod test_suite {
     fn requested_properties_use_atk_bridge_format() {
         // atk-bridge looks up the `Accessible` member without a prefix, and the rest with `text.`,
         // `value.`
-        for property in PROPERTIES_REQUESTED {
-            assert!(!property.contains('.'), "{property}");
-        }
+        let mut requested = PROPERTIES_REQUESTED;
+        requested.sort_unstable();
+        assert_eq!(requested, ["Description", "Name", "Parent"]);
     }
 
     // Only review needs visible data, while the mirror always tracks geometry.

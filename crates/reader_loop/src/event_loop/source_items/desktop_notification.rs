@@ -2,9 +2,10 @@
 
 use crate::LoopError;
 use std::fmt::Write as _;
+use std::time::Instant;
 
+use crate::applications::AppQueries;
 use crate::applications::RequestNotification;
-use crate::applications::Service;
 use accessible_mirror::{Mirror, option_flags};
 use domain::{
     AccessibleEvent, ClassAnnouncement, Happening, ObjectAddress, ObjectId, ReferenceObject, Role,
@@ -43,6 +44,13 @@ struct NotificationSlot {
     turn: u64,
     /// The object that shows the notice.
     source: Option<ObjectAddress>,
+}
+
+impl Notifications {
+    // When a notice whose question was refused is asked again.
+    pub(in super::super) fn deadline(&self) -> Option<Instant> {
+        self.waiting.deadline()
+    }
 }
 
 impl NotificationSlot {
@@ -93,7 +101,7 @@ impl Default for NotificationSlot {
 
 impl ReaderLoop {
     /// Read new desktop notifications and notices in the focused app.
-    pub(super) fn start_notifications(&mut self) {
+    pub(super) fn start_notifications(&mut self) -> Result<(), LoopError> {
         let notifications = &mut self.announcement.notifications;
         let service = self.desk.live.service();
         for (event, _) in self.events.told() {
@@ -115,29 +123,37 @@ impl ReaderLoop {
                 self.counters.rejections_queue += u32::from(!is_kept);
             }
         }
-        self.request_waiting_notices();
+        self.request_waiting_notices()
     }
 
     // Ask the text of the notices that wait, while there is a place for another request. A desktop
     // that opens something shows many objects at once, and what the user does goes before them.
-    fn request_waiting_notices(&mut self) {
-        let Notifications { slots, waiting, .. } = &mut self.announcement.notifications;
-        for slot in slots.iter_mut().filter(|slot| !slot.request.active_state()) {
+    fn request_waiting_notices(&mut self) -> Result<(), LoopError> {
+        for index in 0..MAXIMUM_REQUESTS {
+            let Notifications { slots, waiting, .. } = &mut self.announcement.notifications;
+            let slot = &mut slots[index];
+            if slot.request.active_state() {
+                continue;
+            }
+            let now = Instant::now();
             let service = self.desk.live.service();
-            let Some(next) = waiting.take(|bus| service.has_room_for_notices(bus)) else {
-                return;
+            let Some(next) = waiting.take(now, |bus| service.has_room_for_notices(bus)) else {
+                return Ok(());
             };
             let (source, notice) = (next.source, next.kind);
             slot.text.clear();
             slot.notice = notice;
             slot.turn = next.turn;
             slot.source = Some(source);
-            let _ = self.desk.live.service().start_notification(
-                &mut slot.request,
-                source.as_reference(),
-                notice,
-            );
+            let sent = service.start_notification(&mut slot.request, source.as_reference(), notice);
+            if sent.is_err() && !waiting.give_back(next, now) && next.is_sure && slot.is_global() {
+                // nobody will read it any more, and the user has to know that there was one
+                let mut text = TextFixed::new();
+                let _ = text.write_str(messages::notification_unread(self.desk.language));
+                self.tell_notice(Some(next.turn), None, &text)?;
+            }
         }
+        Ok(())
     }
 
     /// Queues notifications whose text has already arrived.
@@ -168,8 +184,7 @@ impl ReaderLoop {
             let shown = source.and_then(|source| mirror.id_of(source.sender, source.path));
             self.tell_notice(is_global.then_some(turn), shown, &text)?;
         }
-        self.request_waiting_notices();
-        Ok(())
+        self.request_waiting_notices()
     }
 
     // Say a notice of the desktop anywhere. The bar of an application is not said in another one, not
@@ -206,7 +221,7 @@ impl ReaderLoop {
 /// Choose a notice from the desktop or the focused GTK application.
 fn notice_kind(
     event: &AccessibleEvent<'_>,
-    service: &Service,
+    service: &AppQueries,
     focused_bus: &str,
 ) -> Option<AccessibleNotice> {
     let source = event.source;
@@ -224,7 +239,7 @@ fn notice_kind(
 // Choose a notice by what the mirror knows of the object that appeared.
 fn notice_of_object(
     source: ReferenceObject<'_>,
-    service: &Service,
+    service: &AppQueries,
     focused_bus: &str,
 ) -> Option<AccessibleNotice> {
     let mirror = service.mirror();
@@ -246,7 +261,7 @@ fn notice_of_object(
 }
 
 // Tell whether the mirror knows what an object is now.
-fn has_known_role(service: &Service, source: ReferenceObject<'_>) -> bool {
+fn has_known_role(service: &AppQueries, source: ReferenceObject<'_>) -> bool {
     let mirror = service.mirror();
     mirror
         .id_of(source.sender, source.path)
@@ -255,7 +270,7 @@ fn has_known_role(service: &Service, source: ReferenceObject<'_>) -> bool {
 }
 
 /// Leave top-level alerts and panels to the normal focus path.
-fn has_notice_parent(service: &Service, view: accessible_mirror::ViewObject<'_>) -> bool {
+fn has_notice_parent(service: &AppQueries, view: accessible_mirror::ViewObject<'_>) -> bool {
     !matches!(view.role, Role::Alert | Role::Panel)
         || view
             .parent_node
@@ -266,7 +281,7 @@ fn has_notice_parent(service: &Service, view: accessible_mirror::ViewObject<'_>)
 /// Select the supported notice role from the desktop or focused GTK provider.
 fn notice_of_role(
     role: Role,
-    service: &Service,
+    service: &AppQueries,
     sender: &str,
     focused_bus: &str,
 ) -> Option<AccessibleNotice> {

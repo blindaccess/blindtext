@@ -14,7 +14,7 @@ pub(super) fn change_children(
     (adds, child, item_index): (Option<bool>, Option<ReferenceObject<'_>>, i32),
 ) -> Effect {
     let Some(adds) = adds else {
-        table.note_new_order(place.slot_index);
+        table.note_lost_order(place.slot_index);
         return Effect::Stale(place.id);
     };
     let child = child

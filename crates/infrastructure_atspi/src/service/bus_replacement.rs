@@ -1,5 +1,6 @@
 //! The loss of the accessibility bus and the change to a new one.
 
+use crate::application_latency::add_to;
 use accessible_mirror::Mirror;
 
 use super::{ErrorAtspi, ServiceMirror, labels};
@@ -8,12 +9,12 @@ use crate::session::SessionBus;
 impl ServiceMirror {
     /// Notes that the connection to the accessibility bus was lost.
     pub const fn note_bus_lost(&mut self) {
-        self.summary_statistics.lost_buses += 1;
+        add_to(&mut self.summary_statistics.lost_buses, 1);
     }
 
     /// Notes a reconnection attempt that failed.
     pub const fn note_reconnection_failed(&mut self) {
-        self.summary_statistics.reconnections_failed += 1;
+        add_to(&mut self.summary_statistics.reconnections_failed, 1);
     }
 
     /// Replaces the bus session with a new one, because the bus restarted. What depended on the old
@@ -51,7 +52,7 @@ impl ServiceMirror {
         self.registration_deferred.replace_session();
         self.focus_reconnection.begin_state();
         self.bus.set_timeout(self.configuration.timeout_request);
-        self.summary_statistics.reconnected_buses += 1;
+        add_to(&mut self.summary_statistics.reconnected_buses, 1);
         Ok(())
     }
 }

@@ -161,10 +161,23 @@ fn apply(
     }
 }
 
+/// the only value of a reply of this type. one with something after it is not the reply that was asked.
+fn only_value<'a>(
+    correspondence: &MessageText<'a>,
+    signature: u8,
+) -> Result<Amount<'a>, ErrorCable> {
+    let declared = correspondence.masthead().data_fields.signature_body();
+    let mut input_values = correspondence.input_values();
+    match (input_values.next(), input_values.next()) {
+        (Some(value), None) if declared.bytes() == [signature] => value,
+        _ => Err(mistyped(signature)),
+    }
+}
+
 /// the role from `GetRole`.
 fn read_role(correspondence: &MessageText<'_>, index_card: &mut TokenLive) -> bool {
-    match correspondence.input_values().next() {
-        Some(Ok(Amount::U32(role))) => {
+    match only_value(correspondence, b'u') {
+        Ok(Amount::U32(role)) => {
             index_card.role = Some(role);
             true
         }
@@ -263,17 +276,8 @@ fn read_property(
     correspondence: &MessageText<'_>,
     index_card: &mut TokenLive,
 ) -> Result<(), ErrorCable> {
-    let Some(value) = correspondence.input_values().next() else {
-        return Err(ErrorCable::TypeUnexpected {
-            anticipated: b'v',
-            source_code: b'?',
-        });
-    };
-    let Amount::Alternative(variant) = value? else {
-        return Err(ErrorCable::TypeUnexpected {
-            anticipated: b'v',
-            source_code: b'?',
-        });
+    let Amount::Alternative(variant) = only_value(correspondence, b'v')? else {
+        return Err(mistyped(b'v'));
     };
     store_property(what, variant.value()?, index_card)
 }
@@ -342,6 +346,45 @@ mod test_suite {
                 assert_eq!(read, !number, "{operation_mode:?} {number}");
                 assert_eq!(index_card.object_name.is_some(), !number);
             }
+        }
+    }
+
+    // The role and the name are the only thing of their replies, declared or not.
+    #[test]
+    fn a_reply_with_something_else_marks_the_node() {
+        for (is_role, is_followed, is_declared) in [
+            (true, false, false),
+            (true, true, true),
+            (true, true, false),
+            (false, false, false),
+            (false, true, true),
+            (false, true, false),
+        ] {
+            let more = if is_declared { "s" } else { "" };
+            let signature = format!("{}{more}", if is_role { "u" } else { "v" });
+            let bytes = returned(signature.as_bytes(), |body| {
+                if is_role {
+                    body.write_u32(43).unwrap();
+                } else {
+                    body.open_variant(TypeUnique::new(b"s").unwrap()).unwrap();
+                    body.write_string("name").unwrap();
+                    body.close_variant();
+                }
+                if is_followed {
+                    body.write_string("more").unwrap();
+                }
+            });
+            let mut index_card = TokenLive::default();
+            let is_read = MessageText::decode_message(&bytes).is_ok_and(|message| {
+                if is_role {
+                    read_role(&message, &mut index_card)
+                } else {
+                    read_property(PROPERTY_NAME, &message, &mut index_card).is_ok()
+                }
+            });
+            assert_eq!(is_read, !is_followed, "{signature} {is_followed}");
+            let is_kept = index_card.role.is_some() || index_card.object_name.is_some();
+            assert_eq!(is_kept, !is_followed);
         }
     }
 

@@ -1,24 +1,22 @@
 //! Looks for structural elements in the provider and in the mirror.
 
-use accessible_mirror::{
-    Mirror,
-    navigation_target::web_document,
-    page_order::{CollectionOrigin, RESULT_LIMIT, matches_role, page_order},
-};
+use accessible_mirror::page_order::{CollectionOrigin, RESULT_LIMIT, matches_role};
 use application_layer::queries::{
     CardQueries, CollectionQueries, QueryRefusal, Reply, StateBatchFocus,
 };
 use std::time::{Duration, Instant};
 
 use domain::{NavigationDirection, ObjectId, ReferenceObject, Role, TextFixed};
-use infrastructure_dbus::DirectoryPath;
 
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
 use super::object_child::copy_children;
 use super::{BatchFocus, CAPACITY_REFERENCE};
-use crate::batch::{ArgumentsBatch, ArgumentsCollection, CollectionSearch};
+use crate::batch::{ArgumentsBatch, ArgumentsCollection};
 use crate::generated::constants::INTERFACE_ORG_A11Y_ATSPI_COLLECTION;
 use crate::service::ServiceMirror;
+
+mod search;
+use search::{collection_search, goes_on, selected_path};
 
 const TARGET_TIMEOUT: Duration = Duration::from_secs(3);
 // Browsers walk the whole page, which takes seconds with thousands of paragraphs.
@@ -29,6 +27,8 @@ pub struct RequestCollection {
     request: RequestIndividual,
     paths: Vec<TextFixed<CAPACITY_REFERENCE>>,
     full_query: bool,
+    /// Where a jump starts and which way it goes.
+    jump: Option<(ObjectId, NavigationDirection)>,
     revision: Option<u64>,
     /// The last object that the mirror had when the list was asked.
     newest: u32,
@@ -43,6 +43,7 @@ impl RequestCollection {
             request: RequestIndividual::new(),
             paths: Vec::new(),
             full_query: false,
+            jump: None,
             revision: None,
             newest: 0,
             target: None,
@@ -76,6 +77,10 @@ impl CollectionQueries for ServiceMirror {
         let call = ArgumentsCollection { search, roles };
         self.cancel_target(request);
         request.full_query = matches!(origin, CollectionOrigin::Root);
+        request.jump = match origin {
+            CollectionOrigin::Root => None,
+            CollectionOrigin::Relative { object, direction } => Some((object, direction)),
+        };
         request.revision = self.mirror().collection_revision(document);
         request.newest = self.mirror().newest_object();
         request.paths.resize(RESULT_LIMIT, TextFixed::new());
@@ -124,7 +129,9 @@ impl CollectionQueries for ServiceMirror {
             return Ok(Reply::Pending);
         }
         let found = self.collection_matches(&request.paths, &sender, document, roles);
-        if self.is_old_boundary(request, document, &found) {
+        if self.is_old_boundary(request, document, &found)
+            || self.goes_astray(request, document, &found)
+        {
             return Ok(Reply::Unavailable);
         }
         if !self.keep_whole_collection(request, &found, document, roles) {
@@ -210,6 +217,22 @@ impl ServiceMirror {
             && request.revision != self.mirror().collection_revision(document)
     }
 
+    // Tell whether a jump ends where it began or behind it, as the page is now. The application may not
+    // have moved, or the page may have changed since.
+    fn goes_astray(
+        &self,
+        request: &RequestCollection,
+        document: ObjectId,
+        found: &Reply<Vec<ObjectId>>,
+    ) -> bool {
+        let (Some((origin, direction)), Reply::Ready(objects)) = (request.jump, found) else {
+            return false;
+        };
+        objects
+            .first()
+            .is_some_and(|target| !goes_on(self.mirror(), document, (origin, *target), direction))
+    }
+
     // Find the provider unless a full list no longer describes the document.
     fn collection_sender(&self, request: &RequestCollection, document: ObjectId) -> Option<String> {
         let mirror = self.mirror();
@@ -268,7 +291,11 @@ impl ServiceMirror {
             return Ok(Reply::Pending);
         }
         request.target = None;
-        Ok(self.collection_matches(&request.paths, sender, document, roles))
+        let found = self.collection_matches(&request.paths, sender, document, roles);
+        if self.goes_astray(request, document, &found) {
+            return Ok(Reply::Unavailable);
+        }
+        Ok(found)
     }
 
     // Check that a target can be placed in the document and spoken by name.
@@ -330,28 +357,5 @@ impl ServiceMirror {
 impl Default for RequestCollection {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-// Restricts the references to the document and to ancestors with current metadata.
-fn selected_path(mirror: &Mirror, document: ObjectId, object: ObjectId) -> Option<&str> {
-    if web_document(mirror, object) != Some(web_document(mirror, document)?) {
-        return None;
-    }
-    page_order(mirror, object, document)?;
-    mirror.reference(object).map(|(_, path)| path)
-}
-
-// Validates the initial path and adds it to the corresponding signature.
-fn collection_search(origin: CollectionOrigin, path: Option<&str>) -> Option<CollectionSearch<'_>> {
-    match origin {
-        CollectionOrigin::Root => Some(CollectionSearch::All),
-        CollectionOrigin::Relative { direction, .. } => {
-            let path = DirectoryPath::new(path?.as_bytes()).ok()?;
-            Some(match direction {
-                NavigationDirection::Next => CollectionSearch::From(path),
-                NavigationDirection::Previous => CollectionSearch::To(path),
-            })
-        }
     }
 }

@@ -23,6 +23,7 @@ impl ReaderLoop {
         session: &mut dyn Lifecycle,
         audio: &mut dyn SoundOutput,
     ) -> Result<SessionEnd, LoopError> {
+        self.accept_replacement();
         loop {
             if let Some(end) = self.poll_session(upper_bound, session, audio)? {
                 return Ok(end);

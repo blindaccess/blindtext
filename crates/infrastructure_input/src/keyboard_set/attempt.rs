@@ -11,7 +11,7 @@ use ffi_linux::{
 };
 
 use super::LAST_READS;
-use super::held::{HeldKeys, Meaning, is_release, time};
+use super::held::{HeldKeys, Meaning, first_move, is_release, time};
 
 /// Buttons of mice, gamepads and tablets, without the spare ones of `BTN_MISC`.
 const POINTER_BUTTONS: std::ops::Range<u16> = 0x110..0x160;
@@ -162,7 +162,7 @@ pub(super) fn capture(index: u32, own_name: &str) -> Attempt {
         return Attempt::InUse;
     };
     let mut input = OwnInput { input, shared };
-    if down.is_empty() {
+    if down.as_ref().is_some_and(Vec::is_empty) {
         return Attempt::Captured(input, FirstKeys::default());
     }
     let first_keys = |events, owed| FirstKeys {
@@ -173,11 +173,11 @@ pub(super) fn capture(index: u32, own_name: &str) -> Attempt {
     let mut events = Vec::new();
     input.read_the_rest(&mut events);
     // one that stays down would never be released for its application
-    if owed(&down, &events) == down {
-        return Attempt::Captured(input, first_keys(events, down));
+    if let Some(down) = down.as_ref().filter(|down| owed(down, &events) == **down) {
+        return Attempt::Captured(input, first_keys(events, down.clone()));
     }
     input.close(Some(witness), &mut events);
-    let owed = owed(&down, &events);
+    let owed = down.map_or_else(|| released_first(&events), |down| owed(&down, &events));
     Attempt::GivenBack(first_keys(events, owed))
 }
 
@@ -187,26 +187,41 @@ fn owed(down: &[u16], events: &[EventInputRaw]) -> Vec<u16> {
     down.iter().copied().filter(goes_up).collect()
 }
 
+/// The keys that go up without having gone down here, so the applications saw them go down.
+fn released_first(events: &[EventInputRaw]) -> Vec<u16> {
+    let mut codes = Vec::new();
+    for event in events {
+        let code = event.source_code;
+        if is_release(*event, code)
+            && !codes.contains(&code)
+            && first_move(events, code) == Some(false)
+        {
+            codes.push(code);
+        }
+    }
+    codes
+}
+
 /// Reads what the applications received until the capture, and tells the time of the last event and
-/// the keys that are down in them. A loss may hide one, so then nothing is told.
+/// the keys that are down in them. A loss may hide one, so then no key is told, and the time still is:
+/// what came later is only here.
 fn last_shared(
     mut read: impl FnMut(&mut [EventInputRaw]) -> Result<usize, ErrorReadingInput>,
-) -> Option<(Duration, Vec<u16>)> {
+) -> Option<(Duration, Option<Vec<u16>>)> {
     let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
     let mut held = HeldKeys::new();
+    let mut is_whole = true;
     let mut shared = Duration::ZERO;
     loop {
         match read(&mut batch) {
             Ok(length) => {
                 for event in &batch[..length] {
                     shared = shared.max(time(*event));
-                    if held.apply(*event) == Meaning::Lost {
-                        return None;
-                    }
+                    is_whole &= held.apply(*event) != Meaning::Lost;
                 }
             }
             Err(ErrorReadingInput::Platform(Errno::AGAIN)) => {
-                return held.into_codes().map(|down| (shared, down));
+                return Some((shared, held.into_codes().filter(|_| is_whole)));
             }
             Err(ErrorReadingInput::Platform(Errno::INTR)) => {}
             Err(_) => return None,
@@ -263,7 +278,7 @@ mod tests {
     }
 
     // Plays what the witness reads before it has nothing else.
-    fn shared(events: &[EventInputRaw]) -> Option<(Duration, Vec<u16>)> {
+    fn shared(events: &[EventInputRaw]) -> Option<(Duration, Option<Vec<u16>>)> {
         let mut batches = events.chunks(2);
         last_shared(|batch| {
             let next = batches.next().ok_or(Errno::AGAIN);
@@ -276,10 +291,10 @@ mod tests {
     // A tap that only this process received is kept, and one that the applications had is not.
     #[test]
     fn a_tap_during_the_capture_is_delivered_once() {
-        assert_eq!(shared(&[]), Some((Duration::ZERO, vec![])));
+        assert_eq!(shared(&[]), Some((Duration::ZERO, Some(vec![]))));
         let before = [key(10, 30, 1), key(20, 30, 0)];
         let last = Duration::from_micros(1_000_020);
-        assert_eq!(shared(&before), Some((last, vec![])));
+        assert_eq!(shared(&before), Some((last, Some(vec![]))));
         let after = [key(30, 31, 1), key(40, 31, 0)];
         let mut queued = [before, after].concat();
         assert_eq!(keep_own(&mut queued, last), 2);
@@ -291,6 +306,7 @@ mod tests {
     #[test]
     fn a_key_that_stays_down_waits_for_another_attempt() {
         let (end, down) = shared(&[key(10, 30, 1)]).unwrap();
+        let down = down.unwrap();
         assert_eq!(
             (end, down.as_slice()),
             (Duration::from_micros(1_000_010), &[30][..])
@@ -298,12 +314,37 @@ mod tests {
         assert!(owed(&down, &[]).is_empty() && owed(&down, &[key(20, 31, 0)]).is_empty());
         // the release came only to this process, which has to pay it
         assert_eq!(owed(&down, &[key(20, 31, 1), key(30, 30, 0)]), down);
-        let mut lost = [key(10, 3, 0), key(20, 0, 0)];
-        for event in &mut lost {
-            event.value_type = 0;
-        }
-        assert_eq!(shared(&lost), None);
-        assert_eq!(shared(&lost[..1]), None);
+    }
+
+    // The witness lost events and told its last report. The tap of after it only came here, so the
+    // applications get it once, and with it the release of a key that they saw go down.
+    #[test]
+    fn a_loss_of_the_witness_does_not_lose_what_came_after_it() {
+        let lost = [key(10, 3, 0), key(20, 30, 1), key(30, 0, 0)].map(|event| EventInputRaw {
+            value_type: u16::from(event.source_code == 30),
+            ..event
+        });
+        let end = Duration::from_micros(1_000_030);
+        assert_eq!(shared(&lost), Some((end, None)));
+        assert_eq!(
+            shared(&lost[..2]),
+            Some((Duration::from_micros(1_000_020), None))
+        );
+        let own = [key(40, 31, 1), key(50, 31, 0), key(60, 30, 0)];
+        let mut queued = [&lost[..], &own].concat();
+        let length = keep_own(&mut queued, end);
+        assert_eq!(queued[..length], own);
+        let owed = released_first(&own);
+        assert_eq!(owed, [30]);
+        let paid = super::super::held::changes_to_pay(&owed, &own);
+        let paid: Vec<_> = paid
+            .iter()
+            .filter_map(|meaning| match meaning {
+                Meaning::Change(change) => Some((change.code, change.pressed)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paid, [(30, true), (31, true), (31, false), (30, false)]);
     }
 
     // A signal interrupts each of the two last readings, and neither a key is lost nor one is given twice.
@@ -332,6 +373,7 @@ mod tests {
     fn a_keyboard_that_is_let_go_still_owes_what_went_up() {
         let (control, shift) = (29, 42);
         let (_, down) = shared(&[key(10, control, 1), key(20, shift, 1)]).unwrap();
+        let down = down.unwrap();
         let mut events = vec![key(30, control, 0), key(40, shift, 0)];
         drop_shared(&mut events, Some(key(40, shift, 0)));
         assert_eq!(events, [key(30, control, 0)]);

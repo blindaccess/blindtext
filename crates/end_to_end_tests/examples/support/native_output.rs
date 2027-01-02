@@ -245,6 +245,45 @@ impl Closed {
     }
 }
 
+/// What the end of a phrase needs of its output.
+pub trait Given {
+    /// Buffers that the server took.
+    fn given(&self) -> u64;
+    fn close(&mut self) -> Outcome;
+    fn cause(&self) -> Option<FailureOutput>;
+}
+
+impl<P: ProcessAudio> Given for StreamOutput<P> {
+    fn given(&self) -> u64 {
+        self.provided()
+    }
+
+    fn close(&mut self) -> Outcome {
+        Ok(self.shut()?)
+    }
+
+    fn cause(&self) -> Option<FailureOutput> {
+        self.cause_failure()
+    }
+}
+
+/// Waits for another buffer: the last copy only counts as given when its buffer is.
+pub fn wait_last_given(
+    output: &impl Given,
+    wait: impl FnOnce(&mut dyn FnMut() -> Outcome<Option<()>>) -> Outcome,
+) -> Outcome {
+    let before = output.given();
+    wait(&mut || Ok((output.given() > before).then_some(())))
+}
+
+/// Closes an output twice, with a check after it, and then looks at why it failed.
+pub fn close_checked(output: &mut impl Given, check: impl FnOnce() -> Outcome) -> Outcome {
+    output.close()?;
+    output.close()?;
+    check()?;
+    Ok(check_cause(output.cause())?)
+}
+
 /// A stream can close well after it failed to give its last buffer.
 pub fn check_cause(cause: Option<FailureOutput>) -> Result<(), io::Error> {
     cause.map_or(Ok(()), |cause| {
@@ -257,15 +296,13 @@ pub fn close_output<P: ProcessAudio>(mut stream: StreamOutput<P>, life: &Life) -
     check_running(&stream)?;
     let processed = stream.processed_items();
     require(processed > 0, "audio.sin_callbacks_procesados")?;
-    stream.shut()?;
-    stream.shut()?;
-    let callbacks = life.callbacks();
-    thread::sleep(Duration::from_millis(20));
-    require(
-        life.callbacks() == callbacks,
-        "audio.callback_despues_del_cierre",
-    )?;
-    check_cause(stream.cause_failure())?;
+    let mut callbacks = 0;
+    close_checked(&mut stream, || {
+        callbacks = life.callbacks();
+        thread::sleep(Duration::from_millis(20));
+        let is_over = life.callbacks() == callbacks;
+        Ok(require(is_over, "audio.callback_despues_del_cierre")?)
+    })?;
     Ok(Closed {
         callbacks,
         processed,

@@ -104,14 +104,23 @@ mod test_suite {
     // One matching value is not enough.
     #[test]
     fn local_check_requires_both_values() {
-        for maintain in [false, true] {
-            assert!(properties_awake_match(maintain, |_, _| true));
-            assert!(
-                !properties_awake_match(maintain, |keycode, _| keycode != c"node.always-process")
-            );
-            assert!(
-                !properties_awake_match(maintain, |keycode, _| keycode != c"node.pause-on-idle")
-            );
+        for always in [c"true", c"false"] {
+            for pause in [c"true", c"false"] {
+                // the stream has these values, whatever is expected of them
+                let has = |keycode: &CStr, anticipated: &CStr| {
+                    let value = if keycode == c"node.always-process" {
+                        always
+                    } else {
+                        assert_eq!(keycode, c"node.pause-on-idle");
+                        pause
+                    };
+                    value == anticipated
+                };
+                for maintain in [false, true] {
+                    let expected = (always == c"true") == maintain && pause == c"true";
+                    assert_eq!(properties_awake_match(maintain, has), expected);
+                }
+            }
         }
     }
 }

@@ -51,6 +51,12 @@ pub enum Lack {
     Language(String),
     /// A file that cannot be read whole.
     Damaged,
+    /// There is no space to unpack it.
+    Room,
+    /// Its `.zip` cannot be read, or nothing can be written beside it.
+    Permission,
+    /// Its `.zip` could not be unpacked, and nobody knows that the file is wrong.
+    Unpacked,
     /// A file that has the name of the folder where its `.zip` would be unpacked.
     Place,
     /// A voice of another kind.

@@ -19,7 +19,7 @@ own_index add -A -f || exit 1
 # git only writes the files that change, and deletes the ones that are not in the new tree, which stay in its history
 if [ "$(git rev-parse 'HEAD^{tree}')" != "$expected" ]; then
     commit=$(git -c user.name=blindtext -c user.email=blindtext@localhost commit-tree "$expected" -p HEAD \
-        -m "tree of the claude branch") && git merge -q --ff-only "$commit" || exit 1
+        -m "tree of the claude branch") && git merge -q --ff-only --no-overwrite-ignore "$commit" || exit 1
 fi
 # git keeps no empty folder, and Cargo takes one in crates for a package without its manifest
 [ ! -d crates ] || find crates -mindepth 1 -type d -empty -delete || exit 1

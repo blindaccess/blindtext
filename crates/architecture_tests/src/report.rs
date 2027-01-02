@@ -186,8 +186,21 @@ falta #![forbid(unsafe_code)] en crates/domain/src/lib.rs: el crate domain no pu
             .with_dependency("domain", "infrastructure_speech", Normal)
             .with_dependency("application_layer", "ffi_linux", Normal)
             .with_dependency("infrastructure_speech", "infrastructure_audio", Normal);
-        for fails in verify_graph(&object_graph) {
-            let correspondence = fails.to_string();
+        let messages: Vec<_> = verify_graph(&object_graph)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert!(messages.len() >= 3, "{messages:?}");
+        for (from, to) in [
+            ("domain", "infrastructure_speech"),
+            ("application_layer", "ffi_linux"),
+            ("infrastructure_speech", "infrastructure_audio"),
+        ] {
+            let of_pair = format!("sobra la dependencia {to} en {from}");
+            let found = messages.iter().filter(|text| text.contains(&of_pair));
+            assert_eq!(found.count(), 1, "{of_pair}: {messages:?}");
+        }
+        for correspondence in messages {
             assert!(
                 correspondence.starts_with("sobra la dependencia "),
                 "{correspondence}"

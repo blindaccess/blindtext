@@ -220,6 +220,54 @@ fn a_movement_without_a_key_is_measured() {
     );
 }
 
+// A key whose movement never sounded does not hide the movement that had no key, and both can be whole.
+#[test]
+fn a_key_of_another_cause_does_not_hide_a_movement() {
+    let movement = "marca: etapa=142 nombre=a causa=1 nanos=100\n\
+                    marca: etapa=145 nombre=b causa=1 nanos=700\n";
+    let key = "marca: etapa=141 nombre=k causa=2 nanos=50\n";
+    let sound = "marca: etapa=145 nombre=b causa=2 nanos=950\n";
+    for (marks, complete, durations) in [
+        (format!("{movement}{key}"), 1, vec!["p50_ns=600"]),
+        (
+            format!("{movement}{key}{sound}"),
+            2,
+            vec!["p50_ns=600", "p50_ns=900"],
+        ),
+    ] {
+        let output = calculate(&read_from(&marks), Format::TextContent).unwrap();
+        assert_eq!(output.complete_text, complete);
+        let text = output.line_count.join("\n");
+        assert_eq!(
+            text.matches("incompletas=1").count(),
+            2 - complete,
+            "{text}"
+        );
+        for duration in durations {
+            assert!(text.contains(duration), "{text}");
+        }
+    }
+}
+
+// One mark of the voice or of a continuation took no time from anywhere.
+#[test]
+fn a_mark_alone_has_no_total() {
+    let focus =
+        "marca: etapa=1 nombre=a causa=1 nanos=0\nmarca: etapa=8 nombre=b causa=1 nanos=500\n";
+    for stage in [131, 133, 121] {
+        let alone = format!("marca: etapa={stage} nombre=c causa=2 nanos=40\n");
+        let without = calculate(&read_from(focus), Format::TextContent).unwrap();
+        let with = calculate(&read_from(&format!("{focus}{alone}")), Format::TextContent).unwrap();
+        let totals = |output: &Output| {
+            let lines = output.line_count.iter();
+            lines.filter(|line| line.contains("_total:")).count()
+        };
+        assert_eq!(totals(&with), totals(&without), "{stage}");
+        let text = with.line_count.join("\n");
+        assert!(text.contains("completas=0 incompletas=1"), "{text}");
+    }
+}
+
 // Two runs with different policies show both, in any order and format.
 #[test]
 fn no_run_hides_the_policy_of_another() {

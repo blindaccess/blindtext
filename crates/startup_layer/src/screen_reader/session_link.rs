@@ -25,6 +25,8 @@ pub(super) fn reconnect(
             ReaderOwnershipError::AlreadyOwned => SessionRefused::Replaced,
             _ => SessionRefused::Unreachable,
         })?;
+        // the loop already runs
+        watcher.accept_replacement();
     }
     Ok(Box::new(watcher))
 }

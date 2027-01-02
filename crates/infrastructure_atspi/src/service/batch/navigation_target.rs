@@ -3,6 +3,7 @@
 //! `advance_batch_focus` sends what fits, collects what there is and opens the next round, without
 //! waiting. The blocking version only adds the wait.
 
+use crate::application_latency::add_to;
 use application_layer::queries::{CardQueries, QueryRefusal, ResultBatch, StateBatchFocus};
 use std::time::{Duration, Instant};
 
@@ -46,7 +47,7 @@ impl CardQueries for ServiceMirror {
             .find(|l| l.bus == bus && l.current_status(startup_state) == StateHealth::Omitted)
         {
             // The application does not answer: what there is gets presented.
-            latency.skipped_cases += 1;
+            add_to(&mut latency.skipped_cases, 1);
             (batch.completed_record, batch.outcome.deadline_elapsed) = (true, true);
         }
         let _ = self.advance_batch_focus(batch);

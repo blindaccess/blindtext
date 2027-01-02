@@ -2,15 +2,51 @@
 
 use super::*;
 
-// The line [0, 3) of "abcXdef" is followed by a line with only the letter at 3.
+// What is asked after a whole text, and after the character at its end if it is asked too.
+fn asked_after(text: &str, unit: TextGranularity, next: Option<&str>) -> TextQuestion {
+    let end = i32::try_from(text.chars().count()).unwrap();
+    let mut place = TextPlace::starting(Some(0), unit);
+    let piece = piece_of(&mut place, &came(text, (0, end), unit));
+    place.go_on(&piece, None);
+    if let Some(next) = next {
+        assert_eq!(place.ask(place.unit()), TextQuestion::At(end, CHARACTER));
+        let range = (end, end + i32::try_from(next.chars().count()).unwrap());
+        step_after(&mut place, &came(next, range, CHARACTER));
+    }
+    place.ask(place.unit())
+}
+
+// The text after a line or a sentence may be only one letter, and no separator is needed before it.
 #[test]
-fn a_line_without_separator_loses_no_letter() {
-    assert_eq!(place_after(3, "abc", TextGranularity::Line), 3);
-    assert_eq!(place_after(4, "abc\n", TextGranularity::Line), 4);
-    assert_eq!(place_after(4, "One.", TextGranularity::Sentence), 5);
-    assert_eq!(place_after(5, "One.\n", TextGranularity::Sentence), 5);
-    // the space already came, so the next sentence may be the only letter after it
-    assert_eq!(place_after(5, "One. ", TextGranularity::Sentence), 5);
+fn a_text_without_separator_loses_no_letter() {
+    for (text, unit, next, place) in [
+        ("abc", LINE, None, 3),
+        ("abc\n", LINE, None, 4),
+        ("One.", SENTENCE, Some(" "), 5),
+        ("One.\n", SENTENCE, None, 5),
+        ("One. ", SENTENCE, None, 5),
+        ("好。", SENTENCE, Some("甲"), 2),
+    ] {
+        let question = asked_after(text, unit, next);
+        assert_eq!(question, TextQuestion::At(place, unit), "{text}");
+    }
+}
+
+// The character after a sentence does not come: the text is over, or the next one is asked as before.
+#[test]
+fn a_sentence_without_a_next_character_ends_the_text() {
+    for is_answered in [true, false] {
+        let mut place = TextPlace::starting(Some(0), SENTENCE);
+        let piece = piece_of(&mut place, &came("One.", (0, 4), SENTENCE));
+        place.go_on(&piece, None);
+        if is_answered {
+            let step = step_after(&mut place, &came("", (4, 4), CHARACTER));
+            assert_eq!(step, NextStep::NextObject);
+        } else {
+            assert_eq!(place.fail(CHARACTER, None, true), NextStep::Ask(SENTENCE));
+            assert_eq!(place.ask(SENTENCE), TextQuestion::At(5, SENTENCE));
+        }
+    }
 }
 
 const LINE: TextGranularity = TextGranularity::Line;
@@ -56,8 +92,10 @@ fn a_long_sentence_is_asked_by_parts_until_its_end() {
     assert_eq!(place.ask(SENTENCE), TextQuestion::Between(7..14));
     let piece = piece_of(&mut place, &came(" three.", (7, 14), SENTENCE));
     place.go_on(&piece, None);
-    // the separator was left out
-    assert_eq!(place.ask(SENTENCE), TextQuestion::At(15, SENTENCE));
+    // the separator may have been left out
+    assert_eq!(place.ask(place.unit()), TextQuestion::At(14, CHARACTER));
+    step_after(&mut place, &came(" ", (14, 15), CHARACTER));
+    assert_eq!(place.ask(place.unit()), TextQuestion::At(15, SENTENCE));
 }
 
 // A trimmed text ends in a whole word, and the reading goes on inside it.

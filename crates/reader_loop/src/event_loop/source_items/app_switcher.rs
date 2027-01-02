@@ -3,9 +3,9 @@
 use crate::LoopError;
 use std::time::Instant;
 
+use crate::applications::AppQueries;
 use crate::applications::RequestNameRelated;
 use crate::applications::RequestObjectChild;
-use crate::applications::Service;
 use domain::{ClassAnnouncement, ObjectAddress, ReferenceObject, TextFixed, is_gnome_shell};
 
 use super::super::ReaderLoop;
@@ -181,7 +181,7 @@ enum LabelProgress {
 
 // Follows the button's path to the text, or reports that the switcher has already changed.
 fn advance_label(
-    service: &mut Service,
+    service: &mut AppQueries,
     request: &mut RequestObjectChild,
     bus: &str,
     depth: &mut usize,
@@ -196,7 +196,7 @@ fn advance_label(
 
 // Requests the next child or the label's name when it reaches the end.
 fn request_label_part(
-    service: &mut Service,
+    service: &mut AppQueries,
     request: &mut RequestObjectChild,
     bus: &str,
     path: &str,
@@ -219,7 +219,7 @@ fn request_label_part(
 }
 
 // Withdraws the in-flight request of a replaced step.
-fn cancel_step(service: &mut Service, step: &mut SwitcherStep) {
+fn cancel_step(service: &mut AppQueries, step: &mut SwitcherStep) {
     match step {
         SwitcherStep::Label { request, .. } => service.cancel_object_child(request),
         SwitcherStep::Name(request) => service.cancel_name_related(request),

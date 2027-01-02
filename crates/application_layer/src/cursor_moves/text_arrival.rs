@@ -235,8 +235,12 @@ mod test_suite {
     }
 
     fn arrived() -> TextArrival {
+        arrived_at(Instant::now())
+    }
+
+    fn arrived_at(now: Instant) -> TextArrival {
         TextArrival {
-            arrival: Arrival::Here(Instant::now()),
+            arrival: Arrival::Here(now),
             ..TextArrival::default()
         }
     }
@@ -264,10 +268,11 @@ mod test_suite {
     // The application is asked for a cursor that does not come.
     #[test]
     fn a_paragraph_does_not_wait_for_ever_for_its_cursor() {
-        let mut next = arrived();
+        // every time is counted from the same one, however slow the computer of the test is
         let now = Instant::now();
-        assert!(!next.is_overdue(now));
-        assert!(next.is_overdue(now + CURSOR_DELAY * 2));
+        let mut next = arrived_at(now);
+        assert!(!next.is_overdue(now) && !next.is_overdue(now + CURSOR_DELAY));
+        assert!(next.is_overdue(now + CURSOR_DELAY + Duration::from_nanos(1)));
         next.take_arrival(None, TIME_NS);
         assert!(!next.is_overdue(now + CURSOR_DELAY * 2));
     }

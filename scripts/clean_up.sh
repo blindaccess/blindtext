@@ -47,7 +47,11 @@ output_step "empty target" "delete the target folder by hand, or close what uses
   check_target
 
 output_start_step "rust processes"
-processes=$(processes_of_rust)
+if ! processes=$(processes_of_rust); then
+  output_end_step "rust processes" fallo "the processes could not be listed" ""
+  output_final
+  exit
+fi
 if [ -n "$processes" ]; then
   while read -r pid object_name; do
     output_notice "$object_name is still running with pid $pid. It was not stopped: close it if nobody needs it"

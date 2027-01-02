@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -397,6 +398,31 @@ echo "(uint32 $answer,)"
         self.program("systemctl", 'shift; [ "$1" != is-active ] || echo active')
         self.assertIn("No pude apagar el servicio", self.uninstall("false", ["false"], status=1))
         self.assert_reader_stays()
+
+    # A manager that stops answering says nothing of the reader, so its files stay.
+    def test_a_manager_without_an_answer_keeps_the_files(self) -> None:
+        self.program(
+            "systemctl",
+            """case "$2" in
+  is-active) [ ! -e "$HOME/gone" ] && cat "$HOME/service" ;;
+  *) : >"$HOME/gone"; exit 1 ;;
+esac""",
+        )
+        unit = self.home / ".config/systemd/user/blindtext.service"
+        output = self.uninstall("false", ["false"], status=1)
+        self.assertIn("No pude saber si blindtext se apagó", output)
+        self.assertEqual((self.reader.read_text(), unit.read_text()), ("reader", "unit"))
+
+    # How the applications were is not forgotten when its note cannot be read.
+    def test_a_note_that_cannot_be_read_is_kept(self) -> None:
+        note = self.home / ".config/blindtext/toolkit-antes"
+        self.write(note, "false\n")
+        real = shutil.which("sed")
+        self.program("sed", f'case "$*" in *toolkit-antes*) exit 4 ;; esac\nexec {real} "$@"')
+        output = self.uninstall("false", ["false"], status=1)
+        self.assertIn("la accesibilidad de las aplicaciones", output)
+        self.assertIn("quedó a medias", output)
+        self.assertEqual(note.read_text(), "false\n")
 
     # What could not end is told, and can be tried again.
     def test_a_step_that_fails_is_left_pending(self) -> None:
@@ -1104,11 +1130,17 @@ esac""",
 }
 runtime_package_installed() { [ "$1" != pulseaudio ] || [ -e "$HOME/pulse-package" ]; }
 missing_packages() {
+  [ ! -e "$HOME/other" ] || printf ' other'
   case "$*" in *pipewire-audio*) [ ! -e "$HOME/pulse-package" ] || printf ' pipewire-audio' ;; esac
 }
+download_runtime_packages() { [ ! -e "$HOME/no-download" ]; }
 install_runtime_packages() {
   echo "install $*" >>"$HOME/orders"
-  [ ! -e "$HOME/offline" ] && rm "$HOME/pulse-package"
+  [ ! -e "$HOME/offline" ] || return 1
+  case "$*" in
+    *pulseaudio*) : >"$HOME/pulse-package" ;;
+    *) rm "$HOME/pulse-package" ;;
+  esac
 }
 """,
         )
@@ -1122,6 +1154,7 @@ esac""",
         )
         self.program("pkill", 'echo "kill $4" >>"$HOME/orders"; rm "$HOME/pulse-process"')
         self.program("wpctl", '[ ! -e "$HOME/mute" ]')
+        self.program("pulseaudio", '[ "$1" = --check ] && [ -e "$HOME/pulse-process" ]')
         self.manager('echo reader >>"$HOME/orders"; start')
         services = self.programs / "services"
         (self.programs / "systemctl").rename(services)
@@ -1133,6 +1166,11 @@ esac""",
   *) exec {services} "$@" ;;
 esac""",
         )
+
+    # Where the change of sound is noted until it ends.
+    @property
+    def sound_change(self) -> Path:
+        return self.home / ".config/blindtext/pulseaudio-packages"
 
     def orders(self) -> list[str]:
         path = self.home / "orders"
@@ -1229,6 +1267,35 @@ esac""",
                 self.assertEqual((start.read_text(), start.stat().st_mode & 0o777), ("old", 0o600))
                 left = [*self.reader.parent.iterdir(), *self.installed[1].parent.iterdir()]
                 self.assertEqual([path.name for path in left if path.is_file()], [])
+
+    # What the preparation changed besides the program goes back too.
+    def test_a_first_installation_that_fails_undoes_the_settings(self) -> None:
+        self.program("orca", "exit 0")
+        self.program("gdbus", 'echo "(uint32 1,)"')
+        for path in self.installed:
+            path.unlink()
+        self.write(self.home / "service", "inactive\n")
+        self.program(
+            "gsettings",
+            """file="$HOME/gnome"
+case "$*" in *toolkit-accessibility*) file="$HOME/toolkit" ;; esac
+case "$1" in
+  get) cat "$file" ;;
+  set) echo "$4" > "$file" ;;
+esac""",
+        )
+        self.write(self.home / "toolkit", "false\n")
+        editor = self.home / ".config/Code/User/settings.json"
+        self.write(editor, '{"mine": 1}\n')
+        for name in ("libRHVoice.so.5", "libRHVoice_core.so.10", "libonnxruntime.so", "LEEME.txt"):
+            self.write(self.package / "voices" / name, "voice")
+        self.write(self.package / "voices/RHVoice-language-Spanish/language.info", "voice")
+        self.fail_program("install", 6)
+        self.assertIn("Tus archivos están como antes", self.install(1))
+        self.assertEqual((self.home / "toolkit").read_text(), "false\n")
+        self.assertEqual(editor.read_text(), '{"mine": 1}\n')
+        for left in (".local/lib/blindtext", ".local/share/blindtext/voces", "BlindText"):
+            self.assertFalse((self.home / left).exists(), left)
 
     # A program of the user is not a reader that was closed, so Orca starts in the next session.
     def test_a_program_of_the_user_is_not_a_closed_reader(self) -> None:
@@ -1507,7 +1574,7 @@ esac""",
     # PulseAudio sounds until PipeWire is there, and the reader starts after them.
     def test_pipewire_takes_the_sound_of_pulseaudio(self) -> None:
         self.use_pulseaudio()
-        self.assertIn("en lugar de PulseAudio", self.install(0))
+        self.assertIn("en lugar de PulseAudio", self.install(0, answers="\n"))
         self.assertEqual(
             self.orders(),
             [
@@ -1527,7 +1594,12 @@ esac""",
     # The user may keep PulseAudio, and nothing else goes with it. The account stays as it was.
     def test_pulseaudio_stays_unless_the_change_is_clean(self) -> None:
         self.use_pulseaudio()
-        self.assertIn("No instalé blindtext", self.install(1, answers="no\n"))
+        # an input that ends, and an answer without its Enter, are not a yes
+        for answers in ("no\n", "", "no", "\x1b\n"):
+            self.assertIn("No instalé blindtext", self.install(1, answers=answers))
+        self.write(self.home / "no-download", "")
+        self.assertIn("No pude guardar los paquetes", self.install(1, answers="\n"))
+        (self.home / "no-download").unlink()
         plan = "Remv pulseaudio-module-bluetooth [17]\nRemv some-desktop [4]\n"
         self.write(self.home / "plan", plan)
         self.assertIn("sacar también: some-desktop\n", self.install(1))
@@ -1536,16 +1608,52 @@ esac""",
         self.assertEqual(self.orders(), [])
         self.program("apt-get", 'echo "Remv pulseaudio [17]"')
         self.write(self.home / "offline", "")
-        self.assertIn("No se pudieron instalar los paquetes", self.install(1))
+        self.assertIn("No se pudieron instalar los paquetes", self.install(1, answers="\n"))
         self.assert_installed("old", 7)
         self.assertTrue((self.home / "pulse-process").exists())
+
+    # Two packages together may take away what one alone does not, so apt is asked for all of them.
+    def test_the_whole_installation_is_looked_at(self) -> None:
+        self.use_pulseaudio()
+        self.write(self.home / "other", "")
+        self.program(
+            "apt-get",
+            """echo "Remv pulseaudio [17]"
+case "$*" in *other*pipewire-audio*) echo "Remv some-desktop [4]" ;; esac""",
+        )
+        self.assertIn("sacar también: some-desktop\n", self.install(1, answers="\n"))
+        self.assertFalse((self.home / "orders").exists())
 
     # A PipeWire without sound does not leave the account with the new reader.
     def test_a_sound_that_does_not_come_installs_nothing(self) -> None:
         self.use_pulseaudio()
         self.write(self.home / "mute", "")
-        self.assertIn("No pude pasar el sonido a PipeWire", self.install(1))
+        # PulseAudio runs again when its service starts
+        manager = self.programs / "systemctl"
+        text = manager.read_text()
+        again = 'echo "$2 $3" >>"$HOME/orders"; : >"$HOME/pulse-process"'
+        woken = f'  "start pulseaudio.socket") {again} ;;\n'
+        manager.write_text(text.replace('  "start "*', woken + '  "start "*', 1))
+        output = self.install(1, answers="\n")
+        self.assertIn("No pude pasar el sonido a PipeWire", output)
         self.assertEqual({path.read_text() for path in self.installed}, {"old"})
+        # the sound of before is there again for the other reader
+        self.assertIn("volví a poner PulseAudio", output)
+        self.assertTrue((self.home / "pulse-package").exists())
+        self.assertEqual(self.orders()[-2:], ["start pulseaudio.socket", "reader"])
+        self.assertFalse(self.sound_change.exists())
+
+    # Without the way back, the next run looks at the sound again although no process is left.
+    def test_a_sound_that_was_lost_is_looked_at_again(self) -> None:
+        self.use_pulseaudio()
+        self.write(self.home / "mute", "")
+        self.program("pkill", 'rm "$HOME/pulse-process"; : >"$HOME/offline"')
+        self.assertIn("no pude volver a poner PulseAudio", self.install(1, answers="\n"))
+        self.assertTrue(self.sound_change.exists())
+        self.assertIn("No pude pasar el sonido a PipeWire", self.install(1, answers="\n"))
+        (self.home / "mute").unlink()
+        self.install(0)
+        self.assertFalse(self.sound_change.exists())
 
     # What was made in Debian 13 also works in Ubuntu and Mint, and never the other way round.
     def test_a_package_fits_the_systems_with_its_libraries(self) -> None:
@@ -1581,6 +1689,7 @@ class PackageTests(ScriptTests):
         self.write(self.root / "VERSION", "1.0")
         for folder in ("release", "generico/release"):
             self.write(self.root / "target" / folder / "blindtext", "new", mode=0o755)
+        self.reader = self.root / "target/release/blindtext"
         self.voices = self.home / "voice-libraries"
         for name in VOICE_FILES:
             self.write(self.voices / name, name)
@@ -1749,6 +1858,43 @@ exec {shutil.which("mv")} "$@"''',
         kept = Path(output.split("the previous package is in ")[1].split("\n")[0])
         self.assertEqual((kept / "blindtext").read_text(), "old")
         self.assertEqual((self.output / f"{self.name}.tar.gz").read_text(), "old")
+
+    # A signal between the folder and its archive does not leave two versions.
+    def test_a_signal_does_not_split_a_package(self) -> None:
+        self.build(0)
+        real = shutil.which("mv")
+        for step in (1, 2, 3):
+            (self.home / "count").write_text("0")
+            self.program(
+                "mv",
+                f"""count=$(($(cat "$HOME/count") + 1))
+echo "$count" > "$HOME/count"
+{real} "$@" || exit 1
+[ "$count" -ne {step} ] || kill -TERM "$PPID" """,
+            )
+            self.reader.write_text(f"new {step}")
+            self.build(0)
+            with tarfile.open(self.output / f"{self.name}.tar.gz") as archive:
+                packed = archive.extractfile(f"{self.name}/blindtext").read()
+            self.assertEqual((self.output / self.name / "blindtext").read_bytes(), packed)
+
+    # Without the lock two publications could mix, so nothing is published.
+    def test_a_package_needs_the_lock(self) -> None:
+        before = contents(self.output)
+        (self.programs / "flock").unlink()
+        self.assertIn("flock is missing", self.build(1))
+        self.assertEqual(contents(self.output), before)
+
+    # A pipe that can be executed would hold whoever copies it.
+    def test_a_pipe_is_not_a_program(self) -> None:
+        before = contents(self.output)
+        kept = self.reader.read_text()
+        self.reader.unlink()
+        os.mkfifo(self.reader, 0o700)
+        self.assertIn("is missing", self.build(2))
+        self.reader.unlink()
+        self.write(self.reader, kept, mode=0o755)
+        self.assertEqual(contents(self.output), before)
 
     # A folder in the place of the archive is not filled with it.
     def test_a_folder_is_not_an_archive(self) -> None:
@@ -1950,6 +2096,25 @@ exec {shutil.which("grep")} "$@\"""",
                 for _ in range(2):
                     self.run_script(self.package / "desinstalar.sh", status=0)
                     self.assertEqual(set(contents(library)), expected)
+
+    # The plugin may be in any folder, which does not stay in the way of the next installation.
+    def test_the_folder_of_the_plugin_goes_away(self) -> None:
+        self.manager("exit 0")
+        folder = self.home / "other libraries/openvino"
+        plugin, record = folder / "libopenvino.so.2651", ".config/blindtext/openvino-files"
+        draft = self.home / f"{record}.new"
+        for is_shared in (False, True):
+            self.write(plugin, "plugin")
+            self.write(self.home / record, "")
+            self.write(draft, "mine")
+            self.note(plugin, "openvino")
+            if is_shared:
+                self.write(folder / "mine", "mine")
+            self.run_script(self.package / "desinstalar.sh", status=0)
+            self.assertFalse(plugin.exists())
+            self.assertEqual(folder.exists(), is_shared)
+            # a file with the old name of a copy is not of the uninstaller
+            self.assertEqual(draft.read_text(), "mine")
 
     # Without the plugin, what has the name of one of its files is of the user.
     def test_a_plugin_that_was_not_installed_is_not_removed(self) -> None:
@@ -2174,6 +2339,23 @@ class VoiceSupportTests(ScriptTests):
             self.assertEqual(self.language.exists(), action == "install")
             self.assertFalse(Path("data").exists())
 
+    # When every folder was there before, none of them is of the installation.
+    def test_folders_that_were_all_there_stay(self) -> None:
+        folders = {self.libraries, self.language, self.home / "BlindText"}
+        folders |= {self.language / path.parent for path in self.language_files()}
+        for installations in (1, 2):
+            for folder in folders:
+                folder.mkdir(parents=True, exist_ok=True)
+            for _ in range(installations):
+                self.support("install")
+            self.support("remove")
+            self.assertEqual([folder for folder in folders if not folder.is_dir()], [])
+
+    # The files of the language that the package brings, from its folder.
+    def language_files(self) -> list[Path]:
+        source = self.package / self.language.name
+        return [path.relative_to(source) for path in source.rglob("*") if path.is_file()]
+
     # A package without voices changes nothing, and a copy that fails is told.
     def test_a_package_may_come_without_voices(self) -> None:
         (self.package / "libonnxruntime.so").unlink()
@@ -2219,6 +2401,18 @@ esac""",
                 texts = [(prefix / name).read_text() for name in ("lib/atspi", "orca")]
                 self.assertEqual(texts, [expected] * 2)
                 self.assertEqual([path.name for path in prefix.parent.iterdir()], ["blindtext"])
+
+    # What somebody has in that place is neither replaced nor lost.
+    def test_a_file_in_the_place_of_the_folder_stays(self) -> None:
+        self.program("uname", "echo Linux")
+        for name in ("pkg-config", "ninja", "curl", "tar", "meson", "paste", "find", "awk"):
+            self.program(name, 'echo "$0" >>"$HOME/used"')
+        self.write(self.home / ".local/opt/blindtext", "mine")
+        script = ROOT / "scripts/prepare-accessibility.sh"
+        output = self.run_script(script, status=1, shell="bash")  # noqa: S604 # the name of the interpreter
+        self.assertIn("is not a folder", output)
+        self.assertEqual((self.home / ".local/opt/blindtext").read_text(), "mine")
+        self.assertNotIn("meson", (self.home / "used").read_text())
 
 
 class ServiceScriptTests(ScriptTests):
@@ -2551,6 +2745,40 @@ class LoginInstallerTests(ScriptTests):
                 self.install("second")
             self.disable("all")
             self.assertEqual([folder.exists() for folder in own], [False, False])
+
+    # greetd would open nothing without the launcher that its own settings call.
+    def test_the_launcher_stays_while_greetd_calls_it(self) -> None:
+        settings = self.system / "etc/greetd/config.toml"
+        self.write(settings, 'command = "agreety"\n')
+        self.assertIn("Take it out of there", self.install("first"))
+        launcher = "/usr/local/libexec/blindtext-login/login-reader.sh"
+        installer = self.package / "install-login-reader.sh"
+        before = contents(self.system)
+        self.write(settings, f'command = "{launcher} agreety"\n')
+        output = self.run_script(installer, "disable", "all", status=1, DESTDIR=str(self.system))
+        self.assertIn("greetd opens its screen with the reader", output)
+        self.assertTrue(os.access(f"{self.system}{launcher}", os.X_OK))
+        self.assertEqual(set(contents(self.system)), set(before))
+        self.write(settings, f'# command = "{launcher} agreety"\ncommand = "agreety"\n')
+        self.assertNotIn(launcher[1:], self.disable("all"))
+
+    # A list of accounts that could not be sorted does not take the place of the one before.
+    def test_accounts_that_cannot_be_sorted_are_not_lost(self) -> None:
+        self.install("first", "1000")
+        accounts = self.system / "usr/local/libexec/blindtext-login/accounts"
+        before = accounts.read_bytes()
+        real = shutil.which("sort")
+        self.program(
+            "sort",
+            f"""text=$(cat)
+[ "$text" != "1000
+1001" ] || exit 2
+printf '%s\\n' "$text" | {real} "$@" """,
+        )
+        self.install("second", "1001", status=1)
+        self.assertEqual(accounts.read_bytes(), before)
+        self.disable("1000")
+        self.assertFalse(accounts.exists())
 
     # Leaving with others still asking keeps a copy that is of somebody else.
     def test_leaving_an_account_keeps_the_drafts(self) -> None:

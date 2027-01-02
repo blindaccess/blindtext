@@ -54,10 +54,16 @@ impl Review {
         focus: Option<ObjectId>,
         direction: NavigationDirection,
     ) -> Answer {
+        let was_open = self.structure.list_open();
         self.sync_structural_scope(desk, focus);
         let cause = desk.new_cause();
         let Some(list) = self.structure.list.as_mut() else {
-            return Answer::Nothing;
+            // a dialog that has just opened or closed takes the list with it
+            return if was_open {
+                desk.say(structural_list_closed(desk.language), cause)
+            } else {
+                Answer::Nothing
+            };
         };
         let mirror = desk.live.service_ref().mirror();
         if list.revision != mirror.collection_revision(list.document) {

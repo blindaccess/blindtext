@@ -28,15 +28,22 @@ pub enum ReaderOwnershipError {
 }
 
 impl Watcher {
-    /// Claim the reader name before opening audio and input.
+    /// Claim the reader name before opening audio and input. Nobody can take it until
+    /// [`Self::allow_replacement`]: a reader that still loads its voice could not hand it over, and
+    /// both would end.
     ///
     /// # Errors
     /// Returns an error when the name is busy or the previous reader fails to exit.
     pub fn claim_reader(&mut self, replace: bool) -> Result<(), ReaderOwnershipError> {
         let flags = DO_NOT_QUEUE | if replace { REPLACE_EXISTING } else { 0 };
         self.request_reader_name(READER_NAME, flags)?;
-        self.wait_for_handoff()?;
-        self.request_reader_name(READER_NAME, ALLOW_REPLACEMENT | DO_NOT_QUEUE)
+        self.wait_for_handoff()
+    }
+
+    /// Let another reader take the name, now that this one attends the request. If the bus does not
+    /// answer, nobody else can take it either.
+    pub(super) fn allow_replacement(&mut self) {
+        let _ = self.request_reader_name(READER_NAME, ALLOW_REPLACEMENT | DO_NOT_QUEUE);
     }
 
     // Request ownership without leaving an instance queued on the bus.

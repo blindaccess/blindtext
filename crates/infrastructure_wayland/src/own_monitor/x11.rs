@@ -199,6 +199,7 @@ struct LimitedStream {
 
 impl Read for LimitedStream {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        super::check_limit(self.limit)?;
         wait_socket(&self.stream, InterestSocket::Reading, self.limit)?;
         self.stream.read(bytes)
     }

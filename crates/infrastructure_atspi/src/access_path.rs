@@ -5,19 +5,14 @@
 
 use std::time::Duration;
 
-use infrastructure_dbus::{
-    EndRequest, ErrorCable, MessageText, Reader, RequestBus, Writer, decode_response_empties,
-};
+use infrastructure_dbus::{EndRequest, ErrorCable, MessageText, Reader, Writer};
 
+use crate::batch::read_whole_property;
 use crate::bus_address::{
     DESTINATION_BUS_ACCESSIBILITY, INTERFACE_BUS_ACCESSIBILITY, MEMBER_GET_DIRECTION,
     PATH_BUS_ACCESSIBILITY, SIGNATURE_RESPONSE_DIRECTION, SourceDirection,
     VARIABLE_DIRECTION_ACCESSIBILITY, VARIABLE_DIRECTION_SESSION, decode_response_direction,
     direction_from_environment,
-};
-use crate::event_list::{RECORD_DESTINATION, RECORD_PATH, RULES_ADD_MATCH, session_events};
-use crate::generated::constants::{
-    INTERFACE_ORG_A11Y_ATSPI_REGISTRY, METHOD_ORG_A11Y_ATSPI_REGISTRY_DEREGISTER_EVENT,
 };
 use crate::generated::properties::{
     read_property_org_a11y_atspi_application_atspi_version,
@@ -29,16 +24,18 @@ use crate::generated::properties::{
     write_request_get_org_a11y_atspi_application_toolkit_version,
     write_request_get_org_a11y_atspi_application_version,
 };
-use crate::registration_events::{
-    SIGNATURE_UNREGISTER_EVENT, register_event, write_unregister_event,
-};
 use crate::session::{Call, ErrorSession, SessionBus};
 
 mod activation;
 mod applications;
+mod registration;
 pub use activation::{ResultActivation, activate_if_does_missing, read_enabled, write_enabled};
 pub use applications::list_applications;
 pub(crate) use applications::{read_children, request_applications};
+pub use registration::{
+    RegistrationStep, SummaryDeregistration, TIMEOUT_DEREGISTRATION, register_events_in_record,
+    register_rules, unregister_events,
+};
 
 const INTERFACE_PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const INTERFACE_APPLICATION: &str = "org.a11y.atspi.Application";
@@ -220,10 +217,7 @@ fn property_application(
             signature: b"ss",
         },
         author,
-        |correspondence| {
-            let mut message_body = correspondence.message_body();
-            Ok(read_from(&mut message_body)?.map(str::to_owned))
-        },
+        |correspondence| Ok(read_whole_property(correspondence, read_from)?.map(str::to_owned)),
     );
     match response {
         Ok(data_record) => data_record,
@@ -277,119 +271,5 @@ pub fn read_data_application(
         version,
         version_atspi,
         without_response: deadline_elapsed,
-    }
-}
-
-/// How many registration requests were made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SummaryRecord {
-    pub rules: usize,
-    pub events: usize,
-}
-
-/// Subscribe the diagnostic listener to every supported session event.
-///
-/// # Errors
-/// One of the requests failed.
-pub fn register_events(accessibility: &mut SessionBus) -> Result<SummaryRecord, ErrorSession> {
-    register_rules(accessibility)?;
-    register_events_in_record(accessibility)?;
-    Ok(SummaryRecord {
-        rules: RULES_ADD_MATCH.len(),
-        events: session_events().len(),
-    })
-}
-
-/// One `AddMatch` per event interface. The rules live on the connection; a new connection (for
-/// example, after the bus restarts) needs them again.
-///
-/// # Errors
-/// One of the requests failed.
-pub fn register_rules(accessibility: &mut SessionBus) -> Result<(), ErrorSession> {
-    for rule_set in RULES_ADD_MATCH {
-        accessibility.call_bus(RequestBus::AddMatch(rule_set), |correspondence| {
-            Ok(decode_response_empties(correspondence)?)
-        })?;
-    }
-    Ok(())
-}
-
-/// One `RegisterEvent` per initial event, without touching the `AddMatch` rules: this is what must
-/// be repeated when registration is available again, because the rules live on the bus.
-///
-/// # Errors
-/// One of the requests failed.
-pub fn register_events_in_record(accessibility: &mut SessionBus) -> Result<(), ErrorSession> {
-    for &event_name in session_events() {
-        register_event(accessibility, event_name)?;
-    }
-    Ok(())
-}
-
-/// One `DeregisterEvent` for one event, for all applications.
-fn unregister_event(accessibility: &mut SessionBus, event_name: &str) -> Result<(), ErrorSession> {
-    accessibility.invoke(
-        Call {
-            destination: Some(RECORD_DESTINATION),
-            path: RECORD_PATH,
-            interface: INTERFACE_ORG_A11Y_ATSPI_REGISTRY,
-            member: METHOD_ORG_A11Y_ATSPI_REGISTRY_DEREGISTER_EVENT,
-            signature: SIGNATURE_UNREGISTER_EVENT.as_bytes(),
-        },
-        |output_writer| write_unregister_event(output_writer, event_name),
-        |correspondence| Ok(decode_response_empties(correspondence)?),
-    )
-}
-
-/// Re-registers each initial event: `DeregisterEvent` and then `RegisterEvent` with the properties.
-/// at-spi sends the requested properties only through the `EventListenerRegistered` signal;
-/// repeating the registration emits it again, now also for applications already open.
-///
-/// # Errors
-/// One of the requests failed.
-pub fn reregister_events(accessibility: &mut SessionBus) -> Result<SummaryRecord, ErrorSession> {
-    for &event_name in session_events() {
-        unregister_event(accessibility, event_name)?;
-        register_event(accessibility, event_name)?;
-    }
-    Ok(SummaryRecord {
-        rules: 0,
-        events: session_events().len(),
-    })
-}
-
-/// Deadline for each `DeregisterEvent` on exit: short, because exiting cannot wait for a
-/// registration that does not answer.
-pub const TIMEOUT_DEREGISTRATION: Duration = Duration::from_millis(500);
-
-/// How many `DeregisterEvent` were made on exit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SummaryDeregistration {
-    /// Events that the registration confirmed.
-    pub unregistered: usize,
-    /// Events that were not requested or not confirmed.
-    pub skipped_items: usize,
-}
-
-/// One `DeregisterEvent` per initial event, with `deadline` for each request. It is a courtesy on a
-/// normal exit, never something one depends on to be clean: if the process dies, at-spi removes the
-/// listener when its name leaves the bus. The first failure cuts the batch, because a registration
-/// that does not answer would not answer the rest, and exiting cannot cost one deadline per event.
-/// It never returns an error: what could not be done is counted as skipped.
-pub fn unregister_events(
-    accessibility: &mut SessionBus,
-    deadline: Duration,
-) -> SummaryDeregistration {
-    accessibility.set_timeout(deadline);
-    let mut unregistered = 0;
-    for &event_name in session_events() {
-        if unregister_event(accessibility, event_name).is_err() {
-            break;
-        }
-        unregistered += 1;
-    }
-    SummaryDeregistration {
-        unregistered,
-        skipped_items: session_events().len() - unregistered,
     }
 }

@@ -3,8 +3,8 @@
 use std::fmt::Write as _;
 use std::time::Instant;
 
+use crate::applications::AppQueries;
 use crate::applications::Batch;
-use crate::applications::Service;
 use accessible_mirror::{Mirror, PATH_NULL, ViewObject, option_flags};
 use domain::{AccessibleEvent, Happening, ObjectId, ReferenceObject, Role, State, object_current};
 
@@ -31,7 +31,7 @@ impl DescendantActive {
     fn choose<'a>(
         &mut self,
         event: &AccessibleEvent<'a>,
-        service: &Service,
+        service: &AppQueries,
         focus: ReferenceObject<'_>,
         allows_descendant: &mut bool,
     ) -> Option<ReferenceObject<'a>> {
@@ -118,7 +118,7 @@ impl DescendantActive {
 
 // Only a native menu may claim focus through visibility.
 fn accepts_focus(
-    service: &Service,
+    service: &AppQueries,
     focus: ReferenceObject<'_>,
     (event, state, is_on): (&AccessibleEvent<'_>, State, bool),
     window_current: bool,
@@ -183,7 +183,7 @@ fn preserves_paragraph(
 // Tell whether an event says nothing of the focus: it is internal, it belongs to a part of the
 // current control, or its application has gone in the same batch and nobody can say what it is.
 fn leaves_focus(
-    service: &Service,
+    service: &AppQueries,
     batch: &Batch,
     current: ReferenceObject<'_>,
     event: &AccessibleEvent<'_>,
@@ -198,7 +198,7 @@ fn leaves_focus(
 
 // Keep a focused GTK child when its ancestor also claims focus.
 fn gtk_ancestor_claim(
-    service: &Service,
+    service: &AppQueries,
     current: ReferenceObject<'_>,
     event: &AccessibleEvent<'_>,
 ) -> bool {

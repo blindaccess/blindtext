@@ -58,13 +58,18 @@ impl Measurement {
 
 /// Waits for the signal, first spinning if it was requested.
 pub(crate) fn wait_signal(quotation: &Quote, rotation: Duration) -> Way {
+    wait_signal_with(quotation, rotation, || thread::park_timeout(LIMIT_PARK))
+}
+
+/// The same with another way of sleeping.
+fn wait_signal_with(quotation: &Quote, rotation: Duration, mut sleep: impl FnMut()) -> Way {
     if rotate(quotation, rotation) {
         return Way::Spinning;
     }
     let mut way = Way::BeforeWaiting;
     while !quotation.event_signal.load(Ordering::Acquire) {
         way = Way::Waiting;
-        thread::park_timeout(LIMIT_PARK);
+        sleep();
     }
     way
 }
@@ -109,14 +114,14 @@ mod test_suite {
         metric.note(wait_signal(&quotation, Duration::ZERO), 7);
         metric.note(wait_signal(&quotation, Duration::from_secs(5)), 8);
         quotation.event_signal.store(false, Ordering::Release);
-        thread::scope(|scope| {
-            let sleeping = scope.spawn(|| wait_signal(&quotation, Duration::ZERO));
-            thread::sleep(Duration::from_millis(50));
-            quotation.event_signal.store(true, Ordering::Release);
-            sleeping.thread().unpark();
-            metric.note(Way::Waiting, 9);
-            assert_ne!(sleeping.join().ok(), Some(Way::Spinning));
+        // the signal comes while the thread sleeps for the second time
+        let mut sleeps = 0;
+        let way = wait_signal_with(&quotation, Duration::ZERO, || {
+            sleeps += 1;
+            quotation.event_signal.store(sleeps == 2, Ordering::Release);
         });
+        assert_eq!((way, sleeps), (Way::Waiting, 2));
+        metric.note(way, 9);
         assert_eq!((metric.without_wait, metric.wakeups), (vec![7], vec![8, 9]));
         assert_eq!(metric.in_rotation, 1);
     }

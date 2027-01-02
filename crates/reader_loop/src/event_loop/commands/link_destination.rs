@@ -1,17 +1,20 @@
 //! Reads the destination of the focus link.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{Duration, Instant};
 
+use crate::applications::AppQueries;
 use crate::applications::RequestUri;
-use crate::applications::Service;
 use accessible_mirror::{Mirror, option_flags};
-use application_layer::queries::{AddressQueries, Reply};
+use application_layer::queries::{AddressQueries, QueryRefusal, Reply};
 use domain::{ObjectAddress, ObjectId, ReferenceObject, Role, TextFixed};
 use messages::command_notice::CommandNotice;
 use messages::link_destination::{KnownLink, write_link_destination};
 
 use super::super::desk::{Answer, Desk};
 
+/// How long an order of the user waits for a place among the questions in flight.
+const PATIENCE_FOR_ROOM: Duration = Duration::from_secs(1);
 /// No real page is this deep; it only bounds the way up.
 const DEEPEST: usize = 64;
 
@@ -23,6 +26,10 @@ pub(in super::super) struct LinkRequest {
     name_mark: u64,
     /// The focus and the link whose address was asked.
     asked: Option<(ObjectId, ObjectId)>,
+    /// Until when a question that had no room is asked again.
+    room_until: Instant,
+    /// The question had no room, and has not gone out yet.
+    is_unsent: bool,
     /// The link changed its name while it was asked, so this is the second question.
     is_retry: bool,
     cause: Option<u32>,
@@ -35,13 +42,16 @@ impl LinkRequest {
             uri: TextFixed::new(),
             name_mark: 0,
             asked: None,
+            room_until: Instant::now(),
+            is_unsent: false,
             is_retry: false,
             cause: None,
         }
     }
 
     // Leave the question without an answer.
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
+        self.is_unsent = false;
         if self.cause.take().is_some() {
             service.cancel_uri(&mut self.request);
         }
@@ -100,9 +110,13 @@ fn mark_of(mirror: &Mirror, link: ObjectId) -> u64 {
 
 impl LinkRequest {
     /// requests the destination of the focus link; outside a link it says so immediately (f20.007).
-    pub(super) fn ask(&mut self, desk: &mut Desk) -> Answer {
+    pub(super) fn ask(&mut self, desk: &mut Desk, has_lost_focus: bool) -> Answer {
+        if has_lost_focus {
+            return desk.notice(CommandNotice::NoFocus);
+        }
         let cause = desk.new_cause();
         self.is_retry = false;
+        self.room_until = Instant::now() + PATIENCE_FOR_ROOM;
         self.ask_link_destination(desk, cause)
     }
 
@@ -126,34 +140,55 @@ impl LinkRequest {
         let source = mirror.reference(link).and_then(|(sender, path)| {
             ObjectAddress::from_reference(ReferenceObject { sender, path })
         });
-        let started = source.is_some_and(|source| {
+        let sent = source.ok_or(QueryRefusal::Impossible).and_then(|source| {
             let source = source.as_reference();
-            service
-                .start_uri(&mut self.request, source.sender, source.path)
-                .is_ok()
+            service.start_uri(&mut self.request, source.sender, source.path)
         });
-        if !started {
-            return desk.notice(CommandNotice::Unavailable);
+        self.is_unsent = false;
+        if let Err(refusal) = sent {
+            if !refusal.lacks_room() || Instant::now() >= self.room_until {
+                self.cause = None;
+                return desk.notice(CommandNotice::Unavailable);
+            }
+            self.is_unsent = true;
         }
         self.asked = Some((focus, link));
         self.cause = Some(cause);
         Answer::Nothing
     }
 
+    // The link that was asked may not be the one of the user any more. Gives what to say then.
+    fn leave_old_link(&mut self, desk: &mut Desk, has_lost_focus: bool) -> Option<Answer> {
+        if has_lost_focus {
+            self.cancel(desk.live.service());
+            return Some(Answer::Nothing);
+        }
+        let current = link_of_focus(desk);
+        let asked = self.asked;
+        if asked.is_some_and(|(focus, link)| current == Some((focus, Around::Link(link)))) {
+            return None;
+        }
+        self.cancel(desk.live.service());
+        // Another focus has its own announcement. The same one still waits for an answer.
+        let is_same_focus = asked.map(|(focus, _)| focus) == current.map(|(focus, _)| focus);
+        Some(if is_same_focus {
+            desk.notice(CommandNotice::Unavailable)
+        } else {
+            Answer::Nothing
+        })
+    }
+
     /// collects the requested destination without blocking and says the link when it arrives.
-    pub(super) fn advance(&mut self, desk: &mut Desk) -> Answer {
+    pub(super) fn advance(&mut self, desk: &mut Desk, has_lost_focus: bool) -> Answer {
         let Some(cause) = self.cause else {
             return Answer::Nothing;
         };
-        let current = link_of_focus(desk);
+        if let Some(answer) = self.leave_old_link(desk, has_lost_focus) {
+            return answer;
+        }
         let asked = self.asked;
-        if asked.is_none_or(|(focus, link)| current != Some((focus, Around::Link(link)))) {
-            self.cancel(desk.live.service());
-            // Another focus has its own announcement. The same one still waits for an answer.
-            if asked.map(|(focus, _)| focus) == current.map(|(focus, _)| focus) {
-                return desk.notice(CommandNotice::Unavailable);
-            }
-            return Answer::Nothing;
+        if self.is_unsent {
+            return self.ask_link_destination(desk, cause);
         }
         let state = desk
             .live
@@ -178,18 +213,23 @@ impl LinkRequest {
             }
             return self.ask_link_destination(desk, cause);
         }
-        desk.phrase.clear();
-        let mirror = desk.live.service_ref().mirror();
-        let link = Some(KnownLink {
-            name: asked.and_then(|(_, link)| name_of(mirror, link)),
-            uri: Some(uri),
-            shortened: self.uri.trimmed(),
-        });
-        // the fixed buffer never returns an error
-        let _ = write_link_destination(&mut desk.phrase, link, desk.language);
         self.cause = None;
+        say_destination(desk, asked.map(|(_, link)| link), (uri, self.uri.trimmed()));
         Answer::Phrase(cause)
     }
+}
+
+// Write the name of a link and where it goes, which may be cut.
+fn say_destination(desk: &mut Desk, link: Option<ObjectId>, (uri, shortened): (&str, bool)) {
+    desk.phrase.clear();
+    let mirror = desk.live.service_ref().mirror();
+    let link = Some(KnownLink {
+        name: link.and_then(|link| name_of(mirror, link)),
+        uri: Some(uri),
+        shortened,
+    });
+    // the fixed buffer never returns an error
+    let _ = write_link_destination(&mut desk.phrase, link, desk.language);
 }
 
 // The focus, and the link around it.

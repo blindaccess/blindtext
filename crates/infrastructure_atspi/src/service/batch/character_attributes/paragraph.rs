@@ -1,6 +1,8 @@
 use std::fmt::Write as _;
 
-use domain::{CharacterFormat, DecorationLines, LineHeight, VerticalAlign, WritingMode};
+use domain::{
+    CharacterFormat, DecorationLines, LineHeight, StrikeThrough, VerticalAlign, WritingMode,
+};
 
 use super::composition::save_spacing;
 
@@ -54,8 +56,28 @@ fn read_writing_mode(value: &str) -> Option<WritingMode> {
     }
 }
 
-// Read every line the decoration lists; an unknown word discards the value.
+// Leave out what two attributes say in opposite ways, because nobody knows which one is right.
+pub(super) fn drop_contradictions(value_format: &mut CharacterFormat) {
+    let Some(lines) = value_format.composition.decoration_lines else {
+        return;
+    };
+    let decoration = &mut value_format.decoration;
+    let has_none = lines == DecorationLines::default();
+    let is_struck = decoration.strike == StrikeThrough::Yes;
+    if has_none && (is_struck || decoration.underline.is_some()) {
+        if is_struck {
+            decoration.strike = StrikeThrough::Unknown;
+        }
+        decoration.underline = None;
+        value_format.composition.decoration_lines = None;
+    }
+}
+
+// Read every line the decoration lists; an unknown word discards the value, and no word says nothing.
 fn read_decoration_lines(value: &str) -> Option<DecorationLines> {
+    if value.trim().is_empty() {
+        return None;
+    }
     let mut lines = DecorationLines::default();
     for word in value.split_whitespace() {
         match word {

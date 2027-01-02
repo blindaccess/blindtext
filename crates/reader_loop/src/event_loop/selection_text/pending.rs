@@ -19,9 +19,11 @@ impl ReaderLoop {
             .live
             .service()
             .cancel_selection_text(&mut selection.request);
-        if pending.document_value.is_some() {
-            self.request_selection_in_focus(pending.hour);
-        } else if selection.questions.fail(pending, Instant::now()) {
+        // the focus may be a button of the page, which has nothing selected of its own
+        let is_asked =
+            pending.document_value.is_some() && self.request_selection_in_focus(pending.hour);
+        let questions = &mut self.announcement.selection.questions;
+        if !is_asked && questions.fail(pending, Instant::now()) {
             return self.say_selection(pending.hour, SelectionNotice::Unread);
         }
         self.say_selection_read(pending)

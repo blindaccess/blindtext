@@ -171,7 +171,7 @@ impl EngineRhvoice {
         };
         // SAFETY: the message lives within the call and is destroyed by the same API. RHVoice keeps
         // the context pointer only for the message's lifetime.
-        let outcome = unsafe {
+        unsafe {
             let correspondence = (self.api.create_message)(
                 self.engine.as_ptr(),
                 text.as_ptr(),
@@ -183,21 +183,46 @@ impl EngineRhvoice {
             if correspondence.is_null() {
                 return Err(ErrorRhvoice::MessageText);
             }
-            let outcome = (self.api.speak)(correspondence);
-            (self.api.destroy_message)(correspondence);
-            outcome
-        };
-        if let Some(payload) = context.payload.take() {
-            release_payload(payload);
-        }
-        if let Some(error) = context.error.take() {
-            return Err(error);
-        }
-        if outcome == 0 && !context.cancelled_request {
-            return Err(ErrorRhvoice::Synthesis);
+            let calls = (self.api.speak, self.api.destroy_message);
+            speak_message(calls, correspondence, &raw mut context)?;
         }
         Ok(context)
     }
+}
+
+/// What the library does with a message: it speaks it, and then destroys it.
+type MessageCalls = (
+    unsafe extern "C" fn(*mut c_void) -> c_int,
+    unsafe extern "C" fn(*mut c_void),
+);
+
+// Speak a message and destroy it. What a panic of the receiver carried is dropped only then, and it is an
+// error like any other.
+//
+// SAFETY: the message and its context have to be alive, and nobody else may use either of them.
+unsafe fn speak_message(
+    (speak, destroy): MessageCalls,
+    message: *mut c_void,
+    context: *mut Context<'_>,
+) -> Result<(), ErrorRhvoice> {
+    // SAFETY: the caller gives a message that is alive, which ends here.
+    let outcome = unsafe {
+        let outcome = speak(message);
+        destroy(message);
+        outcome
+    };
+    // SAFETY: the library does not use the context once its message is gone.
+    let context = unsafe { &mut *context };
+    if let Some(payload) = context.payload.take() {
+        release_payload(payload);
+    }
+    if let Some(error) = context.error.take() {
+        return Err(error);
+    }
+    if outcome == 0 && !context.cancelled_request {
+        return Err(ErrorRhvoice::Synthesis);
+    }
+    Ok(())
 }
 
 impl Drop for EngineRhvoice {
@@ -280,16 +305,23 @@ mod test_suite {
 
     use super::*;
 
-    struct PanicsOnDrop;
-
-    impl Drop for PanicsOnDrop {
-        fn drop(&mut self) {
-            panic!("the second panic");
-        }
+    std::thread_local! {
+        /// The library destroyed the message of this test.
+        static IS_DESTROYED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
-    // Call the callback with a receiver that panics, and give what the panic carried.
-    fn carried_by(receive: &mut dyn FnMut(&[i16]) -> bool) -> Box<dyn Any + Send> {
+    // Give a sample to the callback, as the library does while it speaks.
+    unsafe extern "C" fn speak(message: *mut c_void) -> c_int {
+        let samples = [1_i16];
+        audio(samples.as_ptr(), 1, message)
+    }
+
+    unsafe extern "C" fn destroy(_: *mut c_void) {
+        IS_DESTROYED.set(true);
+    }
+
+    // Say something with a receiver that panics, and give the error of the engine.
+    fn error_of(receive: &mut dyn FnMut(&[i16]) -> bool) -> Option<ErrorRhvoice> {
         let mut context = Context {
             frequency: 24_000,
             receive,
@@ -297,17 +329,29 @@ mod test_suite {
             error: None,
             payload: None,
         };
-        let samples = [1_i16];
-        let answer = audio(samples.as_ptr(), 1, (&raw mut context).cast());
-        assert_eq!(answer, 0);
-        assert!(matches!(context.error, Some(ErrorRhvoice::Callback)));
-        context.payload.take().unwrap()
+        let context = &raw mut context;
+        // SAFETY: the message of the test is the context itself, which lives until the end.
+        unsafe { speak_message((speak, destroy), context.cast(), context) }.err()
     }
 
-    // A second panic inside the callback would abort the whole test process.
+    /// Its drop needs the message to be already gone, because the library could still use it.
+    struct PanicsOnDrop;
+
+    impl Drop for PanicsOnDrop {
+        fn drop(&mut self) {
+            assert!(IS_DESTROYED.get(), "the library still had the message");
+            IS_DESTROYED.set(false);
+            panic!("the second panic");
+        }
+    }
+
+    // A second panic inside the callback would abort the whole test process, and one after it would leave
+    // the engine without its error.
     #[test]
     fn a_panic_whose_value_panics_on_drop_is_only_an_error() {
-        release_payload(carried_by(&mut |_| panic_any(PanicsOnDrop)));
+        let error = error_of(&mut |_| panic_any(PanicsOnDrop));
+        assert!(matches!(error, Some(ErrorRhvoice::Callback)));
+        assert!(!IS_DESTROYED.get(), "nobody dropped what the panic carried");
     }
 
     // What the panic carried is not kept after the error.
@@ -315,10 +359,9 @@ mod test_suite {
     fn what_a_panic_carries_is_dropped() {
         let resource = Arc::new(());
         let given = Arc::clone(&resource);
-        let payload = carried_by(&mut |_| panic_any(Arc::clone(&given)));
+        let error = error_of(&mut |_| panic_any(Arc::clone(&given)));
+        assert!(matches!(error, Some(ErrorRhvoice::Callback)));
         drop(given);
-        assert_eq!(Arc::strong_count(&resource), 2);
-        release_payload(payload);
         assert_eq!(Arc::strong_count(&resource), 1);
     }
 }

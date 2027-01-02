@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use infrastructure_dbus::EndRequest;
 
 use crate::access_path::{AccessibleObject, list_applications};
+use crate::session::SessionBus;
 
 use super::deferred_registration::StepAddition;
 use super::{ErrorAtspi, ServiceMirror};
@@ -29,7 +30,7 @@ impl ServiceMirror {
 
     /// Takes these applications, first the ones that answer.
     pub fn welcome(&mut self, applications: &[AccessibleObject], patience: Duration) {
-        let answered = self.who_answers(applications, patience);
+        let answered = who_answers(&mut self.bus, applications, patience);
         let limit = Instant::now() + patience * TURNS_TO_TAKE;
         self.take_in(applications, &answered, limit);
     }
@@ -54,22 +55,6 @@ impl ServiceMirror {
         }
     }
 
-    // Ask every application the same at once. An error is an answer too.
-    fn who_answers(&mut self, applications: &[AccessibleObject], patience: Duration) -> Vec<bool> {
-        let questions: Vec<_> = applications
-            .iter()
-            .map(|application| StepAddition::Toolkit.request(&application.sender))
-            .collect();
-        let mut answered = vec![false; applications.len()];
-        // without the connection nobody has answered, and the loop is who mends it
-        let _ = self.bus.call_batch(&questions, patience, |index, end, _| {
-            if let Some(answer) = answered.get_mut(index) {
-                *answer = matches!(end, EndRequest::Response | EndRequest::ErrorRemote);
-            }
-        });
-        answered
-    }
-
     /// A signal from an application the mirror does not know, or its `Ready`: it is added, unless
     /// it has already failed before.
     pub(super) fn detect_application(&mut self, bus: &str, cache_list: bool) {
@@ -90,6 +75,26 @@ impl ServiceMirror {
     }
 }
 
+// Ask every application the same at once. An error is an answer too.
+fn who_answers(
+    bus: &mut SessionBus,
+    applications: &[AccessibleObject],
+    patience: Duration,
+) -> Vec<bool> {
+    let questions: Vec<_> = applications
+        .iter()
+        .map(|application| StepAddition::Toolkit.request(&application.sender))
+        .collect();
+    let mut answered = vec![false; applications.len()];
+    // without the connection nobody has answered, and the loop is who mends it
+    let _ = bus.call_batch(&questions, patience, |index, end, _| {
+        if let Some(answer) = answered.get_mut(index) {
+            *answer = matches!(end, EndRequest::Response | EndRequest::ErrorRemote);
+        }
+    });
+    answered
+}
+
 #[cfg(all(test, target_os = "linux"))]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
@@ -97,8 +102,37 @@ mod test_suite {
 
     use super::*;
     use crate::service::AtspiServiceConfig;
-    use crate::session::SessionBus;
+    use crate::session::OptionsSession;
     use crate::tests_common::private_bus::BusPrivate;
+    use crate::tests_common::{address::unix_path_address, fake_peer};
+
+    // The bus answers nobody until it has the four questions, so one after another would all be silent.
+    #[test]
+    fn every_application_is_asked_before_the_first_answer() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("bus.sock");
+        let server = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let bus = std::thread::spawn(move || {
+            let mut stream = fake_peer::accept(&server);
+            let questions = [(); 4].map(|()| fake_peer::read_call(&mut stream).unwrap());
+            for question in &questions {
+                fake_peer::answer(&mut stream, question.serial, None, |_| {});
+            }
+            questions.map(|question| question.destination)
+        });
+        let address = unix_path_address(&path);
+        let (patience, options) = (Duration::from_secs(4), OptionsSession::straight());
+        let mut session = SessionBus::open_with(&address, patience, options, |_| {}).unwrap();
+        let applications = [":1.1", ":1.2", ":1.3", ":1.4"].map(|sender| AccessibleObject {
+            sender: sender.to_owned(),
+            path: "/org/a11y/atspi/accessible/root".to_owned(),
+        });
+        let answered = who_answers(&mut session, &applications, patience);
+        assert_eq!(answered, [true; 4]);
+        session.shut().unwrap();
+        let asked = applications.map(|application| application.sender);
+        assert_eq!(bus.join().unwrap(), asked);
+    }
 
     // Four applications that answered the first question and then hung cost what one of them does, and they are
     // taken in later. Each one alone would hold the reader for the whole deadline of a request.

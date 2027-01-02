@@ -43,4 +43,7 @@ pub trait ReaderHost: Sync {
 
     /// Tells once that the voice has left the device that was asked for it.
     fn take_device_left(&self) -> bool;
+
+    /// Whether somebody has asked the reader to close and it has not looked at it yet.
+    fn is_end_asked(&self) -> bool;
 }

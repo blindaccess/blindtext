@@ -8,7 +8,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
   exit 1
 fi
 
-for reader_command in curl sha256sum tar meson ninja pkg-config python3 awk paste find; do
+for reader_command in curl sha256sum tar meson ninja pkg-config python3 awk paste find flock; do
   if ! command -v "$reader_command" >/dev/null 2>&1; then
     echo "error: $reader_command is missing; install the dependencies with apt as root" >&2
     exit 1
@@ -27,6 +27,11 @@ pkg-config --atleast-version=2.62 glib-2.0 || {
 }
 
 name_prefix="$HOME/.local/opt/blindtext"
+# A file, or a link that leads nowhere, is not of this script.
+if { [ -e "$name_prefix" ] || [ -L "$name_prefix" ]; } && [ ! -d "$name_prefix" ]; then
+  echo "error: $name_prefix is not a folder, so it is not touched" >&2
+  exit 1
+fi
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-accesibilidad.XXXXXX")
 # What was installed before, until both programs of this version are in its place.
 previous=
@@ -90,12 +95,17 @@ verify_download \
   "https://download.gnome.org/sources/orca/51/orca-51.1.sha256sum"
 
 mkdir -p "$(dirname -- "$name_prefix")"
+# Another run for the same prefix waits, so that a failure never takes away what the other one installed.
+exec 9<"$(dirname -- "$name_prefix")"
+flock -x 9
 copy=$(mktemp -d "$name_prefix.previous.XXXXXX")
 if [ -d "$name_prefix" ]; then
   cp -a -- "$name_prefix" "$copy/prefix" || { rm -rf -- "$copy"; exit 1; }
+else
+  # without -p, whatever appeared there meanwhile stays
+  mkdir -- "$name_prefix" || { rm -rf -- "$copy"; exit 1; }
 fi
 previous=$copy
-mkdir -p "$name_prefix"
 meson setup "$temporary/build-atspi" "$temporary/at-spi2-core-2.62.0" \
   --prefix="$name_prefix" --libdir=lib --buildtype=release --wrap-mode=nodownload \
   -Dgtk2_atk_adaptor=false -Dsystemd_user_dir="$temporary/systemd-user"

@@ -3,6 +3,8 @@ use infrastructure_dbus::{
     DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, WriterMessage,
 };
 
+mod paragraph;
+
 use super::{
     CharacterColor, FontStyle, FormatProvider, MAXIMUM_ATTRIBUTES, MessageText, UnderlineStyle,
     read_format,
@@ -92,6 +94,34 @@ fn collects_segment_attributes_at_requested_position() {
 }
 
 // A spelling marker can coexist with a separate validity warning.
+// Two attributes that say opposite things are both left out, in any order, and the others stay.
+#[test]
+fn opposite_lines_are_not_told() {
+    let read = |entries: &[(&str, &str)]| {
+        let bytes = response(entries, 0, 4);
+        let message = MessageText::decode_message(&bytes).unwrap();
+        read_format(&message, 1, FormatProvider::Atspi)
+            .unwrap()
+            .value_format
+    };
+    let (strike, weight) = (("strikethrough", "true"), ("weight", "700"));
+    for entries in [
+        [strike, ("text-decoration", "none"), weight],
+        [("text-decoration", "none"), weight, strike],
+    ] {
+        let format = read(&entries);
+        assert_eq!(format.decoration.strike, StrikeThrough::Unknown);
+        assert_eq!(format.composition.decoration_lines, None);
+        assert_eq!(format.typography.weight, Some(700));
+    }
+    // an empty value says nothing of the lines
+    let format = read(&[("text-decoration", ""), strike, weight]);
+    assert_eq!(format.decoration.strike, StrikeThrough::Yes);
+    assert_eq!(format.composition.decoration_lines, None);
+    let format = read(&[("text-decoration", "none")]);
+    assert!(format.composition.decoration_lines.is_some());
+}
+
 #[test]
 fn reads_the_exact_spelling_marker_without_overwriting_validity() {
     for (value, misspelled) in [("misspelled", true), ("false", false), ("unknown", false)] {
@@ -319,75 +349,4 @@ fn reads_background_and_foreground_stipple() {
         assert_eq!(layout.background_stipple, expected_background);
         assert_eq!(layout.foreground_stipple, expected_foreground);
     }
-}
-
-// Writer reports paragraph style, line height, writing mode, decoration and alignment.
-#[test]
-fn reads_the_paragraph_and_line_attributes_of_writer() {
-    use domain::{DecorationLines, LineHeight, VerticalAlign, WritingMode};
-
-    let bytes = response(
-        &[
-            ("paragraph-style", "Text Body"),
-            ("line-height", "150%"),
-            ("writing-mode", "rl-tb"),
-            ("text-decoration", "underline line-through"),
-            ("vertical-align", "super"),
-        ],
-        0,
-        2,
-    );
-    let correspondence = MessageText::decode_message(&bytes).unwrap();
-    let value_format = read_format(&correspondence, 0, FormatProvider::Atspi)
-        .unwrap()
-        .value_format;
-    assert_eq!(value_format.paragraph.style_name.as_str(), "Text Body");
-    assert_eq!(
-        value_format.paragraph.line_height,
-        Some(LineHeight::Percent(150))
-    );
-    assert_eq!(
-        value_format.paragraph.writing_mode,
-        Some(WritingMode::RightToLeftTopToBottom)
-    );
-    assert_eq!(
-        value_format.composition.decoration_lines,
-        Some(DecorationLines {
-            underline: true,
-            line_through: true,
-            ..DecorationLines::default()
-        })
-    );
-    assert_eq!(
-        value_format.composition.vertical_align,
-        Some(VerticalAlign::Superscript)
-    );
-}
-
-// Fixed heights round to tenths of a millimetre and unknown words are dropped.
-#[test]
-fn reads_fixed_line_height_and_rejects_unknown_values() {
-    use domain::LineHeight;
-
-    let bytes = response(
-        &[
-            ("line-height", "4.23mm"),
-            ("writing-mode", "diagonal"),
-            ("text-decoration", "underline wavy"),
-            ("vertical-align", "high"),
-        ],
-        0,
-        2,
-    );
-    let correspondence = MessageText::decode_message(&bytes).unwrap();
-    let value_format = read_format(&correspondence, 0, FormatProvider::Atspi)
-        .unwrap()
-        .value_format;
-    assert_eq!(
-        value_format.paragraph.line_height,
-        Some(LineHeight::TenthsOfMillimetre(42))
-    );
-    assert!(value_format.paragraph.writing_mode.is_none());
-    assert!(value_format.composition.decoration_lines.is_none());
-    assert!(value_format.composition.vertical_align.is_none());
 }

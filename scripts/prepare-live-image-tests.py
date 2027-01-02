@@ -91,6 +91,26 @@ class LiveImageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual([path.name for path in self.directory.glob("*l*ive*")], [])
 
+    # Nor does it take the package of another folder for the one that was asked for.
+    def test_a_newline_does_not_lead_to_another_package(self) -> None:
+        asked = self.directory / "Debian package\n"
+        shutil.copytree(self.package, asked)
+        self.package = asked
+        self.assertEqual(self.stage().returncode, 2)
+        self.assertFalse(self.destination.exists())
+
+    # The last step is one: what fails there leaves no half of an image.
+    def test_a_failed_publication_leaves_the_name_free(self) -> None:
+        tools = self.directory / "tools"
+        tools.mkdir()
+        for name in ("python3", "mv"):
+            (tools / name).write_text("#!/bin/sh\nexit 1\n")
+            (tools / name).chmod(0o755)
+        with patch.dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"):
+            self.assertNotEqual(self.stage().returncode, 0)
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(self.stage().returncode, 0)
+
     # Verify the complete configuration and the portable executable's contents.
     def test_stages_accessible_debian_image(self) -> None:
         result = self.stage()

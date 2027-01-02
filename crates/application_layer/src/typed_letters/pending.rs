@@ -244,7 +244,9 @@ impl PendingLetters {
     fn save_written(&mut self, written: Written) {
         // Two objects that write the same are not a repetition: one of them may have to stay quiet.
         if self.insertions.back().is_some_and(|last| {
-            last.source == written.source && repeats(&last.insertion, &written.insertion)
+            last.source == written.source
+                && repeats(&last.insertion, &written.insertion)
+                && is_same_rewrite(last.rewrite, written.rewrite)
         }) {
             return;
         }
@@ -292,6 +294,13 @@ fn repeats(last: &Insertion, next: &Insertion) -> bool {
             hour: last.hour,
             ..*next
         } == *last
+}
+
+// Two whole texts begin with the same letter, and what each one has of new tells them apart. The same text
+// delivered again has nothing new.
+fn is_same_rewrite(last: Option<Insertion>, next: Option<Insertion>) -> bool {
+    let what = |rewrite: Insertion| (rewrite.character, rewrite.place);
+    next.is_none() || last.map(what) == next.map(what)
 }
 
 // A key without anything special.

@@ -275,6 +275,10 @@ mod test_suite {
         );
         assert!(matches!(late, Err(rustix::io::Errno::TIMEDOUT)));
         assert!(matches!(accepted, Some(Ok(()))));
+        // neither is it taken and left
+        server.set_nonblocking(true)?;
+        let waiting = server.accept().map_err(|error| error.kind());
+        assert!(matches!(waiting, Err(std::io::ErrorKind::WouldBlock)));
         std::fs::remove_file(socket_path)?;
         Ok(())
     }

@@ -18,6 +18,11 @@ pub struct BatchMeasured {
     pub with_round_trips: bool,
 }
 
+/// Adds to the count of a session, which stays at its most instead of starting again.
+pub(crate) const fn add_to(total: &mut u32, more: u32) {
+    *total = total.saturating_add(more);
+}
+
 /// How an application responds.
 #[derive(Clone, Debug)]
 pub struct LatencyApplication {
@@ -77,9 +82,12 @@ impl LatencyApplication {
         threshold: Duration,
         limits: &LimitsTimeout,
     ) {
-        self.lots += 1;
-        self.sluggish_items += u32::from(batch.duration > threshold);
-        self.expired_items += u32::from(batch.deadline_elapsed);
+        add_to(&mut self.lots, 1);
+        add_to(
+            &mut self.sluggish_items,
+            u32::from(batch.duration > threshold),
+        );
+        add_to(&mut self.expired_items, u32::from(batch.deadline_elapsed));
         self.worse = self.worse.max(batch.duration);
         if batch.deadline_elapsed {
             self.deadline.note_expired(batch.timeout_used);
@@ -92,7 +100,7 @@ impl LatencyApplication {
 
 #[cfg(test)]
 mod test_suite {
-    use super::{BatchMeasured, LatencyApplication};
+    use super::{BatchMeasured, LatencyApplication, add_to};
     use crate::deadline_adaptive::LimitsTimeout;
     use std::time::Duration;
 
@@ -159,5 +167,25 @@ mod test_suite {
         latency.note_batch(expired_item, ms(100), &LIMITS);
         assert_eq!(latency.timeout_next, ms(40));
         assert_eq!(latency.expired_items, 1);
+    }
+
+    // After a very long session the counts stay at their most, and the application is still a slow one.
+    #[test]
+    fn a_count_never_starts_again() {
+        let mut application = LatencyApplication::new(":1.1", ms(150));
+        application.lots = u32::MAX;
+        application.sluggish_items = u32::MAX;
+        let batch = BatchMeasured {
+            duration: ms(90),
+            timeout_used: ms(150),
+            deadline_elapsed: false,
+            with_round_trips: true,
+        };
+        application.note_batch(batch, ms(10), &LIMITS);
+        let counts = (application.lots, application.sluggish_items);
+        assert_eq!(counts, (u32::MAX, u32::MAX));
+        let mut trips = u32::MAX - 1;
+        add_to(&mut trips, 5);
+        assert_eq!(trips, u32::MAX);
     }
 }

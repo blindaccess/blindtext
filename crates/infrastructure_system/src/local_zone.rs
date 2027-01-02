@@ -22,7 +22,11 @@ struct Counts {
 }
 
 impl Counts {
+    /// Reads a header, which starts with the name of the format and one of its versions.
     fn read(header: &[u8]) -> Option<Self> {
+        if header.get(..4)? != b"TZif" || !matches!(header.get(4)?, 0 | b'2'..=b'9') {
+            return None;
+        }
         let count = |index: usize| -> Option<usize> {
             let start = 20 + index * 4;
             let bytes: [u8; 4] = header.get(start..start + 4)?.try_into().ok()?;
@@ -77,9 +81,6 @@ pub fn local_offset_in(file_path: &Path, now: i64) -> io::Result<i32> {
 
 /// Looks for the offset in the 64-bit block if there is one, or in the 32-bit one.
 fn offset_of(bytes: &[u8], now: i64) -> Option<i32> {
-    if bytes.get(..4)? != b"TZif" {
-        return None;
-    }
     let first = Counts::read(bytes.get(..HEADER)?)?;
     if *bytes.get(4)? == 0 {
         return offset_in_block(bytes.get(HEADER..)?, &first, 4, now);
@@ -99,7 +100,9 @@ fn offset_of(bytes: &[u8], now: i64) -> Option<i32> {
 /// The 64-bit block from version 2 onward, with its counts and the footer.
 fn wide_block<'a>(bytes: &'a [u8], first: &Counts) -> Option<(&'a [u8], Counts, &'a [u8])> {
     let second_start = HEADER + first.block(4);
-    let second = Counts::read(bytes.get(second_start..second_start + HEADER)?)?;
+    let header = bytes.get(second_start..second_start + HEADER)?;
+    // both headers are of one version
+    let second = Counts::read(header).filter(|_| header.get(4) == bytes.get(4))?;
     let data = bytes.get(second_start + HEADER..)?;
     let footer = data.get(second.block(8)..).unwrap_or_default();
     Some((data, second, footer))

@@ -3,6 +3,8 @@
 //! Everything that it needs is mounted by `startup_layer`: the voice, the audio, the keyboard and the bus.
 
 #![forbid(unsafe_code)]
+// a reader whose errors nobody can write goes on talking
+#![deny(clippy::print_stderr)]
 // outside Linux the loop does not exist and its parts are left unused
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 

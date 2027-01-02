@@ -1,6 +1,7 @@
 //! Selection and publication of precomputed Daniela clips.
 
 use std::fmt::Write as _;
+use std::io::{self, Write as _};
 use std::path::Path;
 
 use domain::TextFixed;
@@ -14,18 +15,20 @@ use super::{ErrorPiperEngine, Order, StateThread};
 pub(super) fn load_data(file_path: Option<&Path>, frequency: u32) -> Option<PackageDaniela> {
     let file_path = file_path?;
     if frequency != ClipDaniela::FREQUENCY_HZ {
-        eprintln!(
-            "paquete Daniela {}: frecuencia incompatible",
-            file_path.display()
+        let path = file_path.display();
+        let _ = writeln!(
+            io::stderr(),
+            "paquete Daniela {path}: frecuencia incompatible"
         );
         return None;
     }
     match PackageDaniela::open_resource(file_path) {
         Ok(bundle) => Some(bundle),
         Err(error) => {
-            eprintln!(
-                "paquete Daniela {}: {error}. Se continúa con la síntesis.",
-                file_path.display(),
+            let path = file_path.display();
+            let _ = writeln!(
+                io::stderr(),
+                "paquete Daniela {path}: {error}. Se continúa con la síntesis."
             );
             None
         }

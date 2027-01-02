@@ -4,6 +4,7 @@ set -eu
 [ "$#" -eq 2 ] || { echo "Usage: $0 PACKAGE_DIRECTORY NEW_BUILD_DIRECTORY" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 package=$(CDPATH='' cd -- "$1" && pwd)
+[ "$package" -ef "$1" ] || { echo "The name of the package directory has a newline at its end." >&2; exit 2; }
 destination=$2
 live_files="$root/project_data/live"
 
@@ -72,8 +73,7 @@ install -m 644 "$live_files/reader-settings.gschema.override" \
 install -m 755 "$live_files/compile-reader-settings.hook.chroot" \
   "$config/hooks/normal/0100-blindtext-settings.hook.chroot"
 install -m 755 "$live_files/build-live-image.sh" "$destination/build-live-image.sh"
-# This fails, and replaces nothing, if somebody took the name in between.
-mkdir -- "$finished"
-mv -- "$destination"/* "$finished/"
+# In one step: it fails, and replaces nothing, if somebody took the name in between.
+python3 -I "$root/scripts/lib/publish_directory.py" "$destination" "$finished"
 printf '%s\n' "Live image configuration prepared in $finished" \
   "Run its build-live-image.sh on Debian 13 to produce the ISO."

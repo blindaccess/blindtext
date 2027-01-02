@@ -67,6 +67,25 @@ fn a_text_is_not_said_again_by_what_was_added_to_it() {
     assert!(history.remember(added(log, second, "hello."), holds));
 }
 
+// Two people answer the same in a chat, and only the second answer of one of them is a repetition.
+#[test]
+fn two_equal_messages_of_a_chat_are_both_said() {
+    let [log, first, second] = [1, 2, 3].map(|id| ObjectId::new(id).unwrap());
+    let start = Instant::now();
+    let holds = |outer: ObjectId, inner: ObjectId| outer == log && inner != log;
+    let added = |part| Notice {
+        part,
+        ..notice(log, "Yes", start)
+    };
+    let mut history = NoticeHistory::default();
+    assert!(history.remember(added(first), holds));
+    assert!(history.remember(added(second), holds));
+    assert!(!history.remember(added(second), holds));
+    // the log that tells its own text again has nothing new
+    assert!(!history.remember(notice(log, "Yes", start), holds));
+    assert_eq!(history.notices.iter().flatten().count(), 2);
+}
+
 // A notice that nobody took leaves the nine ones before, and the user where they were.
 #[test]
 fn a_refused_notice_changes_nothing() {

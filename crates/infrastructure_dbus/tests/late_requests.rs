@@ -29,14 +29,15 @@ mod linux {
 
     // Connect the loop to a peer of the test that reads only when it wants.
     fn connect() -> Outcome<(ThreadLoop, ClientLoop, UnixStream)> {
-        let path = std::env::temp_dir().join(format!("blindtext-late-{}.sock", std::process::id()));
+        // the folder goes away with the socket, also when something fails
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("late.sock");
         let server = UnixListener::bind(&path)?;
         let limit = Instant::now() + Duration::from_secs(2);
         let address = crate::common::address::unix_path_address(&path);
         let mut connection = ConnectionUnix::establish_connection(&address, limit)?;
         let (peer, _) = server.accept()?;
         assert!(connection.confirm_connection()?);
-        std::fs::remove_file(&path)?;
         let configuration = ConfigurationLoop {
             requests: 4096,
             orders: 64,

@@ -105,6 +105,8 @@ pub struct FocusCount {
     current: Option<FocusTally>,
     /// The last window that was prepared whole, until the next focus.
     prepared: Option<ObjectAddress>,
+    /// The same one, while nobody knows the window of the focus in progress.
+    unsettled: Option<ObjectAddress>,
 }
 
 impl FocusCount {
@@ -126,13 +128,30 @@ impl FocusCount {
         }
     }
 
-    /// Starts another focus, with the window in front.
-    pub fn open(&mut self, front: Option<&ObjectAddress>) {
-        let prepared = self.prepared.take();
+    /// Starts another focus. Its window may not be known yet, and the one in front may still be another.
+    pub fn open(&mut self, window: Option<&ObjectAddress>) {
+        self.unsettled = self.prepared.take();
         self.current = Some(FocusTally {
-            was_prepared: prepared.is_some() && prepared.as_ref() == front,
+            was_prepared: false,
             was_whole: true,
         });
+        if window.is_some() {
+            self.settle(window);
+        }
+    }
+
+    /// Tells whether the window of the focus in progress is still to be known.
+    #[must_use]
+    pub const fn is_unsettled(&self) -> bool {
+        self.unsettled.is_some()
+    }
+
+    /// The window of the focus in progress is known, or nobody will know it.
+    pub fn settle(&mut self, window: Option<&ObjectAddress>) {
+        let prepared = self.unsettled.take();
+        if let Some(current) = &mut self.current {
+            current.was_prepared = prepared.is_some() && prepared.as_ref() == window;
+        }
     }
 
     /// Ends the focus in progress, if there is one.
@@ -229,6 +248,21 @@ mod test_suite {
             // and it is used once
             count.open(mail.as_ref());
             assert!(!count.close().unwrap().was_prepared);
+        }
+    }
+
+    // The window of a focus may be known after it, and then its preparation is still its own or not.
+    #[test]
+    fn a_focus_waits_to_know_its_window() {
+        let [mail, notes] = ["/mail", "/notes"].map(|path| address(window(path)));
+        for (found, expected) in [(&mail, true), (&notes, false), (&None, false)] {
+            let mut count = FocusCount::default();
+            count.note_prepared(mail);
+            count.open(None);
+            assert!(count.is_unsettled());
+            count.settle(found.as_ref());
+            assert!(!count.is_unsettled());
+            assert_eq!(count.close().unwrap().was_prepared, expected);
         }
     }
 

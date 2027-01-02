@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::applications::AppQueries;
 use crate::applications::RequestSelectionText;
-use crate::applications::Service;
 use accessible_mirror::{ViewObject, interfaces::Interface, option_flags};
 use application_layer::queries::{
     AskedSelection, QueryRefusal, QuerySelectionText, SelectionDifference, SelectionQueries,
@@ -67,7 +67,7 @@ impl SelectionRequest {
     }
 
     // Leave the question without an answer.
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         self.waiting = None;
         if self.cause.take().is_some() {
             service.cancel_selection_text(&mut self.request);

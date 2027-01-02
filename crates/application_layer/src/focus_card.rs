@@ -261,10 +261,19 @@ mod test_suite {
         let view = mirror.accessible_object(object).unwrap();
         assert!(card.is_renamed(&view));
         let name = field_of(ObjectProperty::Name);
+        // another one of the same button, which still has the name of before
+        let mut waiting = SaidCard::default();
+        waiting.remember(
+            &mirror_with(SENDER, PATH, "Result", Role::ControlButton)
+                .accessible_object(object)
+                .unwrap(),
+            WHOLE_CARD,
+        );
         card.remember(&view, WHOLE_CARD & !name);
         assert_eq!(news(&mut card, &mirror, name), "Three found");
+        assert!(waiting.is_renamed(&mirror.accessible_object(object).unwrap()));
         declare_old(&mut mirror, SENDER, PATH, "accessible-name");
-        assert!(!SaidCard::default().is_renamed(&mirror.accessible_object(object).unwrap()));
+        assert!(!waiting.is_renamed(&mirror.accessible_object(object).unwrap()));
     }
 
     // A name that may be old is asked first, and it is not taken for the new one.

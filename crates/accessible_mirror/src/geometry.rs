@@ -1,6 +1,7 @@
 use domain::ObjectId;
 
 use super::Mirror;
+use crate::navigation_target::desktop_window;
 use crate::option_flags;
 
 // Stores a rectangle in pixels relative to the window.
@@ -17,16 +18,25 @@ pub struct Extents {
 pub struct ExtentsRevision {
     id: ObjectId,
     revision: u32,
+    window: Option<ObjectId>,
 }
 
 impl Mirror {
+    // Tell whether the window of a box is not any more the one of its object, which may hang from
+    // something that went to another window.
+    fn has_changed_window(&self, id: ObjectId, window: Option<ObjectId>) -> bool {
+        window.is_some() && desktop_window(self, id) != window
+    }
+
     /// Reads the current box of the object.
     #[must_use]
     pub fn extents(&self, id: ObjectId) -> Option<Extents> {
         let (_, table, slot_index) = self.locate(id)?;
         let slot = table.slot_index(slot_index)?;
-        (!slot.has(option_flags::DEFUNCT | option_flags::MARKER | option_flags::OBSOLETE_GEOMETRY))
-            .then_some(slot.extents)
+        let is_old = slot
+            .has(option_flags::DEFUNCT | option_flags::MARKER | option_flags::OBSOLETE_GEOMETRY)
+            || self.has_changed_window(id, slot.extents_window);
+        (!is_old).then_some(slot.extents)
     }
 
     /// Identifies the revision that can complete a new query.
@@ -37,11 +47,16 @@ impl Mirror {
         (!slot.has(option_flags::DEFUNCT | option_flags::MARKER)).then_some(ExtentsRevision {
             id,
             revision: slot.extents_revision,
+            window: desktop_window(self, id),
         })
     }
 
     /// Discards replies from objects invalidated or evicted during the query.
     pub fn store_extents(&mut self, source: ExtentsRevision, extents: Extents) -> bool {
+        if self.has_changed_window(source.id, source.window) {
+            return false;
+        }
+        let window = desktop_window(self, source.id);
         let Some((application, _, slot_index)) = self.locate(source.id) else {
             return false;
         };
@@ -55,7 +70,7 @@ impl Mirror {
         else {
             return false;
         };
-        slot.extents = extents;
+        (slot.extents, slot.extents_window) = (extents, window);
         slot.option_flags &= !option_flags::OBSOLETE_GEOMETRY;
         true
     }
@@ -63,10 +78,10 @@ impl Mirror {
 
 #[cfg(test)]
 mod test_suite {
-    use domain::{Role, StateSet};
+    use domain::{ReferenceObject, Role, StateSet};
 
     use super::*;
-    use crate::{LimitsMirror, interfaces::Interfaces};
+    use crate::{Change, ChangeNotice, LimitsMirror, interfaces::Interfaces};
 
     // Registers an object with a full record in the mirror.
     fn register_object(mirror: &mut Mirror, path: &str) -> ObjectId {
@@ -76,6 +91,49 @@ mod test_suite {
         editor.interfaces(Interfaces::default());
         editor.index_card("Texto", "", 0, Some((":1.1", "/org/a11y/atspi/null")));
         editor.id().unwrap()
+    }
+
+    // The boxes inside a panel are measured from its window, so they are not good in another one.
+    #[test]
+    fn a_panel_in_another_window_leaves_the_boxes_inside_it() {
+        const BUS: &str = ":1.1";
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
+        mirror.register_application(BUS).unwrap();
+        for (path, parent, role) in [
+            ("/root", "/registry", Role::ApplicationInstance),
+            ("/one", "/root", Role::Pane),
+            ("/two", "/root", Role::Pane),
+            ("/box", "/one", Role::Panel),
+            ("/panel", "/one", Role::Panel),
+            ("/text", "/panel", Role::TextContent),
+        ] {
+            register_object(&mut mirror, path);
+            let mut editor = mirror.edit(BUS, path).unwrap();
+            editor.index_card("", "", 0, Some((BUS, parent)));
+            editor.role(role.number());
+        }
+        let text = mirror.id_of(BUS, "/text").unwrap();
+        let extents = Extents::default();
+        let first = mirror.extents_revision(text).unwrap();
+        assert!(mirror.store_extents(first, extents));
+        for (parent, is_kept) in [("/box", true), ("/two", false)] {
+            let late = mirror.extents_revision(text).unwrap();
+            let parent = ReferenceObject {
+                sender: BUS,
+                path: parent,
+            };
+            mirror.apply(&ChangeNotice {
+                object: ReferenceObject {
+                    sender: BUS,
+                    path: "/panel",
+                },
+                change: Change::Parent(Some(parent)),
+            });
+            assert_eq!(mirror.extents(text).is_some(), is_kept);
+            assert_eq!(mirror.store_extents(late, extents), is_kept);
+        }
+        let current = mirror.extents_revision(text).unwrap();
+        assert!(mirror.store_extents(current, extents) && mirror.extents(text).is_some());
     }
 
     // Checks that the loss of events invalidates the box and the pending reply.

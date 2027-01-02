@@ -171,3 +171,30 @@ fn an_end_without_an_answer_is_asked_again() {
     bars.note_unanswered(object(3), now);
     assert_eq!(bars.next_bar(now + PAUSE_WITHOUT_ROOM), None);
 }
+
+// The bars that change fill their places, and the end that had no room for its question keeps its own.
+#[test]
+fn an_end_without_room_goes_back_to_its_own_place() {
+    let start = Instant::now();
+    let bar = |id| ObjectId::new(id).unwrap();
+    let mut watch = ProgressWatch::default();
+    assert!(watch.admit(value(start, (0, 1, 50.0))) && !watch.admit(value(start, (0, 2, 100.0))));
+    for id in 100..116 {
+        watch.enqueue(bar(id));
+    }
+    let mut now = start + PHRASE_GAP;
+    assert_eq!(watch.next_bar(now), Some(bar(100)));
+    watch.enqueue(bar(100));
+    for _ in 0..2 {
+        assert_eq!(watch.next_bar(now), Some(bar(2)));
+        watch.ask_later(bar(2), now);
+        assert_eq!(watch.next_bar(now), None);
+        now += PAUSE_WITHOUT_ROOM;
+    }
+    // a question that is not answered leaves it between the changes too
+    assert_eq!(watch.next_bar(now), Some(bar(2)));
+    watch.note_unanswered(bar(2), now);
+    now += PAUSE_WITHOUT_ROOM;
+    assert_eq!(watch.next_bar(now), Some(bar(101)));
+    assert_eq!(watch.next_bar(now), Some(bar(2)));
+}

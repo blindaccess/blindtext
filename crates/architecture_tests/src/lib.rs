@@ -8,6 +8,7 @@ pub mod layers;
 pub mod lexicon;
 pub mod mentions;
 pub mod model;
+pub mod module_paths;
 pub mod policy_unsafe;
 pub mod reading;
 pub mod report;

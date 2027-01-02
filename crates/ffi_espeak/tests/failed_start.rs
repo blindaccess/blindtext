@@ -5,6 +5,37 @@
 /// Says to a copy of this program that it is the one that starts eSpeak.
 #[cfg(target_os = "linux")]
 const CHILD: &str = "BLINDTEXT_ESPEAK_FAILED_START";
+/// What the child says after both of its checks.
+#[cfg(target_os = "linux")]
+const CHECKED: &str = "both failed starts were checked";
+
+/// A folder that goes away with the test.
+#[cfg(target_os = "linux")]
+struct DirectoryTemporary(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl DirectoryTemporary {
+    fn new() -> Self {
+        let mark = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "blindtext-espeak-inicio-fallido-{}-{mark}",
+            std::process::id()
+        ));
+        // `create_dir` fails if it exists; a foreign path is never reused or cleaned.
+        std::fs::create_dir(&directory).unwrap();
+        Self(directory)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for DirectoryTemporary {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 // eSpeak starts once per process, so the start that has to fail has a process of its own.
 #[cfg(target_os = "linux")]
@@ -12,31 +43,15 @@ const CHILD: &str = "BLINDTEXT_ESPEAK_FAILED_START";
 fn a_start_without_data_is_told() {
     use std::fs::{self, File};
     use std::process::{Command, Stdio};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-    struct DirectoryTemporary(std::path::PathBuf);
-    impl Drop for DirectoryTemporary {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use std::time::Duration;
 
     if std::env::var_os(CHILD).is_some() {
         child();
         return;
     }
 
-    let mark = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let directory = std::env::temp_dir().join(format!(
-        "blindtext-espeak-inicio-fallido-{}-{mark}",
-        std::process::id()
-    ));
-    // `create_dir` fails if it exists; a foreign path is never reused or cleaned.
-    fs::create_dir(&directory).unwrap();
-    let _guard = DirectoryTemporary(directory.clone());
+    let guard = DirectoryTemporary::new();
+    let directory = guard.0.clone();
     let project_data = directory.join("datos");
     fs::create_dir(&project_data).unwrap();
 
@@ -55,6 +70,12 @@ fn a_start_without_data_is_told() {
     assert!(
         current_status.is_some_and(|status| status.success()),
         "el hijo superó los cinco segundos o terminó mal, {current_status:?}: {}",
+        read_output(&directory)
+    );
+    // a child that checked nothing also ends well
+    assert!(
+        read_output(&directory).contains(CHECKED),
+        "{}",
         read_output(&directory)
     );
 }
@@ -106,6 +127,7 @@ fn child() {
         PreparationEspeak::new(),
         Err(ErrorEspeak::CycleClaimed)
     ));
+    println!("{CHECKED}");
 }
 
 /// On platforms without the Linux adapter nothing is tested, and whoever asks for it is told.

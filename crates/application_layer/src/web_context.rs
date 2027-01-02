@@ -13,7 +13,8 @@ use messages::{
     web::{write_web_cell_position, write_web_container},
 };
 
-const MAXIMUM_WEB_CONTEXTS: usize = 12;
+/// How many containers are told at most when many of them change at once, the nearest ones.
+const MAXIMUM_TOLD: usize = 12;
 
 /// Identifies the document and the object under the reading cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,10 +102,12 @@ impl WebContext {
             .zip(&current.containers)
             .take_while(|(a, b)| a == b)
             .count();
-        for &previous in previous.containers[common..].iter().rev() {
+        let left = previous.containers[common..].iter().rev();
+        for &previous in left.take(MAXIMUM_TOLD) {
             write_container(output, mirror, previous, language, false)?;
         }
-        for &container in &current.containers[common..] {
+        let entered = &current.containers[common..];
+        for &container in &entered[entered.len().saturating_sub(MAXIMUM_TOLD)..] {
             write_container(output, mirror, container, language, true)?;
         }
         if let Some(cell) = current.cell.filter(|cell| Some(*cell) != previous.cell) {
@@ -192,9 +195,7 @@ impl DocumentContext {
         if self.cell.is_none() {
             self.cell = web_cell(mirror, view);
         }
-        if self.containers.len() < MAXIMUM_WEB_CONTEXTS
-            && let Some(kind) = kind_of(mirror, view)
-        {
+        if let Some(kind) = kind_of(mirror, view) {
             self.containers.push(Container {
                 object: view.id,
                 kind,
@@ -287,6 +288,45 @@ mod tests {
             let said = leave(role);
             assert!(!said.is_empty() && !said.contains("hunter2"), "{said}");
         }
+    }
+
+    // Moving between two deep lists only tells the one that changes, and a long way tells the nearest.
+    #[test]
+    fn a_deep_list_tells_only_what_changes() {
+        let mut mirror = mirror_with(SENDER, "/page", "", Role::DocumentWeb);
+        let mut add = |path: &str, parent: &str, role: Role, name: &str| {
+            let mut object = mirror.edit(SENDER, path).unwrap();
+            object.index_card(name, "", 0, Some((SENDER, parent)));
+            object.role(role.number());
+            object.states(domain::StateSet::default());
+            object.interfaces(accessible_mirror::interfaces::Interfaces::default());
+        };
+        let mut parent = "/page".to_owned();
+        for level in 1..=13 {
+            let list = format!("/list{level}");
+            add(&list, &parent, Role::List, &format!("level{level}."));
+            add(&format!("/text{level}"), &list, Role::Paragraph, "");
+            parent = list;
+        }
+        let mut context = WebContext::default();
+        let mut told = |level: u32| {
+            let origin = WebContextOrigin {
+                document: mirror.id_of(SENDER, "/page").unwrap(),
+                object: mirror.id_of(SENDER, &format!("/text{level}")).unwrap(),
+            };
+            let mut said = String::new();
+            context
+                .write_transition(&mut said, &mirror, origin, SessionLanguage::English)
+                .unwrap();
+            (1..=13)
+                .filter(|level| said.contains(&format!("level{level}.")))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(told(12), (1..=12).collect::<Vec<_>>());
+        assert_eq!(told(13), [13]);
+        assert_eq!(told(12), [13]);
+        assert_eq!(told(1), (2..=12).collect::<Vec<_>>());
+        assert_eq!(told(13), (2..=13).collect::<Vec<_>>());
     }
 
     // The table gives the same cell to another row, and its new place is told once.

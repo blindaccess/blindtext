@@ -233,6 +233,15 @@ impl<const N: usize> ProcessorAudio<N> {
         self.generation_changed = false;
         // looked at before the ring: a phrase that is noted later had nothing here to be missed
         let was_pending = self.is_phrase_pending();
+        self.fill_block(output_result, (begun, was_pending))
+    }
+
+    /// Fills the destination with what the ring has now, and counts the gap of a phrase that goes on.
+    fn fill_block(
+        &mut self,
+        output_result: &mut [f32],
+        (begun, was_pending): (Instant, bool),
+    ) -> SummaryAudio {
         output_result.fill(0.0);
         let mut summary = SummaryAudio::default();
         let mut cursor = 0;
@@ -270,7 +279,8 @@ impl<const N: usize> ProcessorAudio<N> {
         self.note_callback(
             begun,
             output_result.len(),
-            there_was_silence && was_pending,
+            // a phrase that began in this same block has already sounded
+            there_was_silence && (was_pending || summary.copied_items > 0),
             summary.disconnected,
         );
         summary
@@ -407,6 +417,31 @@ mod test_suite {
         assert_eq!(control.cuts_audio().subruns, 0);
         processor.process_and_notify(&mut output_result);
         assert_eq!(control.cuts_audio().subruns, 1);
+    }
+
+    // The first block comes after the look at the phrase and before the one at the ring. It sounds and ends
+    // in the middle of the callback, which is a cut, and nothing of it is one if it comes too late.
+    #[test]
+    fn a_phrase_that_begins_and_stops_in_one_block_is_a_subrun() {
+        use application_layer::AudioOutput as _;
+
+        for (is_late, expected) in [(false, 1), (true, 0)] {
+            let (control, mut producer, mut processor) =
+                super::super::create_stream_audio::<2>(4).unwrap();
+            let mark = control.current().unwrap();
+            producer.prepare_generation(&mark).unwrap();
+            let before = (Instant::now(), processor.is_phrase_pending());
+            if !is_late {
+                assert_eq!(producer.author(&[1., 1.]), Ok(2));
+            }
+            let mut output = [9.; 4];
+            let summary = processor.fill_block(&mut output, before);
+            assert_eq!(summary.copied_items, if is_late { 0 } else { 2 });
+            if is_late {
+                assert_eq!(producer.author(&[1., 1.]), Ok(2));
+            }
+            assert_eq!(control.cuts_audio().subruns, expected);
+        }
     }
 
     // A writer that is held between its block and its note is overtaken by a cut of the keyboard.

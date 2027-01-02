@@ -52,22 +52,45 @@ fn unpack_once(zip: &Path, folder: &Path, name: &Path) -> Result<(), Lack> {
     if fs::symlink_metadata(&place).is_ok() {
         return Err(Lack::Place);
     }
-    unpack(zip, folder, name).map_err(|_| Lack::Damaged)
+    unpack(zip, folder, name).map_err(|error| lack_of(&error))
+}
+
+// Why a `.zip` could not be unpacked. Only one with a wrong format has to be downloaded again.
+fn lack_of(error: &io::Error) -> Lack {
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Lack::Room,
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => Lack::Permission,
+        io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof | io::ErrorKind::FileTooLarge => {
+            Lack::Damaged
+        }
+        _ => Lack::Unpacked,
+    }
 }
 
 // Unpack in a hidden folder of its own that takes its name only when it is whole. What was in the
 // folder stays, whatever its name is.
 fn unpack(zip: &Path, folder: &Path, name: &Path) -> io::Result<()> {
-    let bytes = ffi_linux::read_regular(zip, LARGEST_ZIP).map_err(io::Error::other)?;
+    let bytes = ffi_linux::read_regular(zip, LARGEST_ZIP)?;
     let partial = create_partial(folder, name)?;
     let whole = folder.join(name);
-    let outcome = write_contents(&bytes, &partial).and_then(|()| fs::rename(&partial, &whole));
+    let written = write_contents(&bytes, &partial).map_err(wrong_names);
+    let outcome = written.and_then(|()| fs::rename(&partial, &whole));
     if outcome.is_ok() {
         return Ok(());
     }
     let _ = fs::remove_dir_all(&partial);
     // another search may have unpacked it meanwhile
     if whole.is_dir() { Ok(()) } else { outcome }
+}
+
+// Two names of the zip that fight for a place are a wrong file: nobody else writes in that folder.
+fn wrong_names(error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::AlreadyExists
+        | io::ErrorKind::NotADirectory
+        | io::ErrorKind::IsADirectory => zip_reader::damaged(),
+        _ => error,
+    }
 }
 
 // Create a hidden folder with a name that nobody had.
@@ -147,4 +170,44 @@ fn inner_path(entry: &Entry<'_>) -> io::Result<PathBuf> {
     Ok(parts
         .filter(|part| matches!(part, Component::Normal(_)))
         .collect())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    // A whole file is not asked for again because there was no room or no permission.
+    #[test]
+    fn only_a_wrong_file_is_damaged() {
+        for (kind, expected) in [
+            (io::ErrorKind::StorageFull, Lack::Room),
+            (io::ErrorKind::QuotaExceeded, Lack::Room),
+            (io::ErrorKind::PermissionDenied, Lack::Permission),
+            (io::ErrorKind::ReadOnlyFilesystem, Lack::Permission),
+            (io::ErrorKind::Interrupted, Lack::Unpacked),
+        ] {
+            assert_eq!(lack_of(&kind.into()), expected);
+        }
+        assert_eq!(lack_of(&zip_reader::damaged()), Lack::Damaged);
+    }
+
+    // The folder of the voices lets nobody write in it.
+    #[test]
+    fn a_folder_without_permission_is_told() {
+        let temporary = tempfile::tempdir().unwrap();
+        let folder = temporary.path();
+        fs::write(folder.join("Ana.zip"), "").unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o500)).unwrap();
+        // who can do everything writes there all the same
+        let is_bound = fs::write(folder.join("probe"), "").is_err();
+        let refused = unpack_new(folder);
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        if is_bound {
+            assert_eq!(refused, [("Ana".to_owned(), Lack::Permission)]);
+        }
+        assert_eq!(unpack_new(folder), [("Ana".to_owned(), Lack::Damaged)]);
+    }
 }

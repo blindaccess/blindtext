@@ -205,6 +205,7 @@ fn read_format(
             save_attribute(&mut value_format, keycode, value, provider).ok()?;
         }
     }
+    paragraph::drop_contradictions(&mut value_format);
     Some(SegmentFormat {
         value_format,
         range_extent,

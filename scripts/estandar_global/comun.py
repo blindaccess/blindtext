@@ -186,6 +186,11 @@ def validate_reduction(content: dict[str, Any], previous_entries: dict[str, Any]
         previous = previous_entries.get(identity_of(item))
         if item.get("excepcion"):
             continue
+        if previous is not None and previous.get("excepcion"):
+            raise ValueError(
+                "An exception lost its reason and its decision, which stay until it is corrected: "
+                + identity_of(item)
+            )
         if previous is None or item["medida"] > previous["medida"]:
             raise ValueError(
                 "The list adds or raises debt without an exception: " + identity_of(item)

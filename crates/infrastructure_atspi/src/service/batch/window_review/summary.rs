@@ -27,12 +27,20 @@ fn count_page_roles(mirror: &Mirror, request: &RequestPageSummary) -> PageSummar
         .paths()
         .filter_map(|path| mirror.id_of(&request.sender, path));
     for object in objects.filter(|&object| web_document(mirror, object) == Some(request.document)) {
-        let Some(view) = mirror.accessible_object(object).filter(|view| {
-            !view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES)
-                && object_current(view.states)
-        }) else {
+        let Some(view) = mirror
+            .accessible_object(object)
+            .filter(|view| !view.defunct())
+        else {
             continue;
         };
+        if view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES) {
+            // it changed after the visit, and may be one more of any kind
+            summary.partial = true;
+            continue;
+        }
+        if !object_current(view.states) {
+            continue;
+        }
         match view.role {
             Role::Title => summary.headings += 1,
             Role::Link => summary.links += 1,
@@ -90,5 +98,41 @@ impl PageSummaryQueries for ServiceMirror {
 
     fn cancel_page_summary(&mut self, request: &mut RequestPageSummary) {
         request.discovery.cancel(self);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use accessible_mirror::test_objects::{declare_old, web_page};
+
+    use super::*;
+
+    // A link that changed after its visit may still be one, so the count says that it is not whole.
+    #[test]
+    fn a_link_that_changed_leaves_the_count_unfinished() {
+        const SENDER: &str = ":1.7";
+        for has_changed in [false, true] {
+            let mut mirror = web_page(SENDER, "/page", &["/one", "/two"]);
+            for path in ["/one", "/two"] {
+                let mut link = mirror.edit(SENDER, path).unwrap();
+                link.role(Role::Link.number());
+            }
+            let mut discovery = DocumentDiscovery::new("/page", DiscoveryScope::Document).unwrap();
+            for path in ["/one", "/two"] {
+                discovery.note_seen(path);
+            }
+            if has_changed {
+                declare_old(&mut mirror, SENDER, "/one", "accessible-role");
+            }
+            let request = RequestPageSummary {
+                document: mirror.id_of(SENDER, "/page").unwrap(),
+                sender: SENDER.to_owned(),
+                discovery,
+            };
+            let summary = count_page_roles(&mirror, &request);
+            let expected = if has_changed { (1, true) } else { (2, false) };
+            assert_eq!((summary.links, summary.partial), expected);
+        }
     }
 }

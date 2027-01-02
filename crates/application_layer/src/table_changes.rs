@@ -88,7 +88,8 @@ impl TableChanges {
     /// that is missing.
     #[must_use]
     pub fn is_news(&self, field: FieldTable, text: &TableText) -> bool {
-        let is_same = !text.trimmed() && text.as_str() == self.said[field.item_index()].as_str();
+        let said = &self.said[field.item_index()];
+        let is_same = !text.trimmed() && !said.trimmed() && text.as_str() == said.as_str();
         !text.is_empty() && !is_same
     }
 
@@ -155,6 +156,23 @@ mod test_suite {
         changes.note(field, title("Costs"), SENDER);
         changes.leave();
         assert!(changes.next().is_none() && changes.table().is_none());
+    }
+
+    // What was cut had another end, so the same letters without it are another title.
+    #[test]
+    fn a_whole_title_is_not_the_one_that_was_cut() {
+        let field = FieldTable::Title;
+        let mut changes = TableChanges::default();
+        changes.follow(ObjectId::new(1).unwrap());
+        let letters = "a".repeat(257);
+        for (length, is_news) in [(257, true), (256, true), (256, false)] {
+            changes.note(field, title(&letters[..length]), SENDER);
+            let Some((_, TableContent::Text(text))) = changes.next() else {
+                panic!("the title does not wait");
+            };
+            assert_eq!(changes.is_news(field, &text), is_news, "{length}");
+            changes.finish(field, text);
+        }
     }
 
     // A header of another application is not asked, and one that goes away can be said again.

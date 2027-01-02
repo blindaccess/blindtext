@@ -270,6 +270,10 @@ impl ReaderLoop {
     /// assembles in the buffer the full focus with what the mirror knows, without requesting
     /// anything from the bus.
     fn assemble_where_i_am(&mut self) -> bool {
+        // the object of before may still be there, and the user is not in it
+        if self.has_lost_focus() {
+            return false;
+        }
         self.desk.phrase.clear();
         let (service, language) = (self.desk.live.service_ref(), self.desk.language);
         // a label may be of a password since its name was asked
@@ -306,12 +310,8 @@ impl ReaderLoop {
         let has_old_states = self.focus_has_old_states();
         let continuation = &mut self.commands.continuation;
         write_details(continuation, accessible_object, has_old_states, language);
-        if !self.commands.continuation.is_empty() {
-            let _ = self.desk.phrase.write_str(", ");
-            let _ = self
-                .desk
-                .phrase
-                .write_str(self.commands.continuation.as_str());
+        if !continuation.is_empty() {
+            let _ = write!(self.desk.phrase, ", {}", continuation.as_str());
         }
         // a number that was cut would be another one
         say_if_cut(&mut self.desk.phrase, sentence_cut(language));

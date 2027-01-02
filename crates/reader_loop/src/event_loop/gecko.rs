@@ -3,7 +3,7 @@
 use application_layer::queries::AttributeQueries;
 use std::collections::VecDeque;
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
 use accessible_mirror::{
     Mirror,
     navigation_target::{find_document, web_document},
@@ -13,7 +13,7 @@ use domain::{AccessibleEvent, ObjectId, ReferenceObject, Role, State, object_cur
 use super::ReaderLoop;
 
 // Identify the application from its declared toolkit.
-pub(super) fn is_gecko(service: &Service, bus: &str) -> bool {
+pub(super) fn is_gecko(service: &AppQueries, bus: &str) -> bool {
     service
         .label_of(bus)
         .and_then(|label| label.toolkit())
@@ -67,7 +67,7 @@ impl ReaderLoop {
 
 // Leave web menus to the document and ignore closed or stale popups.
 pub(super) fn menu_shown(
-    service: &Service,
+    service: &AppQueries,
     event: &AccessibleEvent<'_>,
     focus_source: ReferenceObject<'_>,
 ) -> bool {

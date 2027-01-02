@@ -88,10 +88,13 @@ def read_report(command: list[str]) -> list[dict]:
     return report
 
 
-# A script can also have no extension: its first line says what it is.
+# A script can also have another extension, or none: its first line says what it is.
 def list_scripts(pattern: str, is_kind: Callable[[Path], bool]) -> list[str]:
-    bare = [name for name in list_files("*") if not Path(name).suffix and is_kind(Path(name))]
-    return sorted([*list_files(pattern), *bare])
+    known = {".sh", ".py"}
+    bare = [
+        name for name in list_files("*") if Path(name).suffix not in known and is_kind(Path(name))
+    ]
+    return sorted({*list_files(pattern), *bare})
 
 
 # The names in the first line, where the interpreter can come after `env` and its options.

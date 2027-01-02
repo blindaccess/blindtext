@@ -1,22 +1,24 @@
 //! The deferred registration against a registry that the test scripts.
 
 use super::{RecordDeferred, RecordInProgress, ResponseRecord, SessionBus, TaskRecord};
+use crate::event_list::reader_events;
 use crate::session::OptionsSession;
 use crate::tests_common::fake_peer;
 use infrastructure_dbus::{DirectoryPath, TypeUnique};
 use std::os::unix::net::UnixListener;
 use std::time::{Duration, Instant};
 
-// A registry that refuses every subscription and lists one application.
-fn refusing_registry(server: &UnixListener) -> usize {
+// A registry that refuses every subscription and lists one application. Gives what it was asked, in order.
+fn refusing_registry(server: &UnixListener) -> Vec<[String; 2]> {
     let mut stream = fake_peer::accept(server);
-    let mut listed = 0;
+    let mut asked = Vec::new();
     while let Some(call) = fake_peer::read_call(&mut stream) {
-        if call.member != "GetChildren" {
+        let is_list = call.member == "GetChildren";
+        asked.push([call.member, call.text]);
+        if !is_list {
             fake_peer::answer(&mut stream, call.serial, None, |_| {});
             continue;
         }
-        listed += 1;
         fake_peer::answer(&mut stream, call.serial, Some("a(so)"), |body| {
             let element = TypeUnique::new(b"(so)").unwrap();
             let listing = body.open_list(element).unwrap();
@@ -28,7 +30,7 @@ fn refusing_registry(server: &UnixListener) -> usize {
             body.close_list(listing).unwrap();
         });
     }
-    listed
+    asked
 }
 
 #[test]
@@ -69,7 +71,8 @@ fn lists_applications_after_subscription_error() {
     );
     assert_eq!(registration.retry.take_due(due), Some(0));
     session.shut().unwrap();
-    assert_eq!(registry.join().unwrap(), 1);
+    let expected = [["RegisterEvent", reader_events()[0]], ["GetChildren", ""]];
+    assert_eq!(registry.join().unwrap(), expected);
 }
 
 #[test]

@@ -12,9 +12,13 @@ published_reader() {
     reader=~/paquetes/blindtext-$version-$release-$(uname -m)/blindtext
     [ -f "$reader" ] && echo "$reader"
 }
-BLINDTEXT_PREVIOUS_READER=${BLINDTEXT_PREVIOUS_READER:-$(published_reader 2>/dev/null)}
-export BLINDTEXT_PREVIOUS_READER
-echo "The speed is compared with: ${BLINDTEXT_PREVIOUS_READER:-nothing, the package of this version is missing}" >"$1/gate.log"
+# The reader is chosen with the lock, after the tree is known to be the one that was asked for.
+if [ "$1" = --verify ]; then
+    BLINDTEXT_PREVIOUS_READER=${BLINDTEXT_PREVIOUS_READER:-$(published_reader 2>/dev/null)}
+    export BLINDTEXT_PREVIOUS_READER
+    echo "The speed is compared with: ${BLINDTEXT_PREVIOUS_READER:-nothing, the package of this version is missing}"
+    exec scripts/verify_project.sh
+fi
 BLINDTEXT_EMITIR_EVIDENCIA_LINUX=$1/evidence.json flock -o ~/verificar.cerrojo \
-    bash "$1/run-tree.sh" "$2" scripts/verify_project.sh >>"$1/gate.log" 2>&1
+    bash "$1/run-tree.sh" "$2" bash "$1/gate.sh" --verify >"$1/gate.log" 2>&1
 echo "exit $?" >>"$1/gate.log"

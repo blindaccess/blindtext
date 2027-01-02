@@ -184,12 +184,14 @@ class GateLatency(unittest.TestCase):
         self.assertGreater(issues, 0)
 
     def test_with_several_runs_controls_the_median(self) -> None:
-        # one bad run out of three does not fail it; two bad ones do.
-        poor_values = run_instance(p95=30_000_000)
-        _, issues = c.compare([run_instance(), poor_values, run_instance()], self.line_base())
-        self.assertEqual(issues, 0)
-        _, issues = c.compare([poor_values, poor_values, run_instance()], self.line_base())
-        self.assertGreater(issues, 0)
+        # one bad run out of three does not fail it; two bad ones do, wherever the other one is.
+        good, poor = run_instance(), run_instance(p95=30_000_000)
+        for place in range(3):
+            for usual, other, passes in ((good, poor, True), (poor, good, False)):
+                runs = [other if number == place else usual for number in range(3)]
+                with self.subTest(place=place, passes=passes):
+                    _, issues = c.compare(runs, self.line_base())
+                    self.assertEqual(issues == 0, passes)
 
     def test_the_line_written_can_return_to_read_and_the_same_run_passes(self) -> None:
         run_instances = [
@@ -228,6 +230,17 @@ class GateLatency(unittest.TestCase):
             c.dispersion([run_instance(), run_instance(losses=3)])
 
     def test_a_line_base_without_margin_no_works(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "base.toml"
+            file.write_text(BASE, encoding="utf-8")
+            self.assertTrue(c.read_line_base(file)["etapa"])
+            for margin in ("margen_relativo", "margen_absoluto_ns"):
+                kept = [line for line in BASE.splitlines(keepends=True) if margin not in line]
+                file.write_text("".join(kept), encoding="utf-8")
+                with self.subTest(margin=margin), self.assertRaisesRegex(c.ErrorGate, margin):
+                    c.read_line_base(file)
+
+    def test_a_line_without_an_equals_sign_is_not_read(self) -> None:
         with self.assertRaises(c.ErrorGate):
             c.read_toml("junk without an equals sign\n")
 

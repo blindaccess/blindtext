@@ -12,6 +12,7 @@ fn key(edition: EditionConfirmed, cause: u32, arrival_ns: u64) -> EditKey {
         edition,
         cause,
         arrival_ns,
+        had_selection: false,
     }
 }
 
@@ -145,6 +146,24 @@ fn a_cut_and_a_deletion_keep_their_order() {
         assert_eq!([next(), next(), next()], expected);
         assert_eq!(edits.doubt_ends(5), None);
     }
+}
+
+// The letter that was erased after a cut may come much later than what was cut.
+#[test]
+fn a_cut_of_something_does_not_wait_for_the_deletion() {
+    let mut edits = TextEdits::default();
+    edits.save_key(EditKey {
+        had_selection: true,
+        ..key(EditionConfirmed::Cutoff, 5, 1)
+    });
+    edits.save_key(key(EditionConfirmed::Erasure, 6, 2));
+    edits.save_piece(Author::Known, piece(3, ChangeText::Deletion, "frase"));
+    assert_eq!(edits.doubt_ends(60_000_000), None);
+    let first = edits.take_next(60_000_000).unwrap();
+    assert_eq!((first.0.cause, first.1.words.as_str()), (5, "frase"));
+    edits.save_piece(Author::Known, piece(100_000_000, ChangeText::Deletion, "x"));
+    let second = edits.take_next(100_000_000).unwrap();
+    assert_eq!((second.0.cause, second.1.words.as_str()), (6, "x"));
 }
 
 // Nothing was selected, so the cut changed nothing and the only change is of the other key.

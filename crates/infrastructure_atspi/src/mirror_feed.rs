@@ -165,16 +165,7 @@ fn card_of<'a>(element: &ElementCache<'a>) -> ObjectCard<'a> {
 
 /// The `(so)` reference of a value already read.
 pub(crate) fn reference_in_value(value: Amount<'_>) -> Option<(&str, &str)> {
-    let Amount::Structure(mut fields) = value else {
-        return None;
-    };
-    let Amount::StringValue(bus) = fields.next()?.ok()? else {
-        return None;
-    };
-    let Amount::DirectoryPath(path) = fields.next()?.ok()? else {
-        return None;
-    };
-    Some((bus.text().ok()?, path.text()))
+    crate::batch::reference(value)
 }
 
 /// The object that an event brings in its value.

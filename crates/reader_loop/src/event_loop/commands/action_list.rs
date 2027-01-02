@@ -2,8 +2,8 @@
 
 use std::fmt::Write as _;
 
+use crate::applications::AppQueries;
 use crate::applications::RequestActions;
-use crate::applications::Service;
 use application_layer::queries::{ActionQueries, AvailableAction, ObjectActions, Reply};
 use domain::{ObjectAddress, ReaderCommand, ReferenceObject, TextFixed};
 use messages::action_list::{
@@ -56,7 +56,7 @@ impl ActionsRequest {
     }
 
     // Leave a list that has not come without an answer. An action that has begun goes on.
-    pub(super) fn note_key(&mut self, service: &mut Service) {
+    pub(super) fn note_key(&mut self, service: &mut AppQueries) {
         self.is_superseded = true;
         if matches!(self.stage, RequestStage::Listing(_)) {
             self.forget(service);
@@ -64,7 +64,7 @@ impl ActionsRequest {
     }
 
     // Forgets the list and its request.
-    fn forget(&mut self, service: &mut Service) {
+    fn forget(&mut self, service: &mut AppQueries) {
         if self.focus.take().is_some() {
             service.cancel_actions(&mut self.request);
             self.stage = RequestStage::Idle;

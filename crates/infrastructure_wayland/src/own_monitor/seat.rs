@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use ffi_linux::{InterestSocket, MAX_DESCRIPTORS_RECEIVED, SocketUnix};
 
+use super::check_limit;
 use super::wire::{Event, Objects, REGISTRY, RELEASE_VERSION, Request, SEAT_VERSION, next_event};
 
 const FIRST_OBJECT: u32 = 3;
@@ -48,11 +49,18 @@ impl Seat {
         let mut seat = Self::new(socket);
         seat.complete_connection(limit)?;
         seat.send(&Request::GetRegistry { id: REGISTRY })?;
-        while seat.layout.is_none() {
-            ffi_linux::wait_socket(seat.descriptor(), InterestSocket::Reading, limit)?;
-            seat.attend()?;
-        }
+        seat.wait_for_layout(limit)?;
         Ok(seat)
+    }
+
+    /// Reads until the first layout comes, whatever else the compositor sends meanwhile.
+    fn wait_for_layout(&mut self, limit: Instant) -> io::Result<()> {
+        while self.layout.is_none() {
+            check_limit(limit)?;
+            ffi_linux::wait_socket(self.descriptor(), InterestSocket::Reading, limit)?;
+            self.attend()?;
+        }
+        Ok(())
     }
 
     fn new(socket: SocketUnix) -> Self {
@@ -297,103 +305,4 @@ fn socket_path() -> io::Result<PathBuf> {
 
 #[cfg(all(test, target_os = "linux"))]
 #[allow(clippy::unwrap_used)]
-mod test_suite {
-    use std::io::Write as _;
-    use std::os::unix::net::UnixListener;
-
-    use super::*;
-
-    // Give the seat a layout, as the compositor does, and take it out as the monitor does.
-    fn bring_layout(seat: &mut Seat, folder: &std::path::Path) {
-        send_layout(seat, folder);
-        assert_eq!(seat.take_layout().as_deref(), Some(b"text".as_slice()));
-    }
-
-    // Give the seat a layout that waits for the end of the turn.
-    fn send_layout(seat: &mut Seat, folder: &std::path::Path) {
-        let path = folder.join("layout");
-        File::create(&path).unwrap().write_all(b"text\0").unwrap();
-        let layout = OwnedFd::from(File::open(path).unwrap());
-        seat.descriptors.push_back(layout);
-        seat.apply(Event::Layout {
-            format: XKB_V1,
-            size: 5,
-        })
-        .unwrap();
-    }
-
-    // A layout that is read but refused leaves the new keyboard unknown, and the old one as it was.
-    #[test]
-    fn only_a_layout_in_force_makes_a_new_keyboard_known() {
-        let temporary = tempfile::tempdir().unwrap();
-        let folder = temporary.path();
-        let path = folder.join("socket");
-        let _compositor = UnixListener::bind(&path).unwrap();
-        let limit = Instant::now() + Duration::from_secs(5);
-        let mut seat = Seat::new(SocketUnix::establish_connection(&path, limit).unwrap());
-        seat.complete_connection(limit).unwrap();
-        for name in [1, 2] {
-            seat.apply(Event::SeatOffered { name, version: 4 }).unwrap();
-        }
-        seat.apply(Event::Capabilities(KEYBOARD_CAPABILITY))
-            .unwrap();
-        bring_layout(&mut seat, folder);
-        assert!(!seat.has_keyboard());
-        seat.accept_layout();
-        assert!(seat.has_keyboard());
-        // another layout of the same keyboard may be refused, and the one of before goes on
-        bring_layout(&mut seat, folder);
-        assert!(seat.has_keyboard());
-        seat.apply(Event::Removed { name: 1 }).unwrap();
-        seat.apply(Event::Capabilities(KEYBOARD_CAPABILITY))
-            .unwrap();
-        bring_layout(&mut seat, folder);
-        assert!(!seat.has_keyboard());
-        seat.accept_layout();
-        assert!(seat.has_keyboard());
-        // the keyboard goes and comes in the same turn that brought the layout of the old one
-        send_layout(&mut seat, folder);
-        for capabilities in [0, KEYBOARD_CAPABILITY] {
-            seat.apply(Event::Capabilities(capabilities)).unwrap();
-        }
-        assert!(seat.take_layout().is_none() && !seat.has_keyboard());
-        bring_layout(&mut seat, folder);
-        seat.accept_layout();
-        assert!(seat.has_keyboard());
-    }
-
-    // A seat that goes away is given back with its keyboard, as far as its version lets.
-    #[test]
-    fn a_seat_that_goes_gives_everything_back() {
-        let temporary = tempfile::tempdir().unwrap();
-        let path = temporary.path().join("socket");
-        let compositor = UnixListener::bind(&path).unwrap();
-        let limit = Instant::now() + Duration::from_secs(5);
-        let mut seat = Seat::new(SocketUnix::establish_connection(&path, limit).unwrap());
-        seat.complete_connection(limit).unwrap();
-        let (mut peer, _) = compositor.accept().unwrap();
-        peer.set_nonblocking(true).unwrap();
-        let mut requests = move || {
-            let mut bytes = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut peer, &mut bytes);
-            bytes
-        };
-        for (name, version) in [(1, 2), (2, 4), (3, 9)] {
-            seat.apply(Event::SeatOffered { name, version }).unwrap();
-            seat.apply(Event::Capabilities(KEYBOARD_CAPABILITY))
-                .unwrap();
-            requests();
-            let (own, keyboard) = (seat.objects.seat.unwrap(), seat.objects.keyboard.unwrap());
-            seat.apply(Event::Removed { name }).unwrap();
-            let mut expected = Vec::new();
-            if version >= RELEASE_VERSION {
-                expected.extend(Request::ReleaseKeyboard { id: keyboard }.encode());
-            }
-            if version >= SEAT_VERSION {
-                expected.extend(Request::ReleaseSeat { id: own }.encode());
-            }
-            assert_eq!(requests(), expected, "{version}");
-            assert!(seat.objects.seat.is_none() && seat.objects.keyboard.is_none());
-        }
-    }
-}
+mod test_suite;

@@ -181,21 +181,33 @@ mod test_suite {
 
     #[test]
     fn remote_error_keeps_inline_name_but_omits_body() {
-        let mut buffer_data = [0_u8; 256];
-        let bytes = write_message(
-            &mut buffer_data,
-            (OrderBytes::Large, TypeMessage::Error),
-            MethodSignature::EMPTIES,
-            Some(StringValue::of_text("org.example.Error")),
-            |_| {},
-        )
-        .unwrap();
-        let remote = MessageText::decode_message(bytes).unwrap();
-        let Err(ErrorUpdateShortcuts::Remote(error)) =
+        const DETAIL: &str = "secret detail";
+        let read = |body: Option<&str>| {
+            let mut buffer_data = [0_u8; 256];
+            let signature = body.map_or(MethodSignature::EMPTIES, |_| {
+                MethodSignature::new(b"s").unwrap()
+            });
+            let bytes = write_message(
+                &mut buffer_data,
+                (OrderBytes::Large, TypeMessage::Error),
+                signature,
+                Some(StringValue::of_text("org.example.Error")),
+                |writer| {
+                    if let Some(text) = body {
+                        writer.write_string(text).unwrap();
+                    }
+                },
+            )
+            .unwrap();
+            let remote = MessageText::decode_message(bytes).unwrap();
             decode_message(EndRequest::ErrorRemote, Some(&remote))
-        else {
+        };
+        // most services explain their error, and that changes nothing of what is known of it
+        assert_eq!(read(Some(DETAIL)), read(None));
+        let Err(ErrorUpdateShortcuts::Remote(error)) = read(Some(DETAIL)) else {
             panic!("se esperaba el error remoto");
         };
+        assert!(!error.object_name.windows(6).any(|bytes| bytes == b"secret"));
         assert_eq!(error.object_name(), "org.example.Error");
         assert_eq!(
             error.object_name.get(..error.length),

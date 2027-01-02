@@ -1,7 +1,8 @@
 //! Looks for a known label and confirms its link to the focus.
 
+use crate::applications::AppQueries;
 use crate::applications::RequestStream;
-use crate::applications::Service;
+use accessible_mirror::navigation_target::{Privacy, privacy_of};
 use accessible_mirror::{Mirror, option_flags, sibling_previous};
 use application_layer::{
     known_objects::shell::name_of_focus,
@@ -33,7 +34,7 @@ impl LabelInverse {
 
     pub(super) fn launch(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         candidate_option: Option<&ObjectAddress>,
     ) {
         let Some(candidate_option) = candidate_option else {
@@ -53,7 +54,7 @@ impl LabelInverse {
 
     pub(super) fn move_ahead(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         origin_state: Option<ObjectId>,
     ) -> Option<ObjectAddress> {
         self.candidate_option.as_ref()?;
@@ -82,7 +83,7 @@ impl LabelInverse {
         }
     }
 
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         if self.candidate_option.take().is_some() {
             service.cancel_stream(&mut self.request);
         }
@@ -134,6 +135,8 @@ pub(super) fn spoken_name<'a>(
 fn named<'m>(mirror: &'m Mirror, bus: &str, path: &str) -> Option<&'m str> {
     mirror
         .id_of(bus, path)
+        // what is around the label counts too: it may be inside a password
+        .filter(|label| privacy_of(mirror, *label) == Privacy::Public)
         .and_then(|label| mirror.accessible_object(label))
         .and_then(|view| view.lent_name())
         .filter(|name| !name.trim().is_empty())
@@ -171,4 +174,34 @@ fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&s
         label.as_reference().sender,
         label.as_reference().path,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use accessible_mirror::{interfaces::Interfaces, test_objects::mirror_with};
+    use domain::StateSet;
+
+    use super::*;
+
+    const SENDER: &str = ":1.7";
+
+    // Add an object with its parent.
+    fn add(mirror: &mut Mirror, path: &str, name: &str, role: Role, parent: &str) {
+        let mut object = mirror.edit(SENDER, path).unwrap();
+        object.index_card(name, "", 0, Some((SENDER, parent)));
+        object.role(role.number());
+        object.states(StateSet::default());
+        object.interfaces(Interfaces::default());
+    }
+
+    // A label inside a password is as secret as the password, whatever its own role is.
+    #[test]
+    fn a_label_inside_a_password_lends_no_name() {
+        for (around, lent) in [(Role::Panel, Some("Clave")), (Role::FieldOfPassword, None)] {
+            let mut mirror = mirror_with(SENDER, "/window", "", Role::Panel);
+            add(&mut mirror, "/around", "", around, "/window");
+            add(&mut mirror, "/label", "Clave", Role::Caption, "/around");
+            assert_eq!(named(&mirror, SENDER, "/label"), lent, "{around:?}");
+        }
+    }
 }

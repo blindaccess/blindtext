@@ -50,6 +50,13 @@ impl State {
         }
     }
 
+    /// When the sequence in progress sounded for the first time.
+    fn first_sound(&self) -> Option<Instant> {
+        let active = self.active.load(Ordering::Acquire);
+        let is_known = active > 0 && self.first_sequence.load(Ordering::Acquire) == active;
+        is_known.then(|| self.base + Duration::from_nanos(self.first_ns.load(Ordering::Relaxed)))
+    }
+
     fn now_ns(&self) -> Outcome<u64> {
         u64::try_from(self.base.elapsed().as_nanos())
             .map_err(|_| io::Error::other("reloj fuera de rango").into())
@@ -117,11 +124,13 @@ impl Recipient {
     }
 }
 
-/// The time that is left for something else to sound. It starts again with each sample that is taken, so a
-/// long phrase has all the time that it needs.
+/// The time that is left for something else to sound. Until the first sound it is the one since the order,
+/// whatever silence is taken. Then it starts again with each sample, so a long phrase has all the time that it
+/// needs.
 struct Patience {
     taken: u64,
     limit: Instant,
+    has_sounded: bool,
 }
 
 impl Patience {
@@ -129,13 +138,26 @@ impl Patience {
         Self {
             taken,
             limit: now + TIMEOUT,
+            has_sounded: false,
         }
     }
 
-    fn is_over(&mut self, taken: u64, now: Instant) -> bool {
-        if taken != self.taken {
-            *self = Self::new(taken, now);
+    /// `first` is when the first sound came, if it did, however late anybody looks.
+    fn is_over(&mut self, taken: u64, first: Option<Instant>, now: Instant) -> bool {
+        if !self.has_sounded
+            && let Some(first) = first
+        {
+            if first >= self.limit {
+                return true;
+            }
+            *self = Self {
+                has_sounded: true,
+                ..Self::new(taken, now)
+            };
+        } else if self.has_sounded && taken != self.taken {
+            self.limit = now + TIMEOUT;
         }
+        self.taken = taken;
         now >= self.limit
     }
 }
@@ -342,7 +364,7 @@ impl Meter {
 
     fn inspect_state(&self, patience: &mut Patience) -> Outcome<()> {
         let taken = self.current_status.copied_items.load(Ordering::Acquire);
-        if patience.is_over(taken, Instant::now()) {
+        if patience.is_over(taken, self.current_status.first_sound(), Instant::now()) {
             return Err(io::Error::other("plazo vencido").into());
         }
         if self.current_status.invalid_value.load(Ordering::Acquire)

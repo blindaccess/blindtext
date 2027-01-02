@@ -11,6 +11,11 @@ const FIRST_RETRY: Duration = Duration::from_millis(3);
 /// The wait for a question that does not fit among those in flight.
 const PAUSE_WITHOUT_ROOM: Duration = Duration::from_millis(20);
 
+/// How long a question waits for room before it counts as one without an answer.
+const LONGEST_WITHOUT_ROOM: Duration = Duration::from_secs(1);
+/// Times that an application that told a change may still answer as before, some 400 ms in all.
+const MAXIMUM_UNCHANGED: u8 = 7;
+
 /// What a question is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pending {
@@ -21,6 +26,8 @@ pub struct Pending {
     attempts: u8,
     /// The application said that something is selected, although its range has not come.
     is_selected: bool,
+    /// When it first had no room.
+    without_room: Option<Instant>,
 }
 
 impl Pending {
@@ -33,6 +40,7 @@ impl Pending {
             document_value: None,
             attempts: 0,
             is_selected: false,
+            without_room: None,
         }
     }
 
@@ -114,8 +122,15 @@ impl SelectionQuestions {
         let is_sent = sending == Sending::Sent;
         self.pending = is_sent.then_some(pending);
         // the text of a change is not asked again: the change is said without it
-        let waits = pending.change_event.is_none() && sending == Sending::WithoutRoom;
-        self.again = waits.then(|| (now + PAUSE_WITHOUT_ROOM, pending));
+        let since = pending.without_room.unwrap_or(now);
+        let waits = pending.change_event.is_none()
+            && sending == Sending::WithoutRoom
+            && now.saturating_duration_since(since) < LONGEST_WITHOUT_ROOM;
+        let later = Pending {
+            without_room: Some(since),
+            ..pending
+        };
+        self.again = waits.then_some((now + PAUSE_WITHOUT_ROOM, later));
         is_sent || waits
     }
 
@@ -127,15 +142,14 @@ impl SelectionQuestions {
     /// Asks again after a failure. Tells whether a change that the application told will not be read,
     /// because nothing asks it any more.
     pub fn fail(&mut self, failed: Pending, now: Instant) -> bool {
-        self.ask_again(failed, now);
+        self.ask_again(failed, now, MAXIMUM_ATTEMPTS);
         self.is_told && failed.change_event.is_none() && self.again.is_none()
     }
 
     // Thunderbird tells a new selection and answers `0 0` for its range during a millisecond.
-    fn ask_again(&mut self, failed: Pending, now: Instant) {
-        if failed.change_event.is_none() && failed.attempts < MAXIMUM_ATTEMPTS {
+    fn ask_again(&mut self, failed: Pending, now: Instant, most: u8) {
+        if failed.change_event.is_none() && failed.attempts < most {
             let next = Pending {
-                document_value: None,
                 attempts: failed.attempts + 1,
                 ..failed
             };
@@ -151,7 +165,7 @@ impl SelectionQuestions {
                 attempts: answered.attempts,
                 ..Pending::in_focus(answered.hour)
             };
-            self.ask_again(question, now);
+            self.ask_again(question, now, MAXIMUM_UNCHANGED);
             self.is_told = self.again.is_some();
         }
     }
@@ -212,6 +226,36 @@ mod test_suite {
         assert!(!questions.is_open());
     }
 
+    // A connection that stays full ends the wait, and one that has room in time does not.
+    #[test]
+    fn a_question_does_not_wait_for_room_for_ever() {
+        let start = Instant::now();
+        let document = ObjectId::new(7).unwrap();
+        for first in [
+            Pending::in_focus(start),
+            Pending::in_document(start, document),
+        ] {
+            let mut questions = SelectionQuestions {
+                is_told: true,
+                ..SelectionQuestions::default()
+            };
+            let (mut now, mut question, mut notices) = (start, first, 0);
+            loop {
+                if !questions.follow(question, Sending::WithoutRoom, now) {
+                    notices += u32::from(questions.fail(question, now));
+                }
+                let Some((when, next)) = questions.again else {
+                    break;
+                };
+                assert_eq!(next.document_value, first.document_value);
+                now = when;
+                question = questions.take_due(now).unwrap();
+            }
+            assert_eq!(notices, 1);
+            assert!((1000..1100).contains(&(now - start).as_millis()));
+        }
+    }
+
     // An empty range is asked again a few times, and a failed text never is.
     #[test]
     fn an_empty_range_is_asked_again_a_few_times() {
@@ -262,10 +306,15 @@ mod test_suite {
         questions.note_unchanged(answered, now);
         assert!(questions.deadline().is_none());
         questions.is_told = true;
-        for _ in 0..MAXIMUM_ATTEMPTS {
+        // the last time is well after the tenth of a second that a slow application takes
+        let mut elapsed = Duration::ZERO;
+        for _ in 0..MAXIMUM_UNCHANGED {
             questions.note_unchanged(answered, now);
-            answered = questions.again.take().unwrap().1;
+            let (when, next) = questions.again.take().unwrap();
+            elapsed += when - now;
+            answered = next;
         }
+        assert!(elapsed > Duration::from_millis(300));
         questions.note_unchanged(answered, now);
         assert!(questions.deadline().is_none() && !questions.is_told);
     }

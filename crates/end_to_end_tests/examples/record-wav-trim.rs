@@ -52,7 +52,10 @@ mod recording {
     ];
     /// digital silence between one presentation and the next in the script, in milliseconds.
     const SILENCE_HYPHEN_MS: u32 = 1000;
+    /// the longest time without any sample before the end of a phrase.
     const TIMEOUT_PHRASE: Duration = Duration::from_secs(5);
+    /// more than any of these phrases has, at any frequency: an engine that never ends is stopped.
+    const MAXIMUM_SAMPLES: usize = 60 * 48_000;
     const SAMPLES_PER_CHUNK: usize = 512;
     /// digital silence before each phrase and after the last one, in milliseconds.
     const SILENCE_MS: u32 = 300;
@@ -262,7 +265,21 @@ mod recording {
         E: SpeechEngine,
         E::Error: Error + 'static,
     {
-        let startup_state = Instant::now();
+        receive_with(engine, text, Instant::now)
+    }
+
+    /// the same, with the clock of whoever asks.
+    fn receive_with<E>(
+        engine: &mut E,
+        text: &str,
+        now: impl Fn() -> Instant,
+    ) -> Result<Phrase, Box<dyn Error>>
+    where
+        E: SpeechEngine,
+        E::Error: Error + 'static,
+    {
+        let startup_state = now();
+        let mut last_delivery = startup_state;
         engine.launch(text, Priority::Removal)?;
         let mut destination = [0.0_f32; SAMPLES_PER_CHUNK];
         let mut samples = Vec::new();
@@ -270,7 +287,7 @@ mod recording {
         loop {
             let audio_chunk = engine.synthesize(&mut destination)?;
             if startup_layer.is_none() && audio_chunk.samples > 0 {
-                startup_layer = Some(startup_state.elapsed());
+                startup_layer = Some(now().duration_since(startup_state));
             }
             samples.extend(
                 destination[..audio_chunk.samples]
@@ -280,22 +297,31 @@ mod recording {
             if audio_chunk.completed_record {
                 break;
             }
-            if audio_chunk.samples == 0 {
-                if startup_state.elapsed() > TIMEOUT_PHRASE {
-                    return Err("la frase no terminó a tiempo".into());
-                }
+            if audio_chunk.samples > 0 {
+                last_delivery = now();
+            } else {
                 std::thread::park_timeout(Duration::from_millis(1));
             }
+            let is_late = now().duration_since(last_delivery) > TIMEOUT_PHRASE;
+            if is_late || samples.len() > MAXIMUM_SAMPLES {
+                return Err("la frase no terminó a tiempo".into());
+            }
         }
-        if samples.iter().all(|sample| *sample == 0) {
-            return Err(format!("la frase no tuvo sonido: {text:?}").into());
-        }
-        let silence_initial = samples.iter().take_while(|m| **m == 0).count();
-        let silence_final = samples.iter().rev().take_while(|m| **m == 0).count();
         let startup_ms = startup_layer.map_or(u64::MAX, |wait_period| {
             u64::try_from(wait_period.as_millis()).unwrap_or(u64::MAX)
         });
-        Ok(Phrase {
+        measured(samples, startup_ms)
+            .ok_or_else(|| format!("la frase no tuvo sonido: {text:?}").into())
+    }
+
+    /// a phrase with its silences, or nothing if all of it is silence.
+    fn measured(samples: Vec<i16>, startup_ms: u64) -> Option<Phrase> {
+        if samples.iter().all(|sample| *sample == 0) {
+            return None;
+        }
+        let silence_initial = samples.iter().take_while(|m| **m == 0).count();
+        let silence_final = samples.iter().rev().take_while(|m| **m == 0).count();
+        Some(Phrase {
             samples,
             silence_initial,
             silence_final,
@@ -369,6 +395,59 @@ mod recording {
             fn cancel(&mut self) -> Result<(), Infallible> {
                 Ok(())
             }
+        }
+
+        /// An engine that gives a block in each of these seconds, and then ends or goes on for ever.
+        struct Paced<'a> {
+            clock: &'a std::cell::Cell<Instant>,
+            steps: std::vec::IntoIter<usize>,
+            is_endless: bool,
+        }
+
+        impl SpeechEngine for Paced<'_> {
+            type Error = Infallible;
+
+            fn launch(&mut self, _: &str, _: Priority) -> Result<(), Infallible> {
+                Ok(())
+            }
+
+            fn synthesize(&mut self, destination: &mut [f32]) -> Result<ChunkSpeech, Infallible> {
+                let step = self.steps.next();
+                if !self.is_endless {
+                    self.clock.set(self.clock.get() + Duration::from_secs(1));
+                }
+                let all = destination.len() * usize::from(self.is_endless);
+                let samples = step.unwrap_or(all);
+                destination[..samples].fill(0.5);
+                Ok(ChunkSpeech {
+                    samples,
+                    completed_record: step.is_none() && !self.is_endless,
+                })
+            }
+
+            fn cancel(&mut self) -> Result<(), Infallible> {
+                Ok(())
+            }
+        }
+
+        // A voice that goes on is not late, whatever moment its queue is empty in. One that stops is, and so
+        // is one that never ends.
+        #[test]
+        fn only_a_voice_that_stops_or_never_ends_is_late() {
+            let record = |steps: Vec<usize>, is_endless| {
+                let clock = std::cell::Cell::new(Instant::now());
+                let mut engine = Paced {
+                    clock: &clock,
+                    steps: steps.into_iter(),
+                    is_endless,
+                };
+                receive_with(&mut engine, "texto", || clock.get())
+                    .map(|phrase| phrase.samples.len())
+                    .ok()
+            };
+            assert_eq!(record(vec![1, 1, 1, 1, 1, 1, 0, 1], false), Some(7));
+            assert_eq!(record(vec![1, 0, 0, 0, 0, 0, 0, 1], false), None);
+            assert_eq!(record(vec![], true), None);
         }
 
         #[test]

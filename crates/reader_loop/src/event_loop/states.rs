@@ -26,6 +26,9 @@ use application_layer::{
 };
 
 /// state changes of a batch handled at most: all of them may be of the focused object.
+/// What is said of a window that leaves the others blocked.
+const MODAL_BYTES: usize = 128;
+
 const MAXIMUM_CHANGES: usize = EVENTS_PER_BATCH;
 
 /// the states that changed in the object of `bus` and `path` in the batch, in presentation order,
@@ -100,7 +103,13 @@ impl ReaderLoop {
         }
         let with_focus = self.follows_last_answer(delivered_value);
         if with_focus && self.is_continuation_waiting() {
-            // the name goes first, and what comes after it already has these states
+            // the name goes first, and what comes after it already has these states, but not the ones of
+            // the window
+            if let Some((label, _)) = self.modal_ancestor_change() {
+                let mut told = TextFixed::<MODAL_BYTES>::new();
+                append_state(&mut told, label);
+                self.retry.parts.add_change(told.as_str());
+            }
             return Ok(());
         }
         let mut changed_values = [None; MAXIMUM_CHANGES];

@@ -10,6 +10,12 @@ pub enum VoiceLack<'a> {
     File(&'a str),
     Language(&'a str),
     Damaged,
+    /// There is no space to unpack it.
+    Room,
+    /// Its folder or its file cannot be used.
+    Permission,
+    /// It could not be unpacked, for another reason.
+    Unpacked,
     /// A file has the name of its folder.
     Place,
     Unsupported,
@@ -72,6 +78,15 @@ fn incomplete_in_spanish(name: &str, lack: VoiceLack<'_>) -> String {
         VoiceLack::Damaged => {
             format!("El archivo de la voz {name} está incompleto o dañado. Bajalo otra vez.")
         }
+        VoiceLack::Room => format!(
+            "No pude descomprimir la voz {name}, porque no hay espacio en el disco. Liberá espacio y probá de nuevo."
+        ),
+        VoiceLack::Permission => format!(
+            "No pude descomprimir la voz {name}, porque no tengo permiso. Revisá los permisos del archivo y de su carpeta."
+        ),
+        VoiceLack::Unpacked => format!(
+            "No pude descomprimir la voz {name}. El archivo puede estar bien: probá de nuevo."
+        ),
         VoiceLack::Place => format!(
             "No pude descomprimir la voz {name}, porque al lado hay un archivo que se llama igual. Cambiale el nombre a ese archivo."
         ),
@@ -92,6 +107,15 @@ fn incomplete_in_english(name: &str, lack: VoiceLack<'_>) -> String {
         }
         VoiceLack::Damaged => {
             format!("The file of the voice {name} is incomplete or damaged. Download it again.")
+        }
+        VoiceLack::Room => format!(
+            "The voice {name} could not be unpacked, because the disk is full. Free some space and try again."
+        ),
+        VoiceLack::Permission => format!(
+            "The voice {name} could not be unpacked, because I have no permission. Check the permissions of the file and of its folder."
+        ),
+        VoiceLack::Unpacked => {
+            format!("The voice {name} could not be unpacked. The file may be right: try again.")
         }
         VoiceLack::Place => format!(
             "The voice {name} could not be unpacked, because there is a file with the same name beside it. Rename that file."

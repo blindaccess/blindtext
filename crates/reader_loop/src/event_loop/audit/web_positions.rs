@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use crate::applications::AppQueries;
 use crate::applications::RequestUri;
-use crate::applications::Service;
 use accessible_mirror::{
     Mirror,
     navigation_target::{find_document, web_document},
@@ -57,7 +57,7 @@ pub(super) struct WebReviewIdentity {
 
 impl WebReviewIdentity {
     // Scope the optional address lookup to the browser window.
-    pub(super) fn start(service: &mut Service, document: ObjectId) -> Option<Box<Self>> {
+    pub(super) fn start(service: &mut AppQueries, document: ObjectId) -> Option<Box<Self>> {
         let window = find_document(service.mirror(), document, |view| {
             matches!(view.role, Role::Pane | Role::WindowOfApplication)
         })?;
@@ -72,7 +72,7 @@ impl WebReviewIdentity {
     }
 
     // Retain a fingerprint only for complete, unambiguous addresses.
-    pub(super) fn advance(&mut self, service: &mut Service) -> bool {
+    pub(super) fn advance(&mut self, service: &mut AppQueries) -> bool {
         if !self.request.active_state() {
             return false;
         }
@@ -91,7 +91,7 @@ impl WebReviewIdentity {
     }
 
     // Release the outstanding address lookup.
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         service.cancel_uri(&mut self.request);
     }
 

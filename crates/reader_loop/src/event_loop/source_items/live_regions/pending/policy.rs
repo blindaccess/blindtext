@@ -1,7 +1,7 @@
 //! Decides what a change says, once the attributes of its object are known.
 
+use crate::applications::AppQueries;
 use crate::applications::RequestText;
-use crate::applications::Service;
 use accessible_mirror::live_attributes::LiveAttributes;
 use domain::{LiveChange, LivePoliteness, ObjectId};
 
@@ -10,7 +10,7 @@ use application_layer::live_regions::sources::{EMBEDDED, RegionChange};
 
 // Uses the event's text or looks for the object containing the atomic region.
 pub(super) fn interpret(
-    service: &mut Service,
+    service: &mut AppQueries,
     text: &mut RequestText,
     event: &RegionChange,
     object: ObjectId,
@@ -42,7 +42,7 @@ pub(super) fn interpret(
 
 // Climbs in a bounded way to the object that declares the atomic context.
 fn atomic_text(
-    service: &mut Service,
+    service: &mut AppQueries,
     request: &mut RequestText,
     object: ObjectId,
     attributes: LiveAttributes,
@@ -71,7 +71,7 @@ fn atomic_text(
 
 // Presents the inserted span or requests the new child's content.
 fn read_change(
-    service: &mut Service,
+    service: &mut AppQueries,
     request: &mut RequestText,
     event: &RegionChange,
     politeness: LivePoliteness,

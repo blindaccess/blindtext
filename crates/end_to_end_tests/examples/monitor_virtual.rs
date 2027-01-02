@@ -201,19 +201,15 @@ mod linux {
         limit: Instant,
         // The code of each modifier that is down.
         codes: [Option<u16>; ASSIGNMENTS.len()],
+        /// The last press of a modifier.
+        pressed: Option<KeyEvent>,
     }
 
     pub(super) fn execute() -> Outcome<()> {
         let runtime = keyboard_common::validate_session_private()?;
         let address = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
         // The assignments are validated before claiming the name or installing captures.
-        let preparation =
-            prepare_modifiers_reader(ProfileKeyboard::Desktop, true, &ASSIGNMENTS[2..])?;
-        let processor = ProcessorShortcuts::new(
-            TableShortcuts::new(&ASSOCIATIONS_SHORTCUTS)?,
-            preparation,
-            OperatingMode::Focus,
-        );
+        let processor = processor_of_test()?;
         let (service, client) = start_service_input_with_shortcuts(
             ConfigurationServiceInput {
                 direction_value: &address,
@@ -228,8 +224,20 @@ mod linux {
         )?;
         let mut probe = Probe::new(client, processor)?;
         probe.run_steps()?;
-        keyboard_common::close_service(service, &mut probe.processor, &runtime)?;
+        let held = probe.held()?;
+        keyboard_common::close_service(service, &mut probe.processor, held, &runtime)?;
         Ok(keyboard_common::say("virtuales cerrados")?)
+    }
+
+    // The shortcuts and the modifiers that the steps use.
+    fn processor_of_test() -> Outcome<ProcessorShortcuts<'static>> {
+        let preparation =
+            prepare_modifiers_reader(ProfileKeyboard::Desktop, true, &ASSIGNMENTS[2..])?;
+        Ok(ProcessorShortcuts::new(
+            TableShortcuts::new(&ASSOCIATIONS_SHORTCUTS)?,
+            preparation,
+            OperatingMode::Focus,
+        ))
     }
 
     impl<'a> Probe<'a> {
@@ -244,7 +252,14 @@ mod linux {
                 wait,
                 limit: Instant::now() + Duration::from_secs(20),
                 codes: [None; ASSIGNMENTS.len()],
+                pressed: None,
             })
+        }
+
+        // The modifier that is still down at the end.
+        fn held(&self) -> Outcome<KeyEvent> {
+            let missing = || keyboard_common::failure("teclado.virtual.sin_modificador");
+            Ok(self.pressed.ok_or_else(missing)?)
         }
 
         fn run_steps(&mut self) -> Outcome<()> {
@@ -276,7 +291,11 @@ mod linux {
 
         /// A modifier is released with the code of its press.
         fn check_modifier(&mut self, step: Step, released: bool) -> Outcome<()> {
-            let code = self.wait_event(step, released)?.source_code;
+            let event = self.wait_event(step, released)?;
+            let code = event.source_code;
+            if !released {
+                self.pressed = Some(event);
+            }
             let slot = ASSIGNMENTS
                 .iter()
                 .zip(&mut self.codes)

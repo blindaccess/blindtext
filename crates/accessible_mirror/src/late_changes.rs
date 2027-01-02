@@ -42,7 +42,7 @@ pub(super) struct LateChanges {
     /// The last question of when its role was another one, so that it may have been private.
     private_at: Question,
     /// The order of the siblings when the last question was sent.
-    order: u32,
+    order: u64,
 }
 
 /// Which question an answer belongs to.
@@ -69,7 +69,7 @@ impl LateChanges {
     };
 
     // Start a question. The answers to the others still have to respect what was said until now.
-    const fn expect(&mut self, question: Question, order: u32) {
+    const fn expect(&mut self, question: Question, order: u64) {
         self.states = [0, self.states[0] | self.states[1]];
         self.data = [0, self.data[0] | self.data[1]];
         self.lost = [false, self.lost[0] | self.lost[1]];
@@ -185,7 +185,7 @@ impl LateChanges {
     }
 
     // The order of the siblings when the question was sent, or the oldest if nobody knows it.
-    pub(super) const fn order(&self, asked: Asked) -> u32 {
+    pub(super) const fn order(&self, asked: Asked) -> u64 {
         match asked {
             Asked::Last => self.order,
             Asked::Before | Asked::Stranger => 0,

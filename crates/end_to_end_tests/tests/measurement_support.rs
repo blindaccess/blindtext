@@ -21,8 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cutoff_trials::{
-    Clock, MOST_PRESSES, Waits, distance, presses_of, report, series, trial, trial_with,
-    while_active,
+    Clock, MOST_PRESSES, Waits, distance, presses_of, report, series, trial_with, while_active,
 };
 use retry_until::{ROOM, empty_by};
 use ring_capacity::ring_capacity;
@@ -32,16 +31,24 @@ const WAITS: Waits = Waits {
     silence: Duration::from_millis(60),
 };
 
-// Press once with a clock that answers at once and another one that takes this long, or never does.
+// Press once with a clock that answers at once and another one that takes this long, or never does. The time
+// is of the test, and a thread that is held for a while changes nothing.
 fn press(passive: &Clock, desktop: &Clock, late: Option<Duration>) -> Option<i128> {
-    let answered = trial([passive, desktop], &WAITS, || {
-        let now = Instant::now();
-        passive.stamp_at(now);
-        if let Some(late) = late {
-            desktop.stamp_at(now + late);
-        }
-        Ok::<_, Infallible>(())
-    });
+    let time = Cell::new(Instant::now());
+    let answered = trial_with(
+        [passive, desktop],
+        &WAITS,
+        || {
+            thread::sleep(Duration::from_millis(1));
+            passive.stamp_at(time.get());
+            if let Some(late) = late {
+                desktop.stamp_at(time.get() + late);
+            }
+            Ok::<_, Infallible>(())
+        },
+        || time.get(),
+        |rest| time.set(time.get() + rest),
+    );
     answered
         .unwrap()
         .map(|[sent, _, desktop]| distance(sent, desktop))
@@ -86,6 +93,9 @@ fn each_press_only_gets_its_own_cuts() {
     let soon = Some(Duration::from_millis(5));
     assert!(press(&passive, &desktop, soon).unwrap() >= 5_000);
     assert_eq!(press(&passive, &desktop, Some(WAITS.answer * 2)), None);
+    let just_late = WAITS.answer + Duration::from_millis(1);
+    assert_eq!(press(&passive, &desktop, Some(WAITS.answer)), Some(40_000));
+    assert_eq!(press(&passive, &desktop, Some(just_late)), None);
     assert!(press(&passive, &desktop, soon).unwrap() >= 5_000);
     assert_eq!(press(&passive, &desktop, None), None);
     // the cut of some other key is never seen by anybody who counts
@@ -118,15 +128,25 @@ fn a_held_consumer_is_confirmed_by_its_callback() {
 #[test]
 fn a_press_without_its_cuts_ends_the_series() {
     let (passive, desktop) = (Clock::default(), Clock::default());
+    let time = Cell::new(Instant::now());
     let mut pressed = 0;
-    let answered = series([&passive, &desktop], &WAITS, 5, || {
+    let mut press = || {
         pressed += 1;
-        passive.stamp();
+        passive.stamp_at(time.get());
         // the one of the third press is still to come when the fourth would be pressed
         if pressed != 3 {
-            desktop.stamp();
+            desktop.stamp_at(time.get());
         }
         Ok::<_, Infallible>(())
+    };
+    let answered = series(5, || {
+        trial_with(
+            [&passive, &desktop],
+            &WAITS,
+            &mut press,
+            || time.get(),
+            |rest| time.set(time.get() + rest),
+        )
     });
     assert_eq!((answered.unwrap().len(), pressed), (2, 3));
 }
@@ -173,12 +193,22 @@ fn the_readers_end_with_a_typing_that_panics() {
                     }
                 });
             }
-            let typing = scope.spawn(|| while_active(&active, || panic!("the first press")));
+            let typing = scope.spawn(while_active(&active, || panic!("the first press")));
             typing.join()
         });
         ended.send(typed.is_err())
     });
     assert_eq!(all_ended.recv_timeout(Duration::from_secs(10)), Ok(true));
+}
+
+// The thread of the typing could not start, and nobody waits for it.
+#[test]
+fn a_typing_that_never_runs_ends_too() {
+    let active = AtomicBool::new(true);
+    let typing = while_active(&active, || ());
+    assert!(active.load(Ordering::Acquire));
+    drop(typing);
+    assert!(!active.load(Ordering::Acquire));
 }
 
 // Without a finite capacity the measurement would never ask for sound.

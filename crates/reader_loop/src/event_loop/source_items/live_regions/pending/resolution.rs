@@ -1,6 +1,6 @@
 //! Loads into the mirror the objects of a region that the provider did not publish in its cache.
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
 use domain::{ObjectAddress, ObjectId};
 
 use super::PendingRegion;
@@ -20,7 +20,7 @@ impl PendingRegion {
     // Give its page to a change that waited for it, and tell whether it did.
     pub(in super::super) fn enter_page(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         document: ObjectId,
     ) -> bool {
         let waits = |change: &mut UnresolvedChange| change.document.is_none();
@@ -33,7 +33,7 @@ impl PendingRegion {
     }
 
     // Asks the provider for the object the mirror does not yet know.
-    pub(in super::super) fn resolve(&mut self, service: &mut Service, change: UnresolvedChange) {
+    pub(in super::super) fn resolve(&mut self, service: &mut AppQueries, change: UnresolvedChange) {
         if change.document.is_none() {
             self.unresolved = Some(change);
             return;
@@ -50,7 +50,7 @@ impl PendingRegion {
     }
 
     // Advances the object load and validates the change when the mirror has it.
-    pub(super) fn advance_resolution(&mut self, service: &mut Service) {
+    pub(super) fn advance_resolution(&mut self, service: &mut AppQueries) {
         if self.waits_for_page() {
             return;
         }
@@ -87,7 +87,7 @@ impl PendingRegion {
 // Reuse the metadata request for subsequent objects. A page that has just changed answers late.
 pub(in super::super::super) fn restart_batch(
     slot: &mut Option<BatchFocus>,
-    service: &mut Service,
+    service: &mut AppQueries,
     address: &ObjectAddress,
 ) -> bool {
     let reference = address.as_reference();

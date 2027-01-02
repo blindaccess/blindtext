@@ -9,7 +9,7 @@ mod armed;
 
 use accessible_mirror::{
     LimitsMirror, Mirror,
-    navigation_target::{ancestor_nodes, ancestors_in, search_focused},
+    navigation_target::{HEIGHT_MAXIMUM, ancestor_nodes, ancestors_in, search_focused},
 };
 use armed::{BUS, EntryRecord, ROOT};
 use domain::{ObjectId, Role, State};
@@ -166,7 +166,9 @@ fn oversized_string_preserves_existing_buffer_contents() {
 #[test]
 fn document_lookup_crosses_deep_wrappers() {
     let mut mirror = mirror_empty();
-    let paths: Vec<_> = (0..16).map(|index| format!("/section{index}")).collect();
+    let paths: Vec<_> = (0..HEIGHT_MAXIMUM)
+        .map(|index| format!("/section{index}"))
+        .collect();
     let mut document = EntryRecord::new("/document", armed::NULL);
     document.role = Role::DocumentWeb.number();
     document.children = 1;
@@ -185,6 +187,9 @@ fn document_lookup_crosses_deep_wrappers() {
     // Resolve the actual root and keep an unrelated application separate.
     let paragraph = mirror.id_of(BUS, "/paragraph").unwrap();
     let root = mirror.id_of(BUS, "/document").unwrap();
+    let mut ancestors = [paragraph; HEIGHT_MAXIMUM];
+    let count = ancestors_in(&mirror, paragraph, &mut ancestors);
+    assert!(count > 0 && !ancestors[..count].contains(&root));
     assert_eq!(web_document(&mirror, paragraph), Some(root));
     assert_eq!(mirror.id_of(OTHER_BUS, "/paragraph"), None);
 }

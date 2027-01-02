@@ -104,7 +104,12 @@ impl NoticeHistory {
             let said = previous.text.as_str().trim();
             let is_around =
                 holds(previous.object, notice.object) || holds(previous.part, notice.part);
-            let is_same = previous.object == notice.object || holds(notice.object, previous.object);
+            // two children that were added to the same object are two messages
+            let is_same_part = previous.part == notice.part
+                || holds(previous.part, notice.part)
+                || holds(notice.part, previous.part);
+            let is_same = previous.object == notice.object && is_same_part
+                || holds(notice.object, previous.object);
             is_around && said.contains(text) || is_same && said == text
         };
         let is_repeated = self

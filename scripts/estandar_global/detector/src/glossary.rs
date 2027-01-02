@@ -42,6 +42,16 @@ impl<'ast> Visit<'ast> for Glossary<'_, '_> {
         visit::visit_item_enum(self, node);
     }
 
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        self.name(&node.ident);
+        visit::visit_item_type(self, node);
+    }
+
+    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
+        self.name(&node.ident);
+        visit::visit_item_union(self, node);
+    }
+
     fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
         self.name(&node.ident);
         visit::visit_item_trait(self, node);

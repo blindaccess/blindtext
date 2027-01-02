@@ -20,6 +20,15 @@ impl TableApplication {
         }
     }
 
+    // Note that the children of an object changed their order, and nobody said how.
+    pub(super) fn note_lost_order(&mut self, parent: u32) {
+        self.note_new_order(parent);
+        let now = self.order_clock;
+        if let Some(slot) = self.slot_mut(parent) {
+            slot.order_lost = now;
+        }
+    }
+
     // Give the slot of an object whose index is about to be written.
     pub(super) fn slot_in_order(&mut self, position: u32) -> Option<&mut Slot> {
         let now = self.order_clock;
@@ -54,6 +63,23 @@ impl Mirror {
         })
     }
 
+    /// Whether nobody knows if an object still goes before or after its siblings. Another child that comes
+    /// or leaves moves them all, but does not change which one is first.
+    #[must_use]
+    pub fn has_lost_order(&self, id: ObjectId) -> bool {
+        let Some((_, table, position)) = self.locate(id) else {
+            return true;
+        };
+        let Some(slot) = table.slot_index(position) else {
+            return true;
+        };
+        slot.has(option_flags::OBSOLETE_INDEX)
+            || ObjectId::new(slot.parent_node)
+                .and_then(|parent| self.locate(parent))
+                .and_then(|(_, table, parent)| table.slot_index(parent))
+                .is_none_or(|parent| slot.index_known < parent.order_lost)
+    }
+
     /// Whether an object went to another parent, and its application has not said which one.
     #[must_use]
     pub fn parent_is_old(&self, bus: &str, path: &str) -> bool {
@@ -71,5 +97,41 @@ impl Mirror {
             .and_then(|(_, table, slot)| table.slot_index(slot))
             .and_then(|slot| ObjectId::new(slot.parent_node))
             .is_some_and(|parent| self.locate(parent).is_none())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use domain::ReferenceObject;
+
+    use crate::test_objects::web_page;
+    use crate::{Change, ChangeNotice, sibling_next};
+
+    // After four thousand million changes, a paragraph between two others is still noticed.
+    #[test]
+    fn a_long_session_still_sees_a_change_of_order() {
+        const SENDER: &str = ":1.7";
+        let mut mirror = web_page(SENDER, "/page", &["/a", "/b"]);
+        for table in mirror.tables.iter_mut().flatten() {
+            table.order_clock = u64::from(u32::MAX);
+        }
+        for (index, path) in (0..).zip(["/a", "/b"]) {
+            mirror.edit(SENDER, path).unwrap().item_index(index);
+        }
+        let [first, second] = ["/a", "/b"].map(|path| mirror.id_of(SENDER, path).unwrap());
+        assert_eq!(sibling_next(&mirror, first), Some(second));
+        mirror.apply(&ChangeNotice {
+            object: ReferenceObject {
+                sender: SENDER,
+                path: "/page",
+            },
+            change: Change::Children {
+                adds: Some(true),
+                child: None,
+                index: 1,
+            },
+        });
+        assert_eq!(sibling_next(&mirror, first), None);
     }
 }

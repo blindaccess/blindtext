@@ -9,6 +9,11 @@ use super::assembly::take_device_left;
 pub(super) struct ThisComputer;
 
 impl ReaderHost for ThisComputer {
+    fn is_end_asked(&self) -> bool {
+        // without an answer, the pause of the test ends at once
+        ffi_linux::is_termination_pending().unwrap_or(true)
+    }
+
     fn battery(&self) -> Result<Option<BatteryLevel>, HostUnreadable> {
         infrastructure_system::read_battery_level().map_err(|_| HostUnreadable)
     }

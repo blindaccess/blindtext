@@ -55,7 +55,12 @@ fn is_segment_intermediate(tokens: &[Token], i: usize) -> bool {
         Some(Element::Word(lexical_item)) => {
             tokens[i - 2].is_raw || !WORDS_BEFORE_PATH.contains(&lexical_item.as_str())
         }
-        Some(Element::Symbol('>' | ')' | ']')) => true,
+        // the arrow of a result or of a branch ends no type
+        Some(Element::Symbol('>')) => !matches!(
+            element(tokens, i.checked_sub(3)),
+            Some(Element::Symbol('-' | '='))
+        ),
+        Some(Element::Symbol(')' | ']')) => true,
         _ => false,
     }
 }
@@ -243,6 +248,21 @@ mod test_suite {
                 (1, "infrastructure_speech".to_owned()),
                 (3, "domain".to_owned())
             ]
+        );
+    }
+
+    // The arrow of a result or of a branch is not the end of a type, and a real one still is.
+    #[test]
+    fn detects_global_paths_after_an_arrow() {
+        for source in [
+            "fn f() -> ::infrastructure_speech::T { todo!() }",
+            "match x { _ => ::infrastructure_speech::ready() }",
+        ] {
+            assert_eq!(names(source), one(1, "infrastructure_speech"), "{source}");
+        }
+        assert_eq!(
+            names("let x = <T as Other>::infrastructure_speech::f();"),
+            []
         );
     }
 

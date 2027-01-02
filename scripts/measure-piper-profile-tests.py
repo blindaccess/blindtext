@@ -1,9 +1,11 @@
 """Test the profile acquisition command with a synthetic executable."""
 
 import hashlib
+import itertools
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -12,6 +14,7 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from hardware_profile import load_hardware_metadata
 from lib.script_tests import with_deadline
@@ -245,6 +248,8 @@ class ProfileMeasurementTests(unittest.TestCase):
     # Stage the portable archive using an already built fixture executable.
     # What packaging needs, except the voice and the benchmark.
     def prepare_packaging(self) -> None:
+        if sys.platform != "linux":
+            self.skipTest("a package is published with the lock and the renames of Linux")
         self.write_benchmark("good")
         runtime_directory = self.directory / "ort"
         runtime_directory.mkdir()
@@ -351,6 +356,7 @@ class ProfileMeasurementTests(unittest.TestCase):
         return {
             **os.environ,
             "HOME": str(account),
+            "XDG_CONFIG_HOME": str(account / ".config"),
             "XDG_DATA_HOME": str(account / "data"),
             "XDG_STATE_HOME": str(account / "state"),
             "PATH": f"{tools}:{os.environ['PATH']}",
@@ -691,6 +697,55 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         self.assertEqual(draft.read_text(), "mine")
         draft.unlink()
         (account / "config-calls").write_text(INSTALLED)
+
+    # The account of a test is whole, whatever the session that runs it has of its own.
+    def test_the_installer_only_sees_its_account(self) -> None:
+        outside = self.directory / "outside"
+        unit = outside / "systemd/user/blindtext-voice-check.service"
+        unit.parent.mkdir(parents=True)
+        unit.write_text("mine")
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(outside)):
+            home = self.install_first()
+        self.assertEqual(unit.read_text(), "mine")
+        self.assertEqual([path for path in outside.rglob("*") if path.is_file()], [unit])
+        self.check_interruptions(home)
+
+    # Whoever closes the installer, right after any file took its place, leaves the files of before.
+    def check_interruptions(self, home: Installation) -> None:
+        home.runtime.write_bytes(b"mine")
+        before = {path: path.read_bytes() for path in home.files}
+        script = self.directory / "interrupted.py"
+        script.write_text(
+            """import os, pathlib, runpy, signal, sys
+step, number = int(sys.argv.pop(1)), int(sys.argv.pop(1))
+# a task in the background ignores this signal, and the programs that it starts do too
+signal.signal(signal.SIGINT, signal.default_int_handler)
+sys.argv.pop(0)
+real, done = pathlib.Path.replace, []
+def replace(self, target):
+    result = real(self, target)
+    if self.name == "new":
+        done.append(target)
+        if len(done) == step:
+            os.kill(os.getpid(), number)
+    return result
+pathlib.Path.replace = replace
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+""",
+            encoding="utf-8",
+        )
+        activation = home.activation[home.activation.index("-B") + 1 :]
+        for step, number in itertools.product((1, 2, 5), (signal.SIGINT, signal.SIGTERM)):
+            with self.subTest(step=step, number=number):
+                command = [sys.executable, "-B", str(script), str(step), str(int(number))]
+                result = subprocess.run(
+                    [*command, *activation], env=home.environment, capture_output=True, check=False
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual({path: path.read_bytes() for path in home.files}, before)
+                self.assertEqual(home.configuration.read_text(), INSTALLED)
+                self.assertEqual([*home.account.rglob("*.propio.*")], [])
 
     # An old active service cannot turn a failed restart into a success.
     def test_installer_reports_failed_restart(self) -> None:

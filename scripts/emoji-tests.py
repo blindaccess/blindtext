@@ -8,11 +8,14 @@ import itertools
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from lib.script_tests import with_deadline
 
 PATH_GENERATOR = Path(__file__).with_name("generate-emojis.py")
 SPECIFICATION = importlib.util.spec_from_file_location("generar_emojis", PATH_GENERATOR)
@@ -291,7 +294,7 @@ class TestsEmojis(unittest.TestCase):
         self.assertNotIn(ord("A"), points(ranges))
 
     def test_components_derived_are_deterministic_and_manifested(self) -> None:
-        records = [("1️⃣", "fully-qualified"), ("🇦🇷", "fully-qualified"), ("1️⃣", "fully-qualified")]
+        records = [("1️⃣", "fully-qualified"), ("1️⃣", "fully-qualified"), ("🇦🇷", "fully-qualified")]
         anticipated = GENERATOR.candidates_emoji(records)
         self.assertEqual(GENERATOR.candidates_emoji(list(reversed(records))), anticipated)
         self.assertNotIn(ord("1"), points(anticipated))
@@ -348,6 +351,34 @@ class TestsEmojis(unittest.TestCase):
         os.mkfifo(routes[0])
         with self.assertRaises(OSError):
             GENERATOR.execute(["--comprobar", "--raiz", str(root)])
+
+    # Neither does a source that is a pipe, for any of the two generators.
+    @with_deadline(60)
+    def test_a_pipe_in_the_place_of_a_source_is_refused(self) -> None:
+        sources = Path("recursos/unicode")
+        for script, name in (
+            ("generate-emojis.py", "emoji-18.0/emoji-test.txt"),
+            ("generate-symbols.py", "cldr-49/es.xml"),
+            ("generate-symbols.py", "emoji-18.0/emoji-test.txt"),
+        ):
+            with self.subTest(script=script, name=name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                shutil.copytree(ROOT / sources, root / sources)
+                (root / sources / name).unlink()
+                os.mkfifo(root / sources / name)
+                (root / "scripts").mkdir()
+                for copied in (script, "plain_files.py"):
+                    shutil.copy(ROOT / "scripts" / copied, root / "scripts")
+                option = "--comprobar" if "emojis" in script else "--check"
+                result = subprocess.run(
+                    [sys.executable, "-B", str(root / "scripts" / script), option],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("is not a file", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

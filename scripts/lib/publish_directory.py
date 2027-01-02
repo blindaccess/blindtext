@@ -53,7 +53,7 @@ def main() -> int:
         print(f"Error: ya existe el destino {destination}.", file=sys.stderr)
         return 1
     except OSError as error:
-        print(f"Error al publicar Daniela High: {error}.", file=sys.stderr)
+        print(f"Error al publicar la carpeta: {error}.", file=sys.stderr)
         return 1
     return 0
 

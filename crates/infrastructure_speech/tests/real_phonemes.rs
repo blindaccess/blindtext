@@ -108,9 +108,14 @@ fn prepare_and_check_ipa() -> Espeak {
     let preparation = PreparationEspeak::new().unwrap();
     let mut engine = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
     engine.register_consumer(std::thread::current()).unwrap();
+    // no notice of before is left
+    std::thread::park_timeout(Duration::ZERO);
     let id = request_ipa_daniela(&mut engine, "Sí, no.", deadline()).unwrap();
     let mut output_result = [0; 16_384];
     let upper_bound = deadline();
+    // the answer may already be there, and its notice has to come too
+    std::thread::park_timeout(upper_bound.saturating_duration_since(Instant::now()));
+    assert!(Instant::now() < upper_bound, "sin aviso de fonemas");
     let sequence_length = loop {
         match engine.collect_phonemes(id, &mut output_result).unwrap() {
             StatePhonemes::Ready { sequence_length } => break sequence_length,

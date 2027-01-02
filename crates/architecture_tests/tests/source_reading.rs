@@ -74,6 +74,8 @@ fn a_module_with_a_path_of_its_own_is_read() {
     author(&root, "#[path = \"../shared/helper.rs\"]\nmod helper;\n");
     let helper = "#[path = \"../deep/other.rs\"] mod other; // path = \"none.rs\"";
     author(&crate_c.join("shared/helper.rs"), helper);
+    // what the comment names is there, and it is still no module
+    author(&crate_c.join("shared/none.rs"), "unsafe {}");
     author(&crate_c.join("deep/other.rs"), "use forbidden::Thing;");
     let node = NodeCrate {
         own: true,
@@ -92,6 +94,40 @@ fn a_module_with_a_path_of_its_own_is_read() {
     assert_eq!(
         ["lib.rs", "shared/helper.rs", "deep/other.rs"].map(read),
         [1; 3]
+    );
+}
+
+// The modules of a file with a path of its own are beside it, and they need no path.
+#[test]
+fn the_plain_modules_of_a_module_with_a_path_are_read() {
+    let folder = folder_of_test("fuentes_path_comun");
+    let base = folder.path();
+    let crate_d = base.join("crates/d");
+    let root = crate_d.join("src/lib.rs");
+    author(&root, "#[path = \"../shared/mod.rs\"]\nmod helper;\n");
+    author(
+        &crate_d.join("shared/mod.rs"),
+        "mod other;\nmod deep { mod last; }",
+    );
+    author(&crate_d.join("shared/other.rs"), "use forbidden::Thing;");
+    author(&crate_d.join("shared/deep/last.rs"), "");
+    author(&crate_d.join("shared/stranger.rs"), "");
+    let node = NodeCrate {
+        own: true,
+        directory: Some(crate_d),
+        roots: vec![root],
+        ..NodeCrate::default()
+    };
+    let files = read_sources(base, &node).expect("se puede leer");
+    let read: Vec<_> = files.iter().map(|file| file.file_path.as_str()).collect();
+    assert_eq!(
+        read,
+        [
+            "crates/d/shared/deep/last.rs",
+            "crates/d/shared/mod.rs",
+            "crates/d/shared/other.rs",
+            "crates/d/src/lib.rs"
+        ]
     );
 }
 

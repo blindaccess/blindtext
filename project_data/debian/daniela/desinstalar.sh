@@ -71,17 +71,24 @@ adopt_files() { # RECORD FILE...
   adopting=$1
   shift
   [ ! -e "$adopting" ] || return 0
-  mkdir -p -- "${adopting%/*}" && : >"$adopting.new" || return 1
+  mkdir -p -- "${adopting%/*}" && adopted_list=$(mktemp "$adopting.XXXXXX") || return 1
+  if ! list_adopted "$@" || ! mv -f -- "$adopted_list" "$adopting"; then
+    rm -f -- "$adopted_list"
+    return 1
+  fi
+}
+
+# Write the lines of the files that some version published.
+list_adopted() { # FILE...
   for path in "$@"; do
     [ -f "$path" ] && [ ! -L "$path" ] || continue
     older_line=$(record_line "$path" "${path##*/}") || return 1
     if grep -qxF -- "$older_line" "$here/older-files"; then
-      record_line "$path" "$path" >>"$adopting.new" || return 1
+      record_line "$path" "$path" >>"$adopted_list" || return 1
     else
       echo "Dejé $path, porque no sé si lo puso este instalador."
     fi
   done
-  mv -f -- "$adopting.new" "$adopting"
 }
 
 # The package of the reader notes the library when the other voices of Piper use it. Then it stays, and it is of
@@ -92,7 +99,7 @@ keep_library() {
   grep -qF -- "  $runtime" "$voice_record" || shared=$?
   [ "$shared" -le 1 ] || return 1
   [ "$shared" -eq 0 ] || return 0
-  printf -- '-  %s\n' "$runtime" >>"$record.kept" || return 1
+  printf -- '-  %s\n' "$runtime" >>"$kept_list" || return 1
   is_recorded "$record" "$runtime"
   case $? in
     0) record_line "$runtime" "$runtime" >>"$voice_record" ;;
@@ -103,10 +110,19 @@ keep_library() {
 
 # Remove what is as it was installed. A whole model of the user also needs the file with its data.
 remove_files() {
-  adopt_files "$record" "$@" && : >"$record.kept" && keep_library || return 1
+  adopt_files "$record" "$@" && kept_list=$(mktemp "$record.XXXXXX") || return 1
+  remove_unkept "$@"
+  unkept_status=$?
+  rm -f -- "$kept_list"
+  return "$unkept_status"
+}
+
+# Remove the files that nothing else needs.
+remove_unkept() { # FILE...
+  keep_library || return 1
   [ ! -e "$voice/es_AR-daniela-high.onnx" ] ||
-    printf -- '-  %s\n' "$voice/es_AR-daniela-high.onnx.json" >>"$record.kept" || return 1
-  remove_recorded "$record" "$record.kept" && end_record "$record" "$@"
+    printf -- '-  %s\n' "$voice/es_AR-daniela-high.onnx.json" >>"$kept_list" || return 1
+  remove_recorded "$record" "$kept_list" && end_record "$record" "$@"
 }
 
 # Remove the OpenVINO plugin, which only Daniela uses. Without its main library it was never installed, and what
@@ -118,7 +134,22 @@ remove_plugin() {
   for name in $plugin; do
     set -- "$@" "$library/openvino/$name"
   done
-  adopt_files "$plugin_record" "$@" && remove_recorded "$plugin_record" && end_record "$plugin_record" "$@"
+  adopt_files "$plugin_record" "$@" && plugin_folders=$(folders_of "$plugin_record") &&
+    remove_recorded "$plugin_record" && end_record "$plugin_record" "$@" || return 1
+  # the installer made them, and does not install over one that is there
+  while read -r folder; do
+    [ -z "$folder" ] || rmdir -- "$folder" 2>/dev/null
+  done <<FOLDERS
+$plugin_folders
+FOLDERS
+  return 0
+}
+
+# Print the folders of the files of a record.
+folders_of() { # RECORD
+  while read -r _ noted_file; do
+    case $noted_file in /*) dirname -- "$noted_file" ;; esac
+  done <"$1" | sort -u
 }
 
 # With a record, only the service that this installer left is disabled: another one of that name is of the user.
@@ -126,7 +157,6 @@ if [ ! -e "$record" ] || is_recorded "$record" "$unit"; then
   systemctl --user disable --quiet blindtext-voice-check.service 2>/dev/null
 fi
 remove_files "$@" || leave_pending "No pude quitar todos los archivos de Daniela."
-rm -f -- "$record.kept" "$record.new" "$plugin_record.new"
 remove_plugin || leave_pending "No pude quitar todos los archivos de OpenVINO."
 remove "$state_directory/hardware_profile.toml" "$state_directory/measured.toml"
 # A folder with something of the user stays.

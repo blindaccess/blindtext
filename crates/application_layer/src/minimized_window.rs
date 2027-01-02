@@ -1,20 +1,25 @@
 //! Whether the window that had the focus was minimized or restored.
 
+use std::collections::VecDeque;
+
 use accessible_mirror::Mirror;
 use domain::{AccessibleEvent, Happening, ObjectId, State, WindowChange, is_role_window};
 
-/// The minimized window, to know it when it comes back, and what has not been said of it.
+/// How many minimized windows are remembered. The oldest one leaves its place.
+const CAPACITY: usize = 32;
+
+/// The minimized windows, to know them when they come back, and what has not been said of them.
 #[derive(Debug, Default)]
 pub struct MinimizedWindow {
-    previous: Option<ObjectId>,
-    pending: Option<(ObjectId, bool)>,
+    minimized: VecDeque<ObjectId>,
+    pending: VecDeque<(ObjectId, bool)>,
 }
 
 impl MinimizedWindow {
     /// Tells whether no event matters, because nothing had the focus and nothing is minimized.
     #[must_use]
-    pub const fn is_idle(&self, focused: Option<ObjectId>) -> bool {
-        focused.is_none() && self.previous.is_none()
+    pub fn is_idle(&self, focused: Option<ObjectId>) -> bool {
+        focused.is_none() && self.minimized.is_empty()
     }
 
     /// Takes an event that may be of the window that had the focus.
@@ -38,19 +43,26 @@ impl MinimizedWindow {
     }
 
     /// Takes the window whose state has to be said, and whether it is minimized.
-    pub const fn take(&mut self) -> Option<(ObjectId, bool)> {
-        self.pending.take()
+    pub fn take(&mut self) -> Option<(ObjectId, bool)> {
+        self.pending.pop_front()
     }
 
-    // Remembers the minimized window to recognize its restore.
+    // Remembers a minimized window to recognize its restore.
     fn note(&mut self, focused: Option<ObjectId>, window: ObjectId, minimized: bool) {
-        if minimized && focused == Some(window) && self.previous != Some(window) {
-            self.previous = Some(window);
-            self.pending = Some((window, true));
-        } else if !minimized && self.previous == Some(window) {
-            self.previous = None;
-            self.pending = Some((window, false));
+        let place = self.minimized.iter().position(|known| *known == window);
+        match place {
+            None if minimized && focused == Some(window) => {
+                if self.minimized.len() == CAPACITY {
+                    self.minimized.pop_front();
+                }
+                self.minimized.push_back(window);
+            }
+            Some(place) if !minimized => {
+                self.minimized.remove(place);
+            }
+            _ => return,
         }
+        self.pending.push_back((window, minimized));
     }
 }
 
@@ -88,5 +100,27 @@ mod test_suite {
         minimized.note(None, window, false);
         assert_eq!(minimized.take(), Some((window, false)));
         assert!(minimized.is_idle(None));
+    }
+
+    // Each window that was minimized is told when it comes back, whatever the order is.
+    #[test]
+    fn two_minimized_windows_are_told_apart() {
+        let windows = [1, 2].map(|id| ObjectId::new(id).unwrap());
+        let mut minimized = MinimizedWindow::default();
+        for is_gone in [true, false] {
+            for window in windows {
+                // the signal of the window and the change of its state say the same
+                for _ in 0..2 {
+                    minimized.note(Some(window), window, is_gone);
+                }
+                assert_eq!(minimized.take(), Some((window, is_gone)));
+                assert_eq!(minimized.take(), None);
+            }
+        }
+        for id in 1..=40 {
+            let window = ObjectId::new(id);
+            minimized.note(window, window.unwrap(), true);
+        }
+        assert_eq!(minimized.minimized.len(), CAPACITY);
     }
 }

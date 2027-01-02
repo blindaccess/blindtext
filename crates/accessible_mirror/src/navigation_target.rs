@@ -94,11 +94,52 @@ pub fn in_password(mirror: &Mirror, id: ObjectId) -> bool {
     false
 }
 
+/// Where the document that ended its load is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LoadPlace {
+    /// It is inside another document of the web.
+    Frame,
+    /// Its card came, but not the ones of everything around it.
+    InDoubt,
+    /// Nobody has its card yet.
+    Unknown,
+    /// Nothing around it is a document of the web.
+    Page,
+}
+
+/// Looks for a document of the web around another one, and not at itself.
+#[must_use]
+pub fn load_place(mirror: &Mirror, document: ObjectId) -> LoadPlace {
+    let Some(mut view) = mirror.accessible_object(document) else {
+        return LoadPlace::Unknown;
+    };
+    if view.role != Role::DocumentWeb {
+        return LoadPlace::InDoubt;
+    }
+    for _ in 0..PAGE_HEIGHT {
+        if view.defunct() || view.obsolete(option_flags::OBSOLETE_PARENT) {
+            return LoadPlace::InDoubt;
+        }
+        let Some(parent) = view.parent_node.filter(|parent| *parent != view.id) else {
+            return LoadPlace::Page;
+        };
+        let Some(around) = mirror.accessible_object(parent) else {
+            return LoadPlace::InDoubt;
+        };
+        if around.role == Role::DocumentWeb && !around.obsolete(option_flags::OBSOLETE_ROLE) {
+            return LoadPlace::Frame;
+        }
+        view = around;
+    }
+    LoadPlace::InDoubt
+}
+
 // Find the nearest live modal ancestor inside the requested web document.
 #[must_use]
 pub fn web_modal(mirror: &Mirror, focus: ObjectId, document: ObjectId) -> Option<ObjectId> {
     let mut current = focus;
-    for _ in 0..HEIGHT_MAXIMUM {
+    // as far as the page is looked for, or a dialog between both would be missed
+    for _ in 0..PAGE_HEIGHT {
         if current == document {
             return None;
         }
@@ -306,4 +347,47 @@ pub fn search_focused(mirror: &Mirror) -> Option<ObjectFocused> {
         window_active,
         candidates,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use domain::StateSet;
+
+    use super::*;
+    use crate::interfaces::Interfaces;
+    use crate::test_objects::mirror_with;
+
+    const SENDER: &str = ":1.7";
+
+    // However deep the focus is, its dialog limits what is listed, and without one the page does.
+    #[test]
+    fn a_modal_dialog_is_found_as_far_as_the_page() {
+        for levels in [46, 47, 48, 90] {
+            for is_modal in [true, false] {
+                let mut mirror = mirror_with(SENDER, "/page", "", Role::DocumentWeb);
+                let mut add = |path: &str, parent: &str, role: Role, modal: bool| {
+                    let mut states = StateSet::default();
+                    if modal {
+                        states.insert_item(State::Modal);
+                    }
+                    let mut object = mirror.edit(SENDER, path).unwrap();
+                    object.index_card("", "", 0, Some((SENDER, parent)));
+                    object.role(role.number());
+                    object.states(states);
+                    object.interfaces(Interfaces::default());
+                };
+                add("/0", "/page", Role::Dialog, is_modal);
+                for level in 1..=levels {
+                    let parent = format!("/{}", level - 1);
+                    add(&format!("/{level}"), &parent, Role::Panel, false);
+                }
+                let id = |path: &str| mirror.id_of(SENDER, path).unwrap();
+                let focus = id(&format!("/{levels}"));
+                assert_eq!(web_document(&mirror, focus), Some(id("/page")));
+                let expected = is_modal.then(|| id("/0"));
+                assert_eq!(web_modal(&mirror, focus, id("/page")), expected, "{levels}");
+            }
+        }
+    }
 }

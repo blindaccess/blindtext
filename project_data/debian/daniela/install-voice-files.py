@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import mkdtemp, mkstemp
+from types import FrameType
 from typing import Any, NamedTuple
 
 from piper_profile_metadata import (
@@ -71,8 +73,10 @@ def discard_stage(directory: Path, kept: set[Path]) -> None:
 
 # Restore the original directory entry or remove a newly installed file. One that cannot go back
 # does not stop the others, and its copy stays. A full disk could not write a mark of that, so it is
-# only remembered.
+# only remembered. A replacement that is still in its stage never took the place of anything.
 def restore_file(staged: StagedFile, kept: set[Path]) -> None:
+    if staged.replacement.exists():
+        return
     try:
         if staged.backup is None:
             staged.destination.unlink()
@@ -168,6 +172,44 @@ def keep_aside(rollback: ExitStack, staged: StagedFile) -> Path:
     return aside
 
 
+# End as with any failure when somebody closes the installer, so that the files go back.
+def end_on_signal(number: int, _frame: FrameType | None) -> None:
+    raise SystemExit(128 + number)
+
+
+# Let nobody cut the way back, or the last step.
+def ignore_signals() -> None:
+    for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_IGN)
+
+
+# Put the files in their places. What undoes each step is there before the step.
+def publish_files(
+    args: argparse.Namespace,
+    rollback: ExitStack,
+    kept: set[Path],
+    staged_files: list[StagedFile],
+    foreign: list[StagedFile],
+) -> list[Path]:
+    try:
+        asides = [keep_aside(rollback, staged) for staged in foreign]
+        for staged in staged_files:
+            rollback.callback(restore_file, staged, kept)
+            staged.replacement.replace(staged.destination)
+        # nothing can fail after the preference, which nobody would put back
+        ignore_signals()
+        subprocess.run(
+            [args.blindtext, "config", "set", "voice", "daniela"],
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
+    except BaseException:
+        ignore_signals()
+        raise
+    rollback.pop_all()
+    return asides
+
+
 # Serialize installers and roll back published files if activation fails. The check of the session
 # does not measure meanwhile, because it would leave its mark beside this profile.
 def activate_voice(args: argparse.Namespace) -> None:
@@ -191,17 +233,7 @@ def activate_voice(args: argparse.Namespace) -> None:
                     if staged.destination.name not in MEASURED
                 },
             )
-            for staged in staged_files:
-                staged.replacement.replace(staged.destination)
-                rollback.callback(restore_file, staged, kept)
-            asides = [keep_aside(rollback, staged) for staged in foreign]
-            # nothing can fail after the preference, which nobody would put back
-            subprocess.run(
-                [args.blindtext, "config", "set", "voice", "daniela"],
-                stdout=subprocess.DEVNULL,
-                check=True,
-            )
-            rollback.pop_all()
+            asides = publish_files(args, rollback, kept, staged_files, foreign)
     for aside in asides:
         print(f"En ese lugar había un archivo que no dejó este instalador. Lo guardé en {aside}")
 
@@ -220,6 +252,8 @@ def main() -> None:
     ):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
+    for number in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(number, end_on_signal)
     try:
         args.library.mkdir(parents=True, exist_ok=True)
         activate_voice(args)

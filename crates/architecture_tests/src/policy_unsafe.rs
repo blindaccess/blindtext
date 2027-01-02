@@ -35,7 +35,7 @@ pub fn allows_unsafe(object_name: &str) -> bool {
 pub fn lines_with_unsafe(tokens: &[Token]) -> Vec<usize> {
     let mut line_count: Vec<usize> = tokens
         .iter()
-        .filter(|token| token.is_word("unsafe"))
+        .filter(|token| token.is_keyword("unsafe"))
         .map(|token| token.text_line)
         .collect();
     line_count.dedup();
@@ -255,6 +255,11 @@ mod test_suite {
     #[test]
     fn finds_unsafe_code_in_all_forms() {
         assert_eq!(line_count("fn f() { unsafe { g() } }"), [1]);
+        // a name that is written like the keyword is not one
+        assert_eq!(
+            line_count("fn f() { let r#unsafe = 1;\n unsafe { g() } }"),
+            [2]
+        );
         assert_eq!(line_count("\n\nunsafe fn f() {}"), [3]);
         assert_eq!(line_count("unsafe impl Send for X {}"), [1]);
         assert_eq!(line_count("unsafe extern \"C\" { fn f(); }"), [1]);

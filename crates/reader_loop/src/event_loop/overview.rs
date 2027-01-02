@@ -2,7 +2,7 @@
 
 use crate::LoopError;
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
 use application_layer::{
     known_objects::shell::{is_empty_panel, is_object_internal_of_shell},
     marks::Stage,
@@ -42,7 +42,7 @@ impl ReaderLoop {
 }
 
 /// Discard known transition objects before replacing the current control.
-pub(super) fn is_internal_focus(event: &AccessibleEvent<'_>, service: &Service) -> bool {
+pub(super) fn is_internal_focus(event: &AccessibleEvent<'_>, service: &AppQueries) -> bool {
     if !event.turns(State::Focused, true) {
         return false;
     }
@@ -56,7 +56,7 @@ pub(super) fn is_internal_focus(event: &AccessibleEvent<'_>, service: &Service) 
 
 // Keep window activation separate from focus claims by a Gecko frame.
 pub(super) fn is_focus_placeholder(
-    service: &Service,
+    service: &AppQueries,
     bus: &str,
     object: &AccessibleObject<'_>,
 ) -> bool {
@@ -65,7 +65,11 @@ pub(super) fn is_focus_placeholder(
 }
 
 // Gecko briefly focuses an empty GTK panel before the document control.
-fn is_gecko_focus_placeholder(service: &Service, bus: &str, object: &AccessibleObject<'_>) -> bool {
+fn is_gecko_focus_placeholder(
+    service: &AppQueries,
+    bus: &str,
+    object: &AccessibleObject<'_>,
+) -> bool {
     use accessible_mirror::option_flags;
 
     let mirror = service.mirror();

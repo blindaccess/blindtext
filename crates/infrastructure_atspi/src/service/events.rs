@@ -1,5 +1,6 @@
 //! Application of signals and loss notices to the mirror.
 
+use crate::application_latency::add_to;
 use crate::mirror_feed::MirrorFeed;
 use std::time::Instant;
 
@@ -56,15 +57,15 @@ impl ServiceMirror {
 
     // Ask for the events again: the registry has just started and knows nothing of this reader.
     fn renew_registration(&mut self) {
-        self.summary_statistics.record_available += 1;
+        add_to(&mut self.summary_statistics.record_available, 1);
         self.registration_deferred.record_available(&mut self.bus);
     }
 
     // Forget an application that has gone.
     fn handle_removal(&mut self, bus: &str, source: SourceChange) {
         match source {
-            SourceChange::Owner => self.summary_statistics.removals_owner += 1,
-            SourceChange::Desktop => self.summary_statistics.removals_desktop += 1,
+            SourceChange::Owner => add_to(&mut self.summary_statistics.removals_owner, 1),
+            SourceChange::Desktop => add_to(&mut self.summary_statistics.removals_desktop, 1),
         }
         if self.registration_deferred.note_removal(bus) {
             self.focus_reconnection.complete();
@@ -82,7 +83,7 @@ impl ServiceMirror {
         match change {
             ChangeApplication::New(bus) => {
                 if is_true {
-                    self.summary_statistics.additions_desktop += 1;
+                    add_to(&mut self.summary_statistics.additions_desktop, 1);
                     self.detect_application(bus, false);
                 }
                 HandledSignal::Addition
@@ -118,7 +119,7 @@ impl ServiceMirror {
         }
         self.give_life_per_signal(correspondence);
         if !must_decode(&self.mirror, correspondence) {
-            self.summary_statistics.events_filtered += 1;
+            add_to(&mut self.summary_statistics.events_filtered, 1);
             return (HandledSignal::Filter, Effect::Ignored);
         }
         let effect = self.mirror.apply_message(correspondence);

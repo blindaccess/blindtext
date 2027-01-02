@@ -134,6 +134,7 @@ class TestsExtractOnnxRuntime(unittest.TestCase):
         self.assertEqual(list(self.destination.iterdir()), [indicator])
         self.assertEqual(indicator.read_text(encoding="utf-8"), "conservar")
 
+    @with_deadline(40)
     def test_only_a_publication_concurrent(self) -> None:
         self.create_wheel(MEMBERS)
         barrier = Barrier(2, timeout=5)

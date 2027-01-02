@@ -57,7 +57,7 @@ pub(crate) struct TableApplication {
     arena: Arena,
     clock: usize,
     /// Changes in the order of any children, to know which indexes came before.
-    pub(super) order_clock: u32,
+    pub(super) order_clock: u64,
     base_global: u32,
     summary_statistics: StatisticsTable,
 }

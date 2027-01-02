@@ -40,9 +40,36 @@ class ComparesReaders(unittest.TestCase):
         self.assertEqual(len(speed.losses(self.OLD, marks(90_000, 10_000_000), 100)), 2)
         self.assertEqual(len(speed.losses(self.OLD, marks(30_000, 30_000_000), 100)), 2)
 
-    def test_silence_is_a_loss(self) -> None:
+    def test_silence_is_a_failure(self) -> None:
         """A reader that answers half of the times may be fast in the others."""
-        self.assertEqual(len(speed.losses(self.OLD, marks(30_000, 10_000_000, 50), 100)), 2)
+        with self.assertRaises(speed.RunError):
+            speed.losses(self.OLD, marks(30_000, 10_000_000, 50), 100)
+
+    def test_only_slowness_has_its_own_code(self) -> None:
+        """The gate repeats a slow reader, and never one whose run failed."""
+        broken = patch.object(speed, "run", side_effect=SystemExit(1))
+        for answer, code in (
+            (patch.object(speed, "run", side_effect=lambda _r, o, *_: self.marks_of(o)), 3),
+            (patch.object(speed, "run", return_value=""), 1),
+        ):
+            with self.subTest(code=code), answer:
+                self.assertEqual(self.compare(), code)
+        with broken, self.assertRaises(SystemExit) as ended:
+            self.compare()
+        self.assertEqual(ended.exception.code, 1)
+
+    def marks_of(self, output: Path) -> str:
+        """The marks of a second reader that is slow, by the file of its run."""
+        return marks(90_000 if output.stem.endswith("-1") else 30_000, 10_000_000, 40)
+
+    def compare(self) -> int:
+        """Compare two programs that are never run."""
+        with tempfile.TemporaryDirectory() as folder:
+            readers = [Path(folder) / name for name in ("old", "new")]
+            for reader in readers:
+                reader.write_text("")
+            with patch.object(sys, "argv", ["compare", *map(str, readers)]):
+                return speed.main()
 
     def test_each_run_keeps_its_causes(self) -> None:
         """Two runs count from one, and their answers are not mixed."""

@@ -42,5 +42,6 @@ impl RequestReview {
 
 pub(super) fn next_displacement(end_point: usize, sequence_length: i32) -> Option<i32> {
     let following = i32::try_from(end_point).ok()?.checked_add(1)?;
-    (following <= sequence_length).then_some(following)
+    // past the last line break there is nothing to ask
+    (following < sequence_length).then_some(following)
 }

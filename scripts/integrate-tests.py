@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -116,6 +117,11 @@ for use_case in [
         assert git(main, "rev-parse", "HEAD") == base, use_case
         if use_case == "main_moved_on":
             assert "is not used again" in outcome.stdout, outcome.stdout
+            # the guide that it names is there, and so is what the guide runs
+            [guide] = re.findall(r"docs/\S+\.md", outcome.stdout)
+            project = Path(__file__).resolve().parents[1]
+            orders = re.findall(r"`(scripts/\S+\.sh)", (project / guide).read_text())
+            assert orders and all(os.access(project / order, os.X_OK) for order in orders), orders
             assert "resume with scripts/integrate.sh --reanudar" not in outcome.stdout, (
                 outcome.stdout
             )
@@ -201,6 +207,22 @@ late_edit(
     lambda: integrate_packages("1.1.36"),
     "the tree changed during the check",
 )
+# The state after the check cannot be known, which is not a clean tree.
+real_git, meddler = shutil.which("git"), binaries / "git"
+meddler.write_text(f"""#!/bin/sh
+if [ "$1 $2" = "status --porcelain" ]; then
+  [ ! -e '{ROOT}/asked' ] || exit 1
+  : >'{ROOT}/asked'
+fi
+exec {real_git} "$@"
+""")
+meddler.chmod(0o755)
+late_edit(
+    "a check whose state is unknown",
+    lambda: integrate_packages("1.1.36"),
+    "git could not tell the state",
+)
+meddler.unlink()
 late.unlink()
 # The version that is written after the packages were read is not the one of the tag.
 start = git(agent, "rev-parse", "HEAD")
@@ -234,7 +256,8 @@ for heading, line in (
     ("[workspace.package]", '  version = "1.1.35" # the last one'),
     ("  [workspace.package] # the version", 'version="1.1.35"'),
 ):
-    text = f'{heading}\n{line}\n[dependencies]\nversion = "1.1.35"\n'
+    # the last line has its newline in one of them, and not in the other
+    text = f'{heading}\n{line}\n[dependencies]\nversion = "1.1.35"' + "\n" * heading.startswith("[")
     manifest.write_text(text)
     lock.write_text('version = "1.1.35"\n')
     git(agent, "commit", "-qam", "manifest with another format")
@@ -242,13 +265,18 @@ for heading, line in (
         '[ "$1" != check ] || { sed -i.bak "s/1.1.35/1.1.36/" Cargo.lock && rm Cargo.lock.bak; }\n'
     )
     # somebody changes another line of the manifest, or nobody does
-    for meddle, status in (('[ "$1" != check ] || echo "# x" >>Cargo.toml\n', 1), ("", 0)):
+    for meddle, status in (
+        ('[ "$1" != check ] || echo "# x" >>Cargo.toml\n', 1),
+        ('[ "$1" != check ] || chmod +x Cargo.toml\n', 1),
+        ("", 0),
+    ):
         outcome = integrate_packages("1.1.36", write + meddle)
         assert outcome.returncode == status, (line, outcome.stdout, outcome.stderr)
         if status:
             assert "got no tag" in outcome.stdout, outcome
             git(agent, "reset", "-q", "--hard", "HEAD^")
-    assert git(main, "show", "HEAD:Cargo.toml") == text.replace("1.1.35", "1.1.36", 1).strip()
+    kept = subprocess.check_output(["git", "-C", str(main), "show", "HEAD:Cargo.toml"])
+    assert kept == text.replace("1.1.35", "1.1.36", 1).encode(), kept
     assert git(main, "rev-parse", "HEAD") == git(agent, "rev-parse", "v1.01.36^{commit}")
     git(agent, "tag", "-d", "v1.01.36")
     git(main, "reset", "-q", "--hard", base)
@@ -256,8 +284,6 @@ for heading, line in (
 git(agent, "reset", "-q", "--hard", start)
 print("formats of the manifest passed")
 # A commit that arrives just before the tag is neither tagged nor integrated.
-real_git = shutil.which("git")
-meddler = binaries / "git"
 meddler.write_text(f"""#!/bin/sh
 case "$1 $2" in "tag -a") {real_git} commit -q --allow-empty -m late ;; esac
 exec {real_git} "$@"

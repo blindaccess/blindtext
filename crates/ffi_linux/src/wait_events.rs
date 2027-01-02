@@ -333,13 +333,22 @@ mod test_suite {
         wait_period.add_to_end(&*alarm, 1, false)?;
         let other_item = Arc::clone(&alarm);
         let threadlet = thread::spawn(move || other_item.wake());
-        let startup_state = Instant::now();
-        let ready_items = wait_period.wait_until_ready(Some(Duration::from_secs(5)))?;
-        assert_eq!(ready_items.len(), 1);
-        assert_eq!(ready_items[0].token, 1);
-        assert!(startup_state.elapsed() < Duration::from_secs(4));
+        let limit = Instant::now() + Duration::from_secs(5);
+        // an interruption gives nothing, and the rest of the time is still waited for
+        let tokens = loop {
+            let left = limit.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "nobody woke the waiter");
+            let ready_items = wait_period.wait_until_ready(Some(left))?;
+            if !ready_items.is_empty() {
+                break ready_items
+                    .iter()
+                    .map(|item| item.token)
+                    .collect::<Vec<_>>();
+            }
+        };
+        assert_eq!(tokens, [1]);
         assert!(alarm.consume()?);
-        assert!(threadlet.join().is_ok());
+        assert!(matches!(threadlet.join(), Ok(Ok(()))));
         Ok(())
     }
 }

@@ -1,5 +1,5 @@
+use crate::applications::AppQueries;
 use crate::applications::RequestWindowReview;
-use crate::applications::Service;
 use accessible_mirror::{
     Mirror, ViewObject, interfaces::Interface, navigation_target::web_document, option_flags,
 };
@@ -24,7 +24,7 @@ impl AuditOrigin {
     // Ask for the whole page, or for the window of the object.
     pub(super) fn request(
         self,
-        service: &Service,
+        service: &AppQueries,
         accessible_object: ReferenceObject<'_>,
     ) -> Option<RequestWindowReview> {
         if self == Self::WebDocument {
@@ -36,7 +36,7 @@ impl AuditOrigin {
 
     // Decides which text can be reviewed from the current focus.
     pub(super) fn from_focus(
-        service: &Service,
+        service: &AppQueries,
         accessible_object: ReferenceObject<'_>,
     ) -> Option<Self> {
         let mirror = service.mirror();
@@ -85,7 +85,7 @@ impl AuditOrigin {
 
 impl ReviewFlat {
     // Check the web document, or the object whose window is being read.
-    pub(super) fn origin_is_current(&self, service: &Service) -> bool {
+    pub(super) fn origin_is_current(&self, service: &AppQueries) -> bool {
         if self.origin_state != AuditOrigin::WebDocument {
             return AuditOrigin::from_focus(service, self.request.origin())
                 == Some(self.origin_state);

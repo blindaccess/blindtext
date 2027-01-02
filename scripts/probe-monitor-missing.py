@@ -314,6 +314,12 @@ class AvailabilityProbe:
         )
         if self.operation_mode == "identidad":
             print("fake peer without Watch/Set/Grab; the real bus gives the PID/UID", flush=True)
+        if self.operation_mode == "plazo":
+            # the time ran out while this answer was held, and not before the question
+            require(
+                len(self.invocations_pending) == 1,
+                f"{len(self.invocations_pending)} calls were held, and not one",
+            )
         print(f"case {self.operation_mode}: {indicator}", flush=True)
         self.require_name_monitor_free()
         if self.operation_mode == "identidad":

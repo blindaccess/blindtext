@@ -54,6 +54,11 @@ administrator() {
   XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user "$@"
 }
 
+# Print the state of the service, or nothing if the manager does not answer.
+service_state() {
+  administrator is-active blindtext.service 2>/dev/null | sed -n '$p'
+}
+
 # Keep the reader that works when something of the previous one cannot come back.
 keep_blindtext() {
   if ! is_input_blindtext; then
@@ -110,10 +115,19 @@ if [ "$had_reader" -eq 1 ] && ! start_orca && [ "$force" -eq 0 ]; then
 fi
 
 administrator disable --now blindtext.service >/dev/null 2>&1
-if [ "$(administrator is-active blindtext.service 2>/dev/null)" = active ]; then
-  say "No pude apagar el servicio de blindtext."
-  keep_blindtext
-fi
+case "$(service_state)" in
+  inactive | failed | unknown) ;;
+  '')
+    # a manager that does not answer says nothing about the reader, which may go on
+    say "No pude saber si blindtext se apagó, así que dejo sus archivos."
+    say "Cerrá la sesión, volvé a entrar y corré ./desinstalar.sh."
+    keep_blindtext
+    ;;
+  *)
+    say "No pude apagar el servicio de blindtext."
+    keep_blindtext
+    ;;
+esac
 
 # Note a step that did not end. What was saved for it stays, to try again.
 incomplete=0
@@ -154,24 +168,9 @@ remove_own_keyboard || leave_pending "No pude quitar el permiso del teclado."
 administrator daemon-reload 2>/dev/null || true
 administrator try-restart plasma-kaccess.service 2>/dev/null || true
 
-# The applications' accessibility returns to how it was before installing.
-if [ -f "$state_toolkit" ]; then
-  if [ "$(sed -n 1p "$state_toolkit")" = false ] &&
-    ! gsettings set org.gnome.desktop.interface toolkit-accessibility false 2>/dev/null; then
-    leave_pending "No pude devolver la accesibilidad de las aplicaciones."
-  else
-    rm -f "$state_toolkit"
-  fi
-fi
-
-# VS Code returns to how it was before installing.
-if [ -d "$HOME/.config/blindtext/vscode-before" ]; then
-  if ! command -v python3 >/dev/null 2>&1; then
-    leave_pending "Falta python3 para devolver los ajustes de VS Code."
-  elif ! python3 -I "$directory/vscode-accessibility.py" restore; then
-    leave_pending "No pude devolver los ajustes de VS Code."
-  fi
-fi
+restore_application_access "$state_toolkit" ||
+  leave_pending "No pude devolver la accesibilidad de las aplicaciones."
+restore_editor_access "$directory" || leave_pending "No pude devolver los ajustes de VS Code."
 
 if [ "$incomplete" -eq 0 ]; then
   (cd "$HOME/.config/blindtext" && rm -f -- orca-antes cinnamon-antes)

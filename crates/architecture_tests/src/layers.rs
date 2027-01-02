@@ -663,7 +663,21 @@ mod test_suite {
             .with_dependency("domain", "infrastructure_speech", Normal)
             .with_dependency("application_layer", "ffi_linux", Normal)
             .with_dependency("infrastructure_speech", "infrastructure_audio", Normal);
-        assert_eq!(messages_of(&object_graph).len(), 3);
-        assert_eq!(messages_of(&object_graph), messages_of(&object_graph));
+        let expected = [
+            ("application_layer", "ffi_linux"),
+            ("domain", "infrastructure_speech"),
+            ("infrastructure_speech", "infrastructure_audio"),
+        ];
+        let reversed = graph_valid()
+            .with_dependency("infrastructure_speech", "infrastructure_audio", Normal)
+            .with_dependency("application_layer", "ffi_linux", Normal)
+            .with_dependency("domain", "infrastructure_speech", Normal);
+        for graph in [object_graph, reversed] {
+            let messages = messages_of(&graph);
+            assert_eq!(messages.len(), expected.len(), "{messages:?}");
+            for (message, (from, to)) in messages.iter().zip(expected) {
+                assert!(message.contains(from) && message.contains(to), "{message}");
+            }
+        }
     }
 }

@@ -77,7 +77,7 @@ pub struct EditorObject<'e> {
     slot_index: u32,
     /// Which question its data answer, and the order of the siblings when it was sent.
     asked: Asked,
-    order: u32,
+    order: u64,
 }
 
 /// A property of the card of an object.

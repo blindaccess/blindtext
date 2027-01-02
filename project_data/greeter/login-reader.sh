@@ -8,7 +8,7 @@ directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 reader_pid=
 greeter_pid=
 child_pid=
-# Seconds that a reader has to end by itself, and those of the process that waits for it.
+# Seconds that a reader or a greeter has to end by itself, and those of the process that waits for it.
 READER_GRACE=3
 WRAPPER_GRACE=5
 
@@ -80,6 +80,8 @@ stop_all() {
     kill -TERM "$greeter_pid" 2>/dev/null || true
   fi
   stop_reader
+  # one that does not listen would stay on the screen with nobody to follow it
+  [ -z "$greeter_pid" ] || end_process "$greeter_pid" "$READER_GRACE"
   exit 0
 }
 is_launching=0

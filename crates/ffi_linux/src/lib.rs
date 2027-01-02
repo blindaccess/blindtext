@@ -140,7 +140,9 @@ pub use input_changes::{ErrorChangesInput, ObserverChangesInput, StateChangesInp
 mod signals_termination;
 
 #[cfg(target_os = "linux")]
-pub use signals_termination::{SignalTermination, SignalsTermination, ignore_terminal_stops};
+pub use signals_termination::{
+    SignalTermination, SignalsTermination, ignore_terminal_stops, is_termination_pending,
+};
 
 #[cfg(target_os = "linux")]
 mod shared_library;

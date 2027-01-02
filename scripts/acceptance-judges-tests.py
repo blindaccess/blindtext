@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import math
+import os
 import re
 import sys
 import tempfile
@@ -332,8 +333,10 @@ class JudgeTests(unittest.TestCase):
         inventory = Path(self.enterContext(tempfile.TemporaryDirectory())) / "voices"
         inventory.write_text("Daniela\nMateo\n", encoding="utf-8")
         real = ("Voz Daniela.", lack, "Voz Mateo.", "Voz eSpeak.", "Voz Daniela.")
-        # without the list of the folder nothing can be told
-        self.fails("voice-key", *presses(*real))
+        # without the list of the folder nothing can be told, whatever the session has of its own
+        with mock.patch.dict("os.environ"):
+            os.environ.pop("VOICE_INVENTORY", None)
+            self.fails("voice-key", *presses(*real))
         self.enterContext(mock.patch.dict("os.environ", VOICE_INVENTORY=str(inventory)))
         self.passes("voice-key", *presses(*real))
         # a name that nobody installed, or one voice less
@@ -552,6 +555,9 @@ class JudgeTests(unittest.TestCase):
         self.fails("value-slider", *steps(**{"25": ["25"]}))
         # only the repetition of 37.5 is announced
         self.fails("value-slider", *steps(repite=["37,5"], **{"37_5": []}))
+        # the repetition is announced too, or a value comes twice in its own step
+        self.fails("value-slider", *steps(repite=["37,5"]))
+        self.fails("value-slider", *steps(**{"12_75": ["12,75", "12,75"]}))
 
     # The application notes the step after the change, and the voice may be a little before.
     def test_the_loaded_steps_of_the_slider_have_a_cause(self) -> None:

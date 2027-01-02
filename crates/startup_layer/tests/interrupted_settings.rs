@@ -7,7 +7,8 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// Keeps each key in a file of its own instead of in the session.
@@ -18,6 +19,21 @@ case $1 in
   set) echo "$4" >"$file"; echo "$3=$4" >>"$KEPT/written" ;;
 esac
 "#;
+
+/// How long anything of the program may take.
+const LONGEST: Duration = Duration::from_secs(20);
+
+// Wait for the line that tells the change. A program that says nothing does not hold the test.
+fn is_changed(output: ChildStdout) -> bool {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut lines = BufReader::new(output).lines().map_while(Result::ok);
+        let _ = sender.send(lines.any(|line| line.contains("etapa=durante")));
+        // the rest is read too, so that the program can write it
+        lines.for_each(drop);
+    });
+    receiver.recv_timeout(LONGEST) == Ok(true)
+}
 
 // Ask for a change of a minute, send the signal once it is made, and give what was written.
 fn interrupt(folder: &Path, signal: &str) -> String {
@@ -32,21 +48,27 @@ fn interrupt(folder: &Path, signal: &str) -> String {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let is_changed = lines.any(|line| line.unwrap().contains("etapa=durante"));
-    assert!(is_changed, "the setting was not changed");
+    if !is_changed(child.stdout.take().unwrap()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("the setting was not changed");
+    }
     let id = child.id().to_string();
     let sent = Command::new("kill").args([signal, &id]).status();
     assert!(sent.unwrap().success());
     let start = Instant::now();
-    while child.try_wait().unwrap().is_none() {
-        if start.elapsed() > Duration::from_secs(20) {
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed() > LONGEST {
             let _ = child.kill();
             let _ = child.wait();
             panic!("{signal} did not end the rest");
         }
         std::thread::sleep(Duration::from_millis(10));
-    }
+    };
+    assert!(status.success(), "{signal}: {status}");
     fs::read_to_string(folder.join("written")).unwrap()
 }
 

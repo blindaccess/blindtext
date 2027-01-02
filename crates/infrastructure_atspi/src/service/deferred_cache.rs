@@ -4,6 +4,7 @@
 //! it in some of its starts. Its refusal is not final, so it is asked some more times. Without its
 //! cache the reader would not even know the name of the application.
 
+use crate::application_latency::add_to;
 use crate::mirror_feed::MirrorFeed;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -145,7 +146,7 @@ impl ServiceMirror {
         }
         let startup_state = Instant::now();
         let request = request_cache(bus);
-        self.summary_statistics.load_counts += 1;
+        add_to(&mut self.summary_statistics.load_counts, 1);
         let response = self.bus.invoke(
             Call {
                 destination: Some(bus),
@@ -238,7 +239,7 @@ impl ServiceMirror {
             .start_loose(&request, self.configuration.timeout_request)
         {
             Ok(request) => {
-                self.summary_statistics.load_counts += 1;
+                add_to(&mut self.summary_statistics.load_counts, 1);
                 self.deferred_cache.course = Some(ReloadInProgress {
                     reload,
                     request,
@@ -336,7 +337,7 @@ impl ServiceMirror {
                 Ok(report)
             }
             Err(ErrorSession::WithoutResponse(EndRequest::OverLimit)) => {
-                self.summary_statistics.exceeded_limits += 1;
+                add_to(&mut self.summary_statistics.exceeded_limits, 1);
                 self.give_life(bus);
                 Err(ErrorAtspi::ItemsExceeded(BYTES_MESSAGE_SESSION))
             }

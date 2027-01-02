@@ -60,10 +60,13 @@ class Ratchet(unittest.TestCase):
             decision="docs/decisiones/x.md",
         )
         original = content([item])
+        new = dict(violation(55), sujeto="::nueva@1")
         with (
             patch.object(frozen_list, "load", return_value=copy.deepcopy(original)),
             patch.object(
-                frozen_list, "analyze", return_value={comun.identity_of(item): violation(61)}
+                frozen_list,
+                "analyze",
+                return_value={comun.identity_of(item): violation(61), comun.identity_of(new): new},
             ),
             patch.object(frozen_list, "current_sources", return_value=[]),
             patch.object(frozen_list, "save") as save,
@@ -75,12 +78,16 @@ class Ratchet(unittest.TestCase):
     def test_shrinking_takes_out_what_is_corrected_and_lowers_the_rest(self) -> None:
         original = violation()
         gone = dict(violation(), sujeto="::otro@1")
+        new = dict(violation(55), sujeto="::nueva@1")
         with (
             patch.object(frozen_list, "load", return_value=content([original, gone])),
             patch.object(
                 frozen_list,
                 "analyze",
-                return_value={comun.identity_of(original): dict(original, medida=55)},
+                return_value={
+                    comun.identity_of(original): dict(original, medida=55),
+                    comun.identity_of(new): new,
+                },
             ),
             patch.object(frozen_list, "current_sources", return_value=[]),
             patch.object(frozen_list, "save") as save,
@@ -142,6 +149,15 @@ class Ratchet(unittest.TestCase):
             previous_entries = comun.head_sources(root)
             self.assertEqual([f["code"] for f in previous_entries], ["fn anterior() {}"])
             self.assertEqual(len(comun.current_sources(root)), 2)
+            # the list is frozen with the tree of HEAD, and says which one it was
+            with patch.object(frozen_list, "analyze", return_value={}) as analyze:
+                frozen_list.freeze(root)
+            self.assertEqual(
+                [source["code"] for source in analyze.call_args.args[1]], ["fn anterior() {}"]
+            )
+            saved = json.loads((root / comun.FROZEN).read_text())
+            head = comun.git(root, "rev-parse", "HEAD").decode().strip()
+            self.assertEqual(saved["origen_head"], head)
 
     def test_an_edit_of_the_list_by_hand_adds_and_raises_nothing(self) -> None:
         item = violation()
@@ -153,6 +169,16 @@ class Ratchet(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "without an exception"):
             comun.validate_reduction(content([another]), previous_entries)
         comun.validate_reduction(content([dict(another, excepcion=True)]), previous_entries)
+
+    # The reason of an exception stays while the exception does.
+    def test_an_exception_does_not_become_plain_debt(self) -> None:
+        item = dict(violation(), excepcion=True, motivo="x" * 20, decision="docs/decisiones/x.md")
+        previous_entries = {comun.identity_of(item): item}
+        for measure in (60, 55):
+            with self.assertRaisesRegex(ValueError, "lost its reason"):
+                comun.validate_reduction(content([violation(measure)]), previous_entries)
+        comun.validate_reduction(content([item]), previous_entries)
+        comun.validate_reduction(content([]), previous_entries)
 
     def test_an_exception_by_hand_needs_a_reason_and_a_decision(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -255,6 +281,11 @@ class TrapTree(unittest.TestCase):
             'fn breve() { let dato = "if match while fn Manager"; /* if */ }'
         )
         self.assertEqual(self.rules_of(code), set())
+
+    def test_aliases_and_unions_are_own_names_too(self) -> None:
+        code = "use externo::OtherHelper;\ntype FileManager = u32;\nunion DataHelper { x: u32 }\n"
+        found = [item for item in self.analyze(code) if item["regla"] == "glosario"]
+        self.assertEqual(len(found), 2, found)
 
     def test_functions_of_a_trait_and_closures_are_measured(self) -> None:
         parameters = ", ".join(f"p{i}: usize" for i in range(6))

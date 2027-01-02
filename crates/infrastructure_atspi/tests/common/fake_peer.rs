@@ -18,6 +18,8 @@ pub struct Call {
     pub serial: u32,
     pub member: String,
     pub destination: String,
+    /// The object that is called.
+    pub path: String,
     pub interface: String,
     /// Types of its arguments.
     pub signature: String,
@@ -74,6 +76,9 @@ pub fn read_call(stream: &mut UnixStream) -> Option<Call> {
         serial: call.masthead().fixed.serial,
         member: name(fields.member),
         destination: name(fields.destination),
+        path: fields
+            .path
+            .map_or_else(String::new, |path| path.text().to_owned()),
         interface: name(fields.interface),
         signature: fields.signature_body().text().to_owned(),
         text,

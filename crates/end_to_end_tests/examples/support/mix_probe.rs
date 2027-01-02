@@ -40,6 +40,9 @@ pub struct Shared {
     error: AtomicBool,
     trace: Trace,
     channels: usize,
+    /// What the change and the first mix after it reserve, whatever the callbacks before them did.
+    reservations_of_change: AtomicUsize,
+    is_change_measured: AtomicBool,
     pub life: Life,
 }
 
@@ -57,6 +60,8 @@ impl Shared {
             error: AtomicBool::new(false),
             trace: Trace::new(setup.trace_frames * channels),
             channels,
+            reservations_of_change: AtomicUsize::new(0),
+            is_change_measured: AtomicBool::new(false),
             life: Life::default(),
         }
     }
@@ -81,6 +86,12 @@ impl Shared {
         } else {
             self.frames() >= frames
         }
+    }
+
+    /// Whether the change was measured, and only a cycle that reserves on purpose did it there.
+    pub fn is_change_right(&self, positive: bool) -> bool {
+        let reserved = self.reservations_of_change.load(Ordering::Acquire) > 0;
+        self.is_change_measured.load(Ordering::Acquire) && reserved == positive
     }
 
     /// What was copied of the voice and of the sounds.
@@ -119,8 +130,30 @@ impl ReceiverMix {
         Ok(())
     }
 
-    /// Mixes one block, whose samples have to be valid and fit in the trace.
+    /// Mixes one block. The one that changes the channels is measured apart, because the interval of the
+    /// first callbacks may be over by then.
     fn mix(&mut self, block: &mut [f32]) -> Result<(), ()> {
+        let is_change = self.shared.request_change.load(Ordering::Acquire)
+            && !self.shared.applied.load(Ordering::Relaxed);
+        if !is_change {
+            return self.mix_block(block);
+        }
+        let (mixed, reservations) = ffi_linux::count_reservations(|| {
+            if self.positive {
+                std::hint::black_box(vec![0_u8; 4096]);
+            }
+            self.mix_block(block)
+        });
+        let shared = &self.shared;
+        shared
+            .reservations_of_change
+            .store(reservations, Ordering::Relaxed);
+        shared.is_change_measured.store(true, Ordering::Release);
+        mixed
+    }
+
+    /// Mixes one block, whose samples have to be valid and fit in the trace.
+    fn mix_block(&mut self, block: &mut [f32]) -> Result<(), ()> {
         self.change_channels()?;
         if self
             .phase_frames
@@ -262,6 +295,10 @@ impl Running {
         let closed = close_output(stream, &shared.life)?;
         drop(sources);
         require(!shared.has_failed(), "audio.error_callback_mezcla")?;
+        require(
+            shared.is_change_right(cycle == 1),
+            "audio.reservas_del_cambio",
+        )?;
         let frames_before = shared.frame_of_change.load(Ordering::Acquire);
         let frames_after = shared
             .frames()

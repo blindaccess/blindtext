@@ -62,6 +62,19 @@ fn other_xml_files_parse_without_failure() {
     }
 }
 
+// A file that was cut at its beginning would take its interface out of the generated code.
+#[test]
+fn rejects_a_document_without_its_element() {
+    for empty in ["", "  \n", "<?xml version=\"1.0\"?>", "<!-- nothing -->"] {
+        assert_eq!(read_interfaces(empty), Err(ErrorReader::WithoutRoot));
+    }
+    for text in ["words", "words <node/>", "<node/> words"] {
+        assert_eq!(read_interfaces(text), Err(ErrorReader::TextOutside));
+    }
+    assert!(read_interfaces("<node/><node/>").is_err());
+    assert_eq!(read_interfaces("<node/>\n"), Ok(Vec::new()));
+}
+
 #[test]
 fn rejects_crossed_closers_and_unclosed_label() {
     assert_eq!(

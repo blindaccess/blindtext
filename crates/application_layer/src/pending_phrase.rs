@@ -5,9 +5,9 @@
 //! new focus replaces the pending item: the last focus wins here too. The text is kept here, as the
 //! loop writes other phrases in its buffer meanwhile.
 
-use std::fmt::Write as _;
+mod parts;
 
-use domain::TextFixed;
+pub use parts::{PendingPart, PhraseParts};
 
 /// The longest phrase that the loop writes, and that may have to wait for the voice. A line of a real
 /// application fits with room to spare.
@@ -43,45 +43,35 @@ impl Pending {
     }
 }
 
-/// A part of the pending text that may not be said later.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PendingPart {
-    /// The content of the field, which is only said while the field is public.
-    Content,
-    /// What other objects say of the focus, such as its label, while they are public.
-    Related,
-}
-
 /// The loop's pending text: only one, that of the current cause.
 #[derive(Debug, Default)]
 pub struct PendingPhrase {
     pending: Option<Pending>,
-    phrase: TextFixed<CAPACITY_TEXT>,
-    /// Where the content of the field begins in the phrase. It is only said while the field is public.
-    guarded_from: Option<usize>,
-    /// Where the texts that come from other objects begin. They are only said while those are public.
-    related_from: Option<usize>,
+    /// Its words. Without any of them nothing is pending.
+    pub parts: PhraseParts,
+    /// It is the first announcement of the control that has the focus.
+    names_focus: bool,
+    /// Its window was left, and nobody knows yet whether the user comes back.
+    is_held: bool,
 }
 
 impl PendingPhrase {
     /// The pending text, if any.
     #[must_use]
-    pub const fn pending(&self) -> Option<Pending> {
-        self.pending
+    pub fn pending(&self) -> Option<Pending> {
+        self.pending.filter(|_| self.parts.is_open())
     }
 
     /// The text of the pending phrase.
     #[must_use]
     pub fn phrase(&self) -> &str {
-        self.phrase.as_str()
+        self.parts.phrase()
     }
 
     /// The engine did not accept the text: this cause stays pending, replacing the previous one.
     pub fn reject(&mut self, phrase: &str, cause: u32, (second_item, annotated): (bool, bool)) {
-        self.phrase.clear();
-        let _ = self.phrase.write_str(phrase);
-        self.guarded_from = None;
-        self.related_from = None;
+        self.parts.open(phrase);
+        (self.names_focus, self.is_held) = (false, false);
         self.pending = Some(Pending {
             cause,
             second_item,
@@ -89,70 +79,41 @@ impl PendingPhrase {
         });
     }
 
-    /// Adds the content of the field after the pending text. Tells whether there was one.
-    pub fn add_guarded(&mut self, phrase: &str) -> bool {
-        if self.pending.is_some() {
-            self.guarded_from.get_or_insert(self.phrase.len());
-            let _ = write!(self.phrase, " {phrase}");
-        }
-        self.pending.is_some()
+    /// The pending text is the first one that the user will hear of the focus.
+    pub fn mark_focus(&mut self) {
+        self.names_focus = self.pending().is_some();
     }
 
-    /// Adds what was learned of the same focus after its first part, which nobody has heard yet.
-    pub fn add_continuation(&mut self, phrase: &str) {
-        self.guarded_from.get_or_insert(self.phrase.len());
-        self.related_from.get_or_insert(self.phrase.len());
-        let _ = write!(self.phrase, ", {phrase}");
-    }
-
-    /// Adds a change of the focus after the pending text, which is the one that names it.
-    pub fn add_change(&mut self, phrase: &str) {
-        let _ = write!(self.phrase, ", {phrase}");
-    }
-
-    /// The pending text, if there is one, is all of this part.
-    pub const fn mark(&mut self, part: PendingPart) {
-        *self.start_of(part) = Some(0);
-    }
-
-    /// Tells whether some of the pending text is of this part.
+    /// Tells whether the pending text, or the one that was just taken, names the focus for the first time.
     #[must_use]
-    pub const fn has(&self, part: PendingPart) -> bool {
-        let start = match part {
-            PendingPart::Content => self.guarded_from,
-            PendingPart::Related => self.related_from,
-        };
-        self.pending.is_some() && start.is_some()
+    pub const fn names_focus(&self) -> bool {
+        self.names_focus
     }
 
-    // Where a part begins.
-    const fn start_of(&mut self, part: PendingPart) -> &mut Option<usize> {
-        match part {
-            PendingPart::Content => &mut self.guarded_from,
-            PendingPart::Related => &mut self.related_from,
-        }
-    }
-
-    /// Leaves a part. What goes before it, such as the name of the field, still waits.
-    pub fn drop_part(&mut self, part: PendingPart) {
-        let Some(start) = self.start_of(part).take() else {
+    /// Follows the window of the focus. A text that names a control waits while its window is left, and it
+    /// goes away when another one takes its place.
+    pub fn follow_window(&mut self, is_left: bool, is_replaced: bool) {
+        if !self.names_focus {
             return;
-        };
-        for other in [&mut self.guarded_from, &mut self.related_from] {
-            other.take_if(|other| *other >= start);
         }
-        let whole = std::mem::replace(&mut self.phrase, TextFixed::new());
-        let _ = self
-            .phrase
-            .write_str(whole.as_str().get(..start).unwrap_or_default());
-        if self.phrase.is_empty() {
-            self.pending = None;
+        self.is_held = is_left;
+        if is_replaced {
+            self.take();
         }
+    }
+
+    /// Tells whether the text can be offered to the voice now.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        self.pending().is_some() && !self.is_held
     }
 
     /// Nothing is pending any more: the engine accepted it, or a new focus takes its place.
     pub fn take(&mut self) -> Option<Pending> {
-        self.pending.take()
+        let pending = self.pending();
+        self.pending = None;
+        self.parts.close();
+        pending
     }
 }
 
@@ -177,10 +138,30 @@ mod test_suite {
     #[test]
     fn what_goes_after_the_pending_text_waits_with_it() {
         let mut retry = PendingPhrase::default();
-        assert!(!retry.add_guarded("Selected."));
+        assert!(!retry.parts.add_guarded("Selected."));
         retry.reject("Search.", 1, (false, false));
-        assert!(retry.add_guarded("Selected."));
+        assert!(retry.parts.add_guarded("Selected."));
         assert_eq!(retry.phrase(), "Search. Selected.");
+    }
+
+    // The window of a button is left before the voice takes its name. It is said if the user comes back, and
+    // never in another window.
+    #[test]
+    fn the_name_of_a_control_stays_in_its_window() {
+        let mut retry = PendingPhrase::default();
+        retry.mark_focus();
+        assert!(!retry.names_focus() && !retry.is_ready());
+        retry.reject("Accept", 1, (false, false));
+        // a change of state is not a new control
+        retry.follow_window(true, true);
+        assert!(retry.is_ready());
+        retry.mark_focus();
+        retry.follow_window(true, false);
+        assert!(!retry.is_ready() && retry.pending().is_some());
+        retry.follow_window(false, false);
+        assert!(retry.is_ready() && retry.names_focus());
+        retry.follow_window(true, true);
+        assert_eq!(retry.pending(), None);
     }
 
     // The answer of the application came before the voice had room for the name.
@@ -188,9 +169,9 @@ mod test_suite {
     fn a_continuation_goes_behind_its_first_part() {
         let mut retry = PendingPhrase::default();
         retry.reject("Mail, entry", 1, (false, false));
-        retry.add_continuation("invalid, write it again");
+        retry.parts.add_continuation("invalid, write it again");
         assert_eq!(retry.phrase(), "Mail, entry, invalid, write it again");
-        retry.drop_part(PendingPart::Content);
+        retry.parts.drop_part(PendingPart::Content);
         assert_eq!(retry.phrase(), "Mail, entry");
     }
 
@@ -199,23 +180,51 @@ mod test_suite {
     fn the_content_of_a_field_is_left_and_its_name_is_not() {
         let mut retry = PendingPhrase::default();
         retry.reject("Search.", 1, (false, false));
-        assert!(!retry.has(PendingPart::Content));
+        assert!(!retry.parts.has(PendingPart::Content));
         for text in ["secret", "secrets"] {
-            assert!(retry.add_guarded(text));
+            assert!(retry.parts.add_guarded(text));
         }
-        assert!(retry.has(PendingPart::Content));
-        retry.drop_part(PendingPart::Content);
+        assert!(retry.parts.has(PendingPart::Content));
+        retry.parts.drop_part(PendingPart::Content);
         assert_eq!(retry.phrase(), "Search.");
-        assert!(retry.pending().is_some() && !retry.has(PendingPart::Content));
+        assert!(retry.pending().is_some() && !retry.parts.has(PendingPart::Content));
         // a value or a selection by itself leaves nothing to say
         retry.reject("secret", 2, (false, false));
-        retry.mark(PendingPart::Content);
-        retry.drop_part(PendingPart::Content);
+        retry.parts.mark(PendingPart::Content);
+        retry.parts.drop_part(PendingPart::Content);
         assert_eq!((retry.pending(), retry.phrase()), (None, ""));
         // the next phrase does not take the mark
-        retry.mark(PendingPart::Content);
+        retry.parts.mark(PendingPart::Content);
         retry.reject("Accept", 3, (false, false));
-        assert!(!retry.has(PendingPart::Content));
+        assert!(!retry.parts.has(PendingPart::Content));
+    }
+
+    // A box is checked while its name and its label wait, and only the label turns out to be private.
+    #[test]
+    fn a_change_of_state_outlives_a_private_label() {
+        let mut retry = PendingPhrase::default();
+        retry.reject("News, checkbox", 1, (false, false));
+        retry.parts.add_continuation("Secret label");
+        retry.parts.add_change("checked");
+        retry.parts.drop_part(PendingPart::Related);
+        assert_eq!(retry.phrase(), "News, checkbox, checked");
+        assert!(!retry.parts.has(PendingPart::Related) && !retry.parts.has(PendingPart::Content));
+    }
+
+    // Nobody hears a value that is another one by now, and what came after it is still said.
+    #[test]
+    fn an_old_value_is_left() {
+        let mut retry = PendingPhrase::default();
+        assert!(!retry.parts.drop_value());
+        retry.reject("20", 1, (false, false));
+        retry.parts.mark_value();
+        assert!(retry.parts.drop_value() && retry.pending().is_none());
+        retry.reject("20", 2, (false, false));
+        assert!(!retry.parts.drop_value() && retry.pending().is_some());
+        retry.parts.mark_value();
+        retry.parts.add_change("disabled");
+        assert!(retry.parts.drop_value() && !retry.parts.drop_value());
+        assert_eq!(retry.phrase(), "disabled");
     }
 
     // The label of a field became private while the second part waited, alone or behind the first one.
@@ -223,19 +232,19 @@ mod test_suite {
     fn what_a_private_label_said_is_left() {
         let mut retry = PendingPhrase::default();
         retry.reject("Mail, entry", 1, (false, false));
-        assert!(!retry.has(PendingPart::Related));
-        retry.add_continuation("Secret label");
-        assert!(retry.has(PendingPart::Related));
-        retry.drop_part(PendingPart::Related);
+        assert!(!retry.parts.has(PendingPart::Related));
+        retry.parts.add_continuation("Secret label");
+        assert!(retry.parts.has(PendingPart::Related));
+        retry.parts.drop_part(PendingPart::Related);
         assert_eq!(retry.phrase(), "Mail, entry");
         assert!(
             retry.pending().is_some()
-                && !retry.has(PendingPart::Related)
-                && !retry.has(PendingPart::Content)
+                && !retry.parts.has(PendingPart::Related)
+                && !retry.parts.has(PendingPart::Content)
         );
         retry.reject("Secret label", 2, (true, true));
-        retry.mark(PendingPart::Related);
-        retry.drop_part(PendingPart::Related);
+        retry.parts.mark(PendingPart::Related);
+        retry.parts.drop_part(PendingPart::Related);
         assert_eq!((retry.pending(), retry.phrase()), (None, ""));
     }
 

@@ -11,6 +11,13 @@ fn preserves_empty_line_and_advances_one_character() {
     assert_eq!(next_displacement(16, 32), Some(17));
     assert!(range_line(17, 32, 17, 32, empties).is_some());
     assert_eq!(next_displacement(32, 32), None);
+    // after the last line break there is no character left
+    assert_eq!(next_displacement(31, 32), None);
+    assert_eq!(next_displacement(30, 32), Some(31));
+    assert_eq!(
+        (next_displacement(1, 2), next_displacement(1, 3)),
+        (None, Some(2))
+    );
 }
 
 #[test]

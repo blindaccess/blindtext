@@ -52,6 +52,8 @@ pub struct HitsToolkit {
     /// what tells its whole name from the others, although only a part of it is kept.
     mark: u64,
     pub object_name: TextFixed<LONG_NAME_TOOLKIT>,
+    /// The name did not fit, and another one may have the same beginning.
+    is_cut: bool,
     pub origin_state: SourceName,
     pub item_count: Count,
 }
@@ -69,6 +71,14 @@ pub struct HitsMirror {
 #[must_use]
 pub fn is_success(outcome: &ResultBatch) -> bool {
     outcome.round_trips == 0 && outcome.complete_item && !outcome.deadline_elapsed
+}
+
+impl HitsToolkit {
+    /// A number that tells a name that was cut from the others with the same beginning.
+    #[must_use]
+    pub fn cut_mark(&self) -> Option<u64> {
+        self.is_cut.then_some(self.mark)
+    }
 }
 
 impl HitsMirror {
@@ -106,6 +116,7 @@ impl HitsMirror {
                 self.slots[self.consumed] = HitsToolkit {
                     mark,
                     object_name: kept,
+                    is_cut: object_name.len() > LONG_NAME_TOOLKIT,
                     origin_state,
                     item_count: Count::default(),
                 };
@@ -131,6 +142,7 @@ impl HitsMirror {
         let mut object_name = TextFixed::new();
         let _ = object_name.write_str(NAME_OTHERS_TOOLKITS);
         Some(HitsToolkit {
+            is_cut: false,
             mark: 0,
             object_name,
             origin_state: SourceName::NothingSelected,
@@ -223,7 +235,7 @@ mod test_suite {
     // Names that look alike when they are written or cut are of different applications.
     #[test]
     fn similar_names_are_counted_apart() {
-        let long = "n".repeat(32);
+        let long = "n".repeat(LONG_NAME_TOOLKIT);
         let pairs = [
             ("Mi app".to_owned(), "Mi_app".to_owned()),
             (format!("{long}a"), format!("{long}b")),
@@ -245,8 +257,17 @@ mod test_suite {
                 } = group.item_count;
                 (group.object_name.as_str(), focuses, zero_round_trips)
             });
-            let expected = [(one.as_str(), 2, 0), (other.as_str(), 1, 1)];
+            let cut = |name: &str| name[..name.len().min(LONG_NAME_TOOLKIT)].to_owned();
+            let expected = [(cut(&one), 2, 0), (cut(&other), 1, 1)];
+            let expected = expected
+                .iter()
+                .map(|(name, focuses, zero)| (name.as_str(), *focuses, *zero));
             assert!(counted.eq(expected), "{listing:?}");
+            // two rows with the same text still tell which one each is
+            let marks = [&listing[0], &listing[1]].map(|group| group.cut_mark());
+            let is_cut = one.len() > LONG_NAME_TOOLKIT;
+            assert_eq!(marks.map(|mark| mark.is_some()), [is_cut; 2]);
+            assert!(!is_cut || marks[0] != marks[1]);
         }
     }
 

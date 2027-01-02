@@ -276,10 +276,9 @@ def measure_cycle_consumption(cycle, active):
                   file_item, ensure_ascii=False)
         file_item.write('\n')
     require(child.poll() is None and child.stdin is not None, 'the child ended before the consumption was released')
-    # how long ago the interval began and ended, for the child to look at its own callbacks
-    told_ns = time.monotonic_ns()
-    ago = [told_ns - before['rust']['fin_ns'], told_ns - after['rust']['inicio_ns']]
-    child.stdin.write(f'consumo-finalizado-{cycle} {ago[0]} {ago[1]}\n'.encode('ascii'))
+    # when the interval began and ended, in the clock of both, for the child to look at its own callbacks
+    interval = [before['rust']['fin_ns'], after['rust']['inicio_ns']]
+    child.stdin.write(f'consumo-finalizado-{cycle} {interval[0]} {interval[1]}\n'.encode('ascii'))
     child.stdin.flush()
     consumptions_verified.add(cycle)
     print(f'consumo medido ciclo {cycle} activa {active} archivo {file_path}', flush=True)

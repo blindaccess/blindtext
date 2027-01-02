@@ -22,7 +22,7 @@ mod linux {
     use crate::consumer_hold::ConsumerHold;
     use crate::native_output::{
         Life, Outcome, Source, check_running, close_output, failure, link_gate, open_output,
-        open_source, require, run_cycles, say, until,
+        open_source, require, run_cycles, say, until, wait_last_given,
     };
     use crate::pending::{FailureWriting, PcmPending, SIZE_PCM, cut_and_clear};
     use application_layer::{ChunkSpeech, SpeechEngine};
@@ -331,9 +331,7 @@ mod linux {
                 let is_measured = counters.life.callbacks() >= 4 && counters.life.is_measured();
                 Ok((is_played && is_measured).then_some(()))
             })?;
-            // the last copy is only counted as given when its buffer is
-            let provided = self.stream.provided();
-            self.wait(|| Ok((self.stream.provided() > provided).then_some(())))?;
+            wait_last_given(&self.stream, |attempt| self.wait(attempt))?;
             Ok(total)
         }
 
@@ -490,7 +488,7 @@ mod linux {
     #[cfg(test)]
     mod test_suite {
         use super::*;
-        use crate::native_output::check_cause;
+        use crate::native_output::{Given, check_cause, close_checked};
         use ffi_espeak::ErrorEspeak;
         use ffi_pipewire::FailureOutput;
 
@@ -558,6 +556,51 @@ mod linux {
             assert!(check_cause(None).is_ok());
             let error = check_cause(Some(FailureOutput::Protocol)).unwrap_err();
             assert!(error.to_string().contains("audio.entrega_fallida"));
+        }
+
+        // Everything was copied, and the last buffer is given late, never, or fails once it is closed.
+        #[test]
+        fn a_phrase_ends_when_its_last_buffer_is_given() {
+            struct Output {
+                given: std::cell::Cell<u64>,
+                closed: u8,
+                late_failure: bool,
+            }
+            impl Given for Output {
+                fn given(&self) -> u64 {
+                    self.given.get()
+                }
+                fn close(&mut self) -> Outcome {
+                    self.closed += 1;
+                    Ok(())
+                }
+                fn cause(&self) -> Option<FailureOutput> {
+                    (self.late_failure && self.closed > 0).then_some(FailureOutput::Protocol)
+                }
+            }
+            let end = |given_at: Option<usize>, late_failure| -> Outcome {
+                let mut output = Output {
+                    given: std::cell::Cell::new(7),
+                    closed: 0,
+                    late_failure,
+                };
+                wait_last_given(&output, |attempt| {
+                    for turn in 0..5 {
+                        if given_at == Some(turn) {
+                            output.given.set(8);
+                        }
+                        if attempt()?.is_some() {
+                            return Ok(());
+                        }
+                    }
+                    Err("audio.plazo_voz_salida".into())
+                })?;
+                close_checked(&mut output, || Ok(()))
+            };
+            assert!(end(Some(3), false).is_ok());
+            let message = |outcome: Outcome| outcome.unwrap_err().to_string();
+            assert!(message(end(None, false)).contains("plazo"));
+            assert!(message(end(Some(3), true)).contains("audio.entrega_fallida"));
         }
 
         #[test]

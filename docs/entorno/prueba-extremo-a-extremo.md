@@ -21,7 +21,7 @@ no va en `scripts/verify_project.sh` porque necesita escritorio. se corre a mano
 
 ## cuándo cambia el archivo esperado
 
-el esperado es la fotografía de lo que el lector dice en ese recorrido. si un cambio del lector mejora o empeora una frase, el diff lo muestra línea por línea. para aceptar un cambio nuevo: revisar el diff, copiar el `.obtenido` de una corrida buena sobre `docs/pruebas/extremo-a-extremo-lector.esperado` y commitear los dos juntos, con el punto del plan que lo motivó.
+el esperado es la fotografía de lo que el lector dice en ese recorrido. si un cambio del lector mejora o empeora una frase, el diff lo muestra línea por línea. para aceptar un cambio nuevo: revisar el diff, copiar el `.nuevo-esperado` de una corrida buena, que ya no tiene la selección tardía de gtk (si una selección se dijo dos veces, ese archivo no se crea), sobre `docs/pruebas/extremo-a-extremo-lector.esperado` y commitear los dos juntos, con el punto del plan que lo motivó.
 
 el recorrido es fijo pero no es un reloj: los pasos esperan 3500 ms. si la vm está muy cargada puede faltar una frase de foco; en ese caso se repite la corrida antes de tocar el esperado.
 

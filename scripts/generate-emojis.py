@@ -24,6 +24,8 @@ PROPERTIES = "crates/messages/src/emojis/properties.rs"
 COMPONENTS = "crates/messages/src/emojis/component_parts.rs"
 # Several times what any of the three takes.
 MAXIMUM_OUTPUT = 16 << 20
+# The sources have less than one megabyte each.
+MAXIMUM_SOURCE = 4 << 20
 ASCII_EXCLUDED = "0123456789#*"
 GROUPS_GCB = {
     "EXTENSIONS": ("Extend", "SpacingMark"),
@@ -79,7 +81,7 @@ def url_expected(object_name: str) -> str:
 
 
 def read_provenance(root: Path) -> dict[str, Any]:
-    data = json.loads((root / PROVENANCE).read_text(encoding="utf-8"))
+    data = json.loads(read_plain(root / PROVENANCE, MAXIMUM_SOURCE).decode("utf-8"))
     expected_values = {
         "version_cldr": "49",
         "version_emoji": "18.0",
@@ -112,7 +114,7 @@ def read_sources(root: Path) -> dict[Any, Any]:
         index_card = provenance["fuentes"][object_name]
         require(index_card["ruta"] == file_path, f"Path not pinned: {object_name}")
         require(index_card["url"] == url_expected(object_name), f"URL not pinned: {object_name}")
-        contents_value = (root / file_path).read_bytes()
+        contents_value = read_plain(root / file_path, MAXIMUM_SOURCE)
         require(len(contents_value) == index_card["bytes"], f"Invalid size: {object_name}")
         require(
             hashlib.sha256(contents_value).hexdigest() == index_card["sha256"],

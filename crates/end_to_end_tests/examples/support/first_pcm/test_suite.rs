@@ -95,12 +95,28 @@ fn only_a_voice_that_stops_runs_out_of_time() {
     let start = Instant::now();
     let after = |seconds| start + Duration::from_secs(seconds);
     let mut patience = Patience::new(7, start);
+    let first = Some(after(1));
     for second in 1..=20 {
-        assert!(!patience.is_over(7 + second, after(second)), "{second}");
+        assert!(
+            !patience.is_over(7 + second, first, after(second)),
+            "{second}"
+        );
     }
-    assert!(!patience.is_over(27, after(34)));
-    assert!(patience.is_over(27, after(35)));
-    // without a first sound the time is the one since the order
-    let mut patience = Patience::new(7, start);
-    assert!(!patience.is_over(7, after(14)) && patience.is_over(7, after(15)));
+    assert!(!patience.is_over(27, first, after(34)));
+    assert!(patience.is_over(27, first, after(35)));
+    // without a first sound the time is the one since the order, also if silence is taken
+    for silence in [0, 1] {
+        let mut patience = Patience::new(7, start);
+        for second in 1..15 {
+            let taken = 7 + second * silence;
+            assert!(!patience.is_over(taken, None, after(second)), "{second}");
+        }
+        assert!(patience.is_over(7 + 15 * silence, None, after(15)));
+    }
+    // what counts is when it sounded, and not when somebody looked
+    for (sounded, is_late) in [(14, false), (15, true)] {
+        let mut patience = Patience::new(7, start);
+        let first = Some(after(sounded));
+        assert_eq!(patience.is_over(8, first, after(16)), is_late);
+    }
 }

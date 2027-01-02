@@ -78,6 +78,15 @@ pub enum Source {
     Layout,
 }
 
+/// Fails once the limit has passed. A wait for a source that always has something never expires.
+fn check_limit(limit: Instant) -> std::io::Result<()> {
+    if Instant::now() < limit {
+        Ok(())
+    } else {
+        Err(std::io::ErrorKind::TimedOut.into())
+    }
+}
+
 /// The served interface, the active layout and the keys that the reader holds.
 pub struct OwnMonitor<'a> {
     bus: Bus<'a>,
@@ -108,24 +117,31 @@ impl<'a> OwnMonitor<'a> {
             let _ = layout.follow_group(group);
         }
         let mut monitor = Self {
-            bus: Bus::open(address, storage)?,
+            bus: Bus::open(address, storage, limit)?,
             display,
             layout,
             grabs: KeyGrabs::new(),
             unread: UnreadKeys::new(),
         };
-        while !monitor.bus.is_named() {
+        monitor.wait_for_name(limit)?;
+        Ok(monitor)
+    }
+
+    // Follow the bus until the name is of this service, before the limit.
+    fn wait_for_name(&mut self, limit: Instant) -> Result<(), ErrorOwnMonitor> {
+        while !self.bus.is_named() {
+            check_limit(limit)?;
             // A request that did not fit has to be sent before its answer can come.
-            let interest = if monitor.bus.has_pending() {
+            let interest = if self.bus.has_pending() {
                 ffi_linux::InterestSocket::Both
             } else {
                 ffi_linux::InterestSocket::Reading
             };
-            ffi_linux::wait_socket(monitor.bus.descriptor(), interest, limit)
+            ffi_linux::wait_socket(self.bus.descriptor(), interest, limit)
                 .map_err(std::io::Error::from)?;
-            monitor.attend(Source::Bus)?;
+            self.attend(Source::Bus)?;
         }
-        Ok(monitor)
+        Ok(check_limit(limit)?)
     }
 
     /// What tells that a source has something, if the display server does not tell it itself.

@@ -380,6 +380,30 @@ mod test_suite {
         assert!(!pcm.finished_job());
     }
 
+    // The last chunk was taken whole, so nothing is left to discard but its end.
+    #[test]
+    fn a_finished_pcm_starts_again_after_a_discard() {
+        let chunk = |samples, completed_record| ChunkSpeech {
+            samples,
+            completed_record,
+        };
+        let mut pcm = PcmPending::new();
+        assert!(pcm.load_data(&[0.25, 0.5], chunk(2, true)).is_ok());
+        let mut output_result = OutputFalse::new([2, 1, 0, 0]);
+        assert_eq!(pcm.author(&mut output_result), Ok(2));
+        assert!(pcm.finished_job());
+        assert!(pcm.load_data(&[0.75], chunk(1, false)).is_err());
+        assert_eq!(pcm.discard_item(), 0);
+        assert!(!pcm.finished_job());
+        assert!(pcm.load_data(&[0.75], chunk(1, false)).is_ok());
+        assert_eq!(pcm.author(&mut output_result), Ok(1));
+        assert_eq!(
+            &output_result.received_items[..output_result.quantity],
+            &[0.25, 0.5, 0.75]
+        );
+        assert!(!pcm.finished_job());
+    }
+
     struct ControlTest {
         fails: bool,
         attempts: Cell<u8>,

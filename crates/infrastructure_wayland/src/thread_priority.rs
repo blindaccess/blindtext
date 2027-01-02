@@ -100,7 +100,7 @@ struct PriorityBus {
 impl PriorityBus {
     fn open(address: &str) -> Result<Self, ErrorWatcher> {
         let mut storage = vec![0_u8; BYTES_AUTHENTICATION];
-        let (connection, input) = connect_bus(address, &mut storage)?;
+        let (connection, input) = connect_bus(address, &mut storage, Instant::now() + TIMEOUT)?;
         let (thread, client) =
             LoopDbus::fire(ConfigurationLoop::default(), connection, &input, |_| {})?;
         let mut bus = Self {

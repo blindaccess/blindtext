@@ -5,12 +5,13 @@
 //! and End request the character; Ctrl+horizontal arrow requests the word. without a key waiting
 //! for its movement —the program moved the cursor— nothing is said.
 //!
-//! the text is requested without blocking with `Service::start_text` and collected on
+//! the text is requested without blocking with `AppQueries::start_text` and collected on
 //! each pass. a single request in flight: the last movement wins and waits for the previous reply
 //! to arrive. the text is copied into a fixed buffer and the phrase is assembled right there: the
 //! path does not reserve memory.
 
 mod inner_source;
+mod movement;
 mod next_paragraph;
 mod phrase;
 
@@ -23,17 +24,13 @@ use std::time::Instant;
 use crate::applications::RequestText;
 use application_layer::{
     SpeechRefusal,
-    cursor_moves::{
-        CursorMovement, CursorMoves, Insistence, InsistenceTurn, PlaceAsked, TextArrival,
-    },
+    cursor_moves::{CursorMoves, Insistence, InsistenceTurn, PlaceAsked, TextArrival},
     marks::StageText,
-    queries::{AskedText, EventBatch, Reply, TextQueries},
+    queries::{AskedText, Reply, TextQueries},
 };
 use messages::command_notice::CommandNotice;
 
-use domain::{
-    Happening, ObjectAddress, ReferenceObject, StyleUppercase, TextFixed, TextGranularity,
-};
+use domain::{ObjectAddress, StyleUppercase, TextFixed, TextGranularity};
 
 use super::ReaderLoop;
 use crate::event_loop::CAPACITY_TEXT;
@@ -125,40 +122,6 @@ impl ReaderLoop {
     pub(super) fn note_release(&mut self, symbol: u32) {
         let time_ns = self.desk.marker.now_ns();
         self.cursor_text.moves.release(symbol, time_ns);
-    }
-
-    /// The last `object:text-caret-moved` of the batch in the focus, with the object inside it that
-    /// sent the event, if it was another one.
-    fn take_cursor(&self) -> Option<(CursorMovement, Option<ObjectAddress>)> {
-        let mut last_entry = None;
-        let mirror = self.desk.live.service_ref().mirror();
-        let focus = ReferenceObject {
-            sender: self.desk.bus.as_str(),
-            path: self.desk.path.as_str(),
-        };
-        for (event, hour) in self.events.told() {
-            let Happening::Caret(displacement @ 0..) = event.what else {
-                continue;
-            };
-            if !event_in_focus(mirror, focus, &event) {
-                continue;
-            }
-            let object = event.source;
-            let movement = CursorMovement {
-                hour,
-                arrival_ns: self.desk.marker.nanos_of(hour),
-                displacement,
-                is_system: event.is_system,
-            };
-            let inner = object.path != focus.path;
-            last_entry = Some((
-                movement,
-                inner
-                    .then(|| ObjectAddress::from_reference(object))
-                    .flatten(),
-            ));
-        }
-        last_entry
     }
 
     // Ask for the text of the place where the cursor stopped.
@@ -302,19 +265,6 @@ impl ReaderLoop {
         self.cancel_text_card();
         let service = self.desk.live.service();
         service.cancel_text(&mut self.cursor_text.request);
-    }
-
-    /// handles the batch's last cursor movement for the current focus.
-    pub(super) fn handle_cursor_of_the_batch(&mut self) -> Result<(), LoopError> {
-        self.invalidate_format_of_the_batch()?;
-        self.handle_selection_of_the_batch();
-        self.check_known_selection();
-        if let Some((movement, source)) = self.take_cursor() {
-            self.note_text_source(source.as_ref());
-            self.cursor_text.cursor = Some(movement.displacement);
-            self.cursor_text.moves.note(movement);
-        }
-        Ok(())
     }
 
     // Answer the movement once the lost data of the focus is known again.

@@ -63,7 +63,10 @@ and Linux Mint 27.
 3. Type `./instalar.sh` and press Enter. If a package is missing, it asks for your password.
 4. In Cinnamon and Xfce, restart the computer at the end.
 
-To go back, `./desinstalar.sh`: it does not stop BlindText until Orca speaks. The installer speaks Spanish.
+To go back, `./desinstalar.sh`: it leaves Orca as it was before you installed. If Orca was on, BlindText is not
+stopped until Orca starts and stays open for a few seconds. If it was off, it is not turned on, and you are told.
+If you depend on speech, first press Alt+F2, type `orca --replace` and check that you hear it. The installer speaks
+Spanish.
 
 In Fedora 45 and Arch Linux, the package is built on a computer with that system and Rust:
 

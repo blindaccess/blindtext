@@ -297,7 +297,10 @@ pub fn is_told_by_another(
     (emitter, kind, content): Change<'_>,
 ) -> bool {
     match content {
-        ChangedContent::Text(..) => within_addition(mirror, changes, emitter),
+        // the object that was added does not have any more the words that went away
+        ChangedContent::Text(..) => {
+            kind != LiveChange::Removal && within_addition(mirror, changes, emitter)
+        }
         ChangedContent::Child(_) => {
             kind == LiveChange::Addition && within_rewrite(mirror, changes, emitter)
         }

@@ -116,7 +116,9 @@ impl ReaderLoop {
             return;
         }
         progress.pending = None;
-        if !role_in_doubt(service.mirror(), object) {
+        if role_in_doubt(service.mirror(), object) {
+            progress.watch.note_unanswered(object, Instant::now());
+        } else {
             self.ask_progress(object);
         }
     }

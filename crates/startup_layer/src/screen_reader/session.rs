@@ -1,6 +1,7 @@
 //! Keep the service lifecycle on the same thread as the reader loop.
 
 use std::io;
+use std::io::Write as _;
 use std::os::unix::process::CommandExt as _;
 use std::process::Command;
 
@@ -76,8 +77,12 @@ impl ReaderSession {
         #[cfg(target_os = "linux")]
         match self.processors.as_ref().map(ffi_linux::set_thread) {
             Some(Ok(())) => {}
-            Some(Err(error)) => eprintln!("lector.afinidad: {error}"),
-            None => eprintln!("lector.afinidad: unknown"),
+            Some(Err(error)) => {
+                let _ = writeln!(io::stderr(), "lector.afinidad: {error}");
+            }
+            None => {
+                let _ = writeln!(io::stderr(), "lector.afinidad: unknown");
+            }
         }
         let mut arguments = std::env::args_os();
         let mut command = Command::new("/proc/self/exe");

@@ -20,7 +20,7 @@ use crate::faults::ErrorCable;
 use crate::masthead::{Header, MessageText};
 use crate::reception::{ErrorReception, Reception};
 use crate::request_table::classify_header;
-use crate::unreadable_header::descriptors_in;
+use crate::unreadable_header::{Remains, remains_of};
 use descriptors::QueueDescriptors;
 
 mod descriptors;
@@ -98,7 +98,8 @@ fn open_message(bytes: &[u8]) -> Result<Opened<'_>, ErrorInput> {
         // The daemon starts the count of nested lists again in each structure, so it forwards
         // signatures that are too deep here. Its descriptors go away with it, and no others.
         Err(ErrorCable::DepthListsExceeded) => {
-            return Ok(Opened::Unreadable(descriptors_in(bytes)?, None));
+            let remains = remains_of(bytes)?;
+            return Ok(Opened::Unreadable(remains.descriptors, remains.answered));
         }
         Err(error) => return Err(error.into()),
     };
@@ -112,20 +113,24 @@ fn open_message(bytes: &[u8]) -> Result<Opened<'_>, ErrorInput> {
     })
 }
 
-// Pass the header of a message that does not fit to whoever asks, and count its descriptors.
+// Pass the header of a message that does not fit to whoever asks, and tell what is left to know of it.
 fn read_exceeded<R>(
     header_state: &[u8],
     execute_processing: impl FnOnce(Option<&Header<'_>>) -> R,
-) -> Result<(R, u32), ErrorInput> {
+) -> Result<(R, Remains), ErrorInput> {
     match Header::decode_message(header_state) {
         Ok(masthead) => {
             masthead.data_fields.validate_names()?;
-            let declared = masthead.data_fields.amount_descriptors();
-            Ok((execute_processing(Some(&masthead)), declared))
+            let remains = Remains {
+                descriptors: masthead.data_fields.amount_descriptors(),
+                answered: None,
+            };
+            Ok((execute_processing(Some(&masthead)), remains))
         }
         // the same signature that is left out when the message fits
         Err(ErrorCable::DepthListsExceeded) => {
-            Ok((execute_processing(None), descriptors_in(header_state)?))
+            let remains = remains_of(header_state)?;
+            Ok((execute_processing(None), remains))
         }
         Err(error) => Err(error.into()),
     }
@@ -252,8 +257,11 @@ impl<'a> InputConnection<'a> {
         let Some((_, header_state)) = self.reception.first_exceeded()? else {
             return Ok(None);
         };
-        let (outcome, declared) = read_exceeded(header_state, execute_processing)?;
-        self.descriptors.drop_claimed(declared, self.negotiated)?;
+        let (outcome, remains) = read_exceeded(header_state, execute_processing)?;
+        // whoever asked did not see the header, so the request that it answers is told apart
+        self.unanswered = remains.answered;
+        self.descriptors
+            .drop_claimed(remains.descriptors, self.negotiated)?;
         self.reception.discard_exceeded()?;
         self.descriptors
             .require_without_leftovers(self.reception.long_accumulated())?;
@@ -457,13 +465,12 @@ mod test_suite {
         field.push(u8::try_from(signature.len()).unwrap());
         field.extend_from_slice(signature);
         field.push(0);
-        let after = place + 7;
-        let rest = fields.split_off(after.min(fields.len()));
-        assert!(
-            rest.iter().all(|byte| *byte == 0),
-            "the signature is the last field"
-        );
+        // the fields after it go before, and each one starts at a multiple of eight
+        let after = (place + 7).next_multiple_of(8).min(fields.len());
+        let rest = fields.split_off(after);
         fields.truncate(place);
+        fields.extend(rest);
+        fields.resize(fields.len().next_multiple_of(8), 0);
         fields.extend_from_slice(&field);
         let mut changed = message[..12].to_vec();
         changed.extend_from_slice(&u32::try_from(fields.len()).unwrap().to_le_bytes());
@@ -473,6 +480,52 @@ mod test_suite {
         }
         changed.extend_from_slice(&message[message.len() - 4..]);
         changed
+    }
+
+    // The signature of an answer cannot be read, and the request that it answers still ends, whether the
+    // message fits or not.
+    #[test]
+    fn an_answer_with_a_deep_signature_tells_its_request() -> Result<(), Box<dyn Error>> {
+        let deep = [b"a".repeat(33), b"y".to_vec()].concat();
+        for body in [4_u32, 5000] {
+            let mut answer = with_deep_signature(&answer_to(77), &deep);
+            answer.truncate(answer.len() - 4);
+            answer[4..8].copy_from_slice(&body.to_le_bytes());
+            answer.extend(vec![0; usize::try_from(body)?]);
+            let (connection, peer) = couple()?;
+            // the answer declares a descriptor, which goes away with it
+            let (_reader, writer) = pipe();
+            send_with_descriptors(&peer, &answer, &[writer.as_fd()])?;
+            let mut storage = [0_u8; 1024];
+            let mut input = InputConnection::new(Reception::new(&mut storage), true);
+            assert!(matches!(input.read_from(&connection)?, Reading::Bytes(_)));
+            let fits = input.with_first_message(&mut [], |_| ());
+            if body == 4 {
+                assert!(fits.is_err_and(|error| error.only_discard_a_message()));
+            } else {
+                assert!(fits?.is_none());
+                assert!(input.skip_first_exceeded(|_| ())?.is_some());
+            }
+            assert_eq!(input.take_unanswered(), Some(77), "{body}");
+        }
+        Ok(())
+    }
+
+    // The answer to a request, with one number.
+    fn answer_to(serial: u32) -> Vec<u8> {
+        use crate::masthead::{DataFields, Flags};
+        let mut bytes = [0_u8; 256];
+        let fields = DataFields {
+            serial_response: Some(serial),
+            signature: Some(crate::MethodSignature::new(b"h").unwrap()),
+            descriptors: Some(1),
+            ..DataFields::default()
+        };
+        let kind = (crate::TypeMessage::ReturnMethod, Flags::default());
+        let order = crate::OrderBytes::Small;
+        let mut message = crate::WriterMessage::new(&mut bytes, order, kind, 9, &fields).unwrap();
+        message.message_body().write_u32(0).unwrap();
+        message.complete().unwrap().to_vec()
     }
 
     // A signature that is too deep is left out also when its message is larger than the buffer.
@@ -493,6 +546,8 @@ mod test_suite {
         assert!(input.with_first_message(&mut [], |_| ())?.is_none());
         let is_unknown = input.skip_first_exceeded(|header| header.is_none())?;
         assert_eq!(is_unknown, Some(true));
+        // it was a call, so nobody waits for it
+        assert_eq!(input.take_unanswered(), None);
         let serial = |message: &crate::masthead::MessageText<'_>| message.masthead().fixed.serial;
         assert_eq!(following(&mut input, &connection, &mut [], serial)?, 2);
         Ok(())
@@ -638,7 +693,7 @@ mod test_suite {
     }
 
     #[test]
-    fn each_message_claims_its_descriptors_in_order() -> Result<(), Box<dyn Error>> {
+    fn each_message_claims_its_remains_of_order() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
         let (mut reader_one, writer_one) = pipe();
         let (mut reader_two, writer_two) = pipe();

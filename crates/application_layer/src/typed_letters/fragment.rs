@@ -126,14 +126,14 @@ impl FragmentQuestion {
             return None;
         }
         let asked = usize::try_from(self.place - start).ok()?;
-        // an application may count some letters as two places
+        // an application may count some letters as two places, and then the asked one is the second
         let mut place = 0;
         let (byte, letter) = answer.char_indices().find(|(byte, letter)| {
-            let is_there = place == asked;
             place += places_of(&answer[*byte..byte + letter.len_utf8()]);
-            is_there
+            place > asked
         })?;
-        if !self.unit.ends_in(letter) {
+        // it ends right before the separator
+        if place != asked + 1 || !self.unit.ends_in(letter) {
             return None;
         }
         let piece = answer.get(..byte + letter.len_utf8())?.trim();
@@ -192,6 +192,16 @@ mod test_suite {
         for (range, place, places_of) in [((0, 8), 6, two_places), ((0, 7), 5, one_place)] {
             let said = read(EchoMode::Sentence, "Hola😀. ", range, place, places_of);
             assert_eq!(said, Some("Hola😀."));
+        }
+    }
+
+    // The last letter of a word may take two places too.
+    #[test]
+    fn a_word_that_ends_in_a_wide_letter_is_read_whole() {
+        let two_places: fn(&str) -> usize = |text| text.encode_utf16().count();
+        for (range, place, places_of) in [((0, 4), 2, two_places), ((0, 3), 1, one_place)] {
+            let said = read(EchoMode::Word, "a𐐀 ", range, place, places_of);
+            assert_eq!(said, Some("a𐐀"));
         }
     }
 

@@ -7,6 +7,8 @@ use messages::screen_reader::ReaderAnnouncement;
 
 use super::{Coexistence, ReaderLoop};
 use crate::{Outcome, surroundings::ReaderLaunch};
+use std::io::Write as _;
+
 use application_layer::{ReaderHost, SpeechRefusal, waiting_speech::Scope};
 
 /// A browser that was open before the accessibility, and the user does not know yet.
@@ -20,7 +22,7 @@ impl ReaderLoop {
     pub fn announce_startup_notices(&mut self, launch: ReaderLaunch) -> Outcome {
         if let Some(error) = self.desk.live.session_failure.take() {
             let notice = messages::screen_reader::session_bus_failed(self.desk.language);
-            eprintln!("{notice} {error}");
+            let _ = writeln!(std::io::stderr(), "{notice} {error}");
         }
         if self.counters.input_failed != 0 && wants_shortcuts(launch) {
             self.queue_notice(Scope::Keyboard, self.missing_shortcuts())?;
@@ -72,7 +74,8 @@ impl ReaderLoop {
             return Ok(());
         }
         let notice = messages::screen_reader::daniela_device_failed(self.desk.language);
-        eprintln!("{notice}");
+        // the voice tells it even when nobody can write it
+        let _ = writeln!(std::io::stderr(), "{notice}");
         self.queue_notice(Scope::Reader, notice)
     }
 
@@ -100,7 +103,7 @@ fn look_for_browser(host: &'static dyn ReaderHost) {
         .name("browser_search".into())
         .spawn(search)
     {
-        eprintln!("browser_search: {error}");
+        let _ = writeln!(std::io::stderr(), "browser_search: {error}");
     }
 }
 

@@ -4,7 +4,7 @@ use crate::LoopError;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
 use accessible_mirror::{Mirror, navigation_target::web_document};
 use domain::{LiveRegionNavigation, ObjectId, ReferenceObject, WebPlace};
 use messages::clipboard::text_shortened;
@@ -125,13 +125,14 @@ impl LiveRegions {
         if ready.part == ready.region
             && let Some((sender, path)) = mirror.reference(ready.region)
         {
-            self.rewrites.note_said(ReferenceObject { sender, path });
+            self.rewrites
+                .note_said(ReferenceObject { sender, path }, ready.text.as_str());
         }
     }
 
     // Keep the history and the requests of the active page. The changes that wait to know the page of the
     // focus belong to the new one, or to none.
-    fn select(&mut self, service: &mut Service, document: Option<ObjectId>) {
+    fn select(&mut self, service: &mut AppQueries, document: Option<ObjectId>) {
         if !self.page.enter(document) {
             return;
         }
@@ -146,7 +147,7 @@ impl LiveRegions {
     }
 
     // Discards the requests and erases the saved phrases.
-    fn clear(&mut self, service: &mut Service) {
+    fn clear(&mut self, service: &mut AppQueries) {
         for pending in &mut self.pending {
             pending.discard(service);
         }

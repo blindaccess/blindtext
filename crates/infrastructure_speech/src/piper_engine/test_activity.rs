@@ -141,6 +141,37 @@ fn many_notices_over_many_failures_keep_the_first_phrase() {
     assert_eq!(engine.synthesize(&mut pcm).unwrap().samples, pcm.len());
 }
 
+// Nobody reads, and each notice fails. Once too many of them wait, another one is refused and changes
+// nothing, and the ones that were taken are told once.
+#[test]
+fn the_failures_that_wait_have_a_limit() {
+    let (mut engine, mut receiver, mut output_writer) = engine();
+    let mut taken = 0;
+    let refused = loop {
+        if let Err(error) = engine.launch("aviso", Priority::Replace) {
+            break error;
+        }
+        taken += 1;
+        let error = ErrorPiperEngine::AnnouncementFailed {
+            id: taken,
+            source_object: Box::new(ErrorPiperEngine::WithoutPcm),
+        };
+        let mark = receive(&mut receiver).mark;
+        engine.processed_item.store(taken, Ordering::Release);
+        let failure = pcm::MessagePcm::Failure { mark, error };
+        assert!(output_writer.send_failure(failure).is_ok());
+        assert!(taken < 10_000, "the failures have no limit");
+    };
+    assert!(matches!(refused, ErrorPiperEngine::QueueFull));
+    let mut pcm = [0.0; crate::piper::SAMPLES_PER_FRAME];
+    let mut told = Vec::new();
+    while let Err(ErrorPiperEngine::AnnouncementFailed { id, .. }) = engine.synthesize(&mut pcm) {
+        told.push(id);
+    }
+    assert!(told.is_sorted() && told.last() == Some(&taken));
+    assert!(engine.launch("otro", Priority::Replace).is_ok());
+}
+
 // The phrase that was about to sound stays when a notice comes, although a failure is before it.
 #[test]
 fn a_failure_does_not_take_the_place_of_the_next_phrase() {

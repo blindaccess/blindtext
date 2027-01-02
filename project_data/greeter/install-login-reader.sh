@@ -17,6 +17,8 @@ wanted=/etc/systemd/user/default.target.wants/blindtext-login.service
 theme=/usr/share/sddm/themes/blindtext
 settings=/etc/sddm.conf.d/90-blindtext.conf
 lightdm_settings=/etc/lightdm/lightdm.conf.d/90-blindtext.conf
+# The administrator writes the call to the reader here, and only the administrator takes it away.
+greetd_settings=/etc/greetd/config.toml
 # What makes a login screen use the other files.
 entries="$settings $wanted $lightdm_settings"
 # Every file that this installer may create, the entries first.
@@ -103,10 +105,25 @@ strange_entry() { # LIST
   done
 }
 
+# Tell whether greetd still opens its screen through the reader. What cannot be read counts as a yes.
+greetd_uses_reader() {
+  is_there "$root$greetd_settings" || return 1
+  called=0
+  greetd_lines=$(grep -v '^[[:space:]]*#' -- "$root$greetd_settings") || called=$?
+  [ "$called" -le 1 ] || return 0
+  case $greetd_lines in *"$runtime"*) return 0 ;; esac
+  return 1
+}
+
 # Remove the files that were installed here, and their list after them. Everything is known before anything is
 # removed, and what calls the programs goes away before them.
 disable_reader() {
   installed=$(installed_files)
+  if [ -n "$installed" ] && greetd_uses_reader; then
+    echo "greetd opens its screen with the reader, so nothing is removed." >&2
+    echo "Take $runtime/login-reader.sh out of the command in $greetd_settings and run this again." >&2
+    return 1
+  fi
   installed="$installed
 $(files_of_entries "$installed")"
   strange=$(strange_entry "$installed")
@@ -291,7 +308,12 @@ enable_reader() { # [READER_BINARY [ACCOUNT]]
       return 1
     fi
   done
-  asking=$(asking_accounts "${2:-computer}")
+  # its own step, so that a failure never leaves an empty list
+  if ! asking=$(asking_accounts "${2:-computer}") || ! asking=$(printf '%s\n' "$asking" | sort -u) ||
+    [ -z "$asking" ]; then
+    echo "The accounts that ask for the reader could not be listed. Nothing was changed." >&2
+    return 1
+  fi
   created=$(created_folders "$installed")
   for file in $planned; do
     folder=$(dirname -- "$file")
@@ -317,10 +339,11 @@ $folder" ;;
   [ ! -d "$root/usr/share/sddm" ] || enable_sddm
   [ ! -d "$root/etc/lightdm" ] || enable_lightdm
   # at once, because half a list would forget who needs the voice
-  replace_accounts "$(printf '%s\n' "$asking" | sort -u)"
-  if [ -f "$root/etc/greetd/config.toml" ]; then
-    echo "For greetd, put this before the greeter command in /etc/greetd/config.toml:"
+  replace_accounts "$asking"
+  if [ -f "$root$greetd_settings" ]; then
+    echo "For greetd, put this before the greeter command in $greetd_settings:"
     echo "  $runtime/login-reader.sh"
+    echo "Take it out of there before you disable the reader."
   fi
 }
 

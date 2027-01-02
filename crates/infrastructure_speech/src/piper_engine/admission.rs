@@ -56,6 +56,10 @@ impl Piper {
         if !self.orders.has_room() && !self.orders.consumer_closed() {
             return Err(ErrorPiperEngine::QueueFull);
         }
+        // the phrases that wait stay as they are
+        if precedence == Priority::Replace && !self.pcm.has_room_for_notice() {
+            return Err(ErrorPiperEngine::QueueFull);
+        }
         Ok(())
     }
 

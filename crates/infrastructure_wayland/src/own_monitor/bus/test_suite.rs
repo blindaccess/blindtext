@@ -131,32 +131,59 @@ fn a_malformed_or_oversized_call_changes_nothing() {
     assert_eq!(request, Request::default());
 }
 
+// Gives the same signal as the bus does, which adds who sent it.
+fn delivered(bytes: &[u8], sender: &str) -> Vec<u8> {
+    let message = MessageText::decode_message(bytes).unwrap();
+    let fields = DataFields {
+        sender: Some(StringValue::of_text(sender)),
+        ..message.masthead().data_fields
+    };
+    let mut buffer = vec![0; MESSAGE];
+    let mut signal =
+        WriterMessage::event_signal(&mut buffer, OrderBytes::Small, 3, &fields).unwrap();
+    let (mut read, body) = (message.message_body(), signal.message_body());
+    body.write_boolean(read.read_boolean().unwrap()).unwrap();
+    for _ in 0..3 {
+        body.write_u32(read.read_u32().unwrap()).unwrap();
+    }
+    body.write_u16(read.read_u16().unwrap()).unwrap();
+    signal.complete().unwrap().to_vec()
+}
+
+// The signal goes through the decoder of the reader, which looks at all that it has to say.
 #[test]
 fn the_reader_reads_the_key_that_the_service_writes() {
-    let key = Key {
-        code: 30,
-        symbol: 0x41,
-        state: 1,
-        pressed: true,
-        time: std::time::Duration::ZERO,
-    };
-    let found = Translated {
-        symbol: 0x41,
-        character: 0x41,
-        state: 1,
-    };
-    let mut buffer = [0; MESSAGE];
-    let bytes = write_key(&mut buffer, 3, OWNER, key, found).unwrap();
-    let message = MessageText::decode_message(bytes).unwrap();
-    let mut body = message.message_body();
-    assert!(!body.read_boolean().unwrap());
-    let words = [(); 3].map(|()| body.read_u32().unwrap());
-    assert_eq!((words, body.read_u16().unwrap()), ([1, 0x41, 0x41], 38));
-    let fields = message.masthead().data_fields;
-    assert_eq!(
-        fields.destination.map(StringValue::bytes),
-        Some(OWNER.as_bytes())
-    );
+    const SERVICE: &str = ":1.42";
+    for pressed in [true, false] {
+        let key = Key {
+            code: 30,
+            symbol: 0x41,
+            state: 1,
+            pressed,
+            time: std::time::Duration::ZERO,
+        };
+        let found = Translated {
+            symbol: 0x41,
+            character: 0x61,
+            state: 1,
+        };
+        let mut buffer = [0; MESSAGE];
+        let bytes = write_key(&mut buffer, 3, OWNER, key, found).unwrap();
+        let message = MessageText::decode_message(bytes).unwrap();
+        let destination = message.masthead().data_fields.destination;
+        assert_eq!(destination.map(StringValue::bytes), Some(OWNER.as_bytes()));
+        let bytes = delivered(bytes, SERVICE);
+        let message = MessageText::decode_message(&bytes).unwrap();
+        let read = crate::keyboard::decode_message(&message, SERVICE).unwrap();
+        let expected = domain::KeyEvent {
+            released_resource: !pressed,
+            current_status: 1,
+            symbol: 0x41,
+            unichar: 0x61,
+            source_code: 38,
+        };
+        assert_eq!(read, Some(expected));
+    }
 }
 
 // Without the notices about its reader the service must not say that it is ready.

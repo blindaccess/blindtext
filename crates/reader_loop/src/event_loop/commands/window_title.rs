@@ -4,8 +4,8 @@ use crate::LoopError;
 use std::fmt::Write as _;
 use std::time::Instant;
 
+use crate::applications::AppQueries;
 use crate::applications::RequestNameRelated;
-use crate::applications::Service;
 use accessible_mirror::{Mirror, ViewObject, navigation_target::HEIGHT_MAXIMUM, option_flags};
 use application_layer::{
     SpeechRefusal,
@@ -64,7 +64,7 @@ impl TitleRequest {
     }
 
     // Leave the question without an answer.
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         if self.cause.take().is_some() {
             service.cancel_name_related(&mut self.request);
         }
@@ -96,7 +96,16 @@ impl ReaderLoop {
     pub(super) fn say_window_title(&mut self) -> Result<(), LoopError> {
         let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
         let mirror = self.desk.live.service_ref().mirror();
-        let known = window_in_mirror(mirror, self.desk.bus.as_str(), self.desk.path.as_str());
+        // the window of a focus that was left is not the one of the user
+        let known = if self.window_of_focus_disabled() {
+            self.window_in_front().and_then(|window| {
+                let window = window.as_reference();
+                let id = mirror.id_of(window.sender, window.path)?;
+                mirror.accessible_object(id)
+            })
+        } else {
+            window_in_mirror(mirror, self.desk.bus.as_str(), self.desk.path.as_str())
+        };
         if let Some(window) = known.filter(|view| !view.obsolete(option_flags::OBSOLETE_NAME)) {
             self.desk.phrase.clear();
             // the fixed buffer never returns an error
@@ -134,6 +143,10 @@ impl ReaderLoop {
 
     // The window of the focus that the mirror knows or, without it, the last one that was activated.
     fn window_of_focus(&self) -> Option<ObjectAddress> {
+        // the new one has no focus yet
+        if self.window_of_focus_disabled() {
+            return self.window_in_front();
+        }
         let mirror = self.desk.live.service_ref().mirror();
         window_in_mirror(mirror, self.desk.bus.as_str(), self.desk.path.as_str())
             .and_then(|view| mirror.reference(view.id))

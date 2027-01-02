@@ -126,9 +126,14 @@ impl DocumentLinks {
                 return true;
             }
         }
-        self.unfinished |= self.current.is_some() || self.next < self.pending.len();
+        self.unfinished |= self.has_waiting();
         self.cancel(service);
         true
+    }
+
+    // Tell whether some marker has no answer yet.
+    pub(super) fn has_waiting(&self) -> bool {
+        self.current.is_some() || self.next < self.pending.len()
     }
 
     // Requests the link of the next point if the source is still published.
@@ -392,6 +397,20 @@ mod tests {
             })),
         };
         (mirror, source)
+    }
+
+    // While the object of a mark is not known, or nobody has asked for it, the page is not whole.
+    #[test]
+    fn a_mark_without_its_object_is_waiting() {
+        let (mirror, source) = paragraph();
+        let mut links = DocumentLinks::new(&mirror, std::slice::from_ref(&source), true);
+        assert!(links.has_waiting());
+        links.next = links.pending.len();
+        links.current = links.pending.first().copied();
+        assert!(links.has_waiting());
+        links.current = None;
+        assert!(!links.has_waiting());
+        assert!(!DocumentLinks::new(&mirror, &[], true).has_waiting());
     }
 
     // An emoji takes two places in the text of some providers, and one in the others.

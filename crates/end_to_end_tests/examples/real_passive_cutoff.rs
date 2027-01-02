@@ -112,7 +112,7 @@ mod linux {
             Ok(())
         }
 
-        /// Sends each key and counts its cuts before the other one is sent.
+        /// Sends each state of each key and counts its cuts before the next one is sent.
         fn cuts_of_keys(
             &self,
             own: &mut Published,
@@ -121,10 +121,11 @@ mod linux {
         ) -> Outcome<usize> {
             let mut cuts = 0;
             for (code, expected) in CODES_SENT.into_iter().zip(expected) {
-                for state in [PressedKey, Repeated, ReleasedResource] {
+                // a press and its repetition cut, and a release never does
+                for (state, of_state) in [(PressedKey, 1), (Repeated, 1), (ReleasedResource, 0)] {
                     own.send(code, state)?;
+                    cuts += self.handle_state(reader, of_state.min(expected))?;
                 }
-                cuts += self.handle_batch(reader, expected)?;
             }
             Ok(cuts)
         }
@@ -138,14 +139,14 @@ mod linux {
             require(is_idle, "pasivo.restos_lector")
         }
 
-        fn handle_batch(
+        fn handle_state(
             &self,
             reader: &mut ReaderPassiveCutoff,
             expected_values: usize,
         ) -> Outcome<usize> {
             let upper_bound = Instant::now() + Duration::from_secs(3);
             let (mut read_values, mut processed_values, mut cuts) = (0, 0, 0);
-            while read_values < 6 {
+            while read_values < 2 {
                 require(Instant::now() < upper_bound, "pasivo.plazo_atencion")?;
                 let (report, reservations) =
                     count_reservations(|| reader.manage(&self.voice, &self.audio));
@@ -156,7 +157,7 @@ mod linux {
                 wait_attention(report.current_status(), reader, upper_bound)?;
             }
             require(
-                read_values == 6 && processed_values == 6 && cuts == expected_values,
+                read_values == 2 && processed_values == 2 && cuts == expected_values,
                 "pasivo.conteos",
             )?;
             Ok(cuts)

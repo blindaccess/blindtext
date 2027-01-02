@@ -116,17 +116,28 @@ mod linux {
         // The control asks for the mute late, and the sources still have samples for both phases.
         #[test]
         fn a_late_control_does_not_use_the_sources_up() {
-            let (mut receiver, shared, _sources) = ReceiverMix::with_sources(1, &SETUP).unwrap();
+            for cycle in [1, 2] {
+                check_late_control(cycle);
+            }
+        }
+
+        // The change comes after the measured callbacks, and what it reserves is seen all the same.
+        fn check_late_control(cycle: u8) {
+            let (mut receiver, shared, _sources) =
+                ReceiverMix::with_sources(cycle, &SETUP).unwrap();
             shared.enabled.store(true, Ordering::Release);
             let mut asked_at = None;
             for block in 0..36 {
                 receiver.execute_processing(&mut [0.0; 4096]);
                 assert!(!shared.has_failed(), "{block}");
+                assert!(block >= 19 || !shared.is_change_right(cycle == 1));
                 if block >= 18 {
                     let _ = is_muted_enough(&shared, true, &mut asked_at);
                 }
             }
             assert!(shared.applied.load(Ordering::Acquire));
+            assert!(shared.is_change_right(cycle == 1));
+            assert!(!shared.is_change_right(cycle != 1));
             assert!(shared.frames_since_change() >= PHASE_FRAMES);
             let consumed = shared.frames_since_change() as u64;
             assert_eq!(shared.copied(), [consumed; 2]);

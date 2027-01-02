@@ -13,6 +13,7 @@ use super::effects::Effects;
 use super::linux::Live;
 use super::samples::BatchTally;
 use crate::diagnostics::output_result::{Output, write_notice_bus};
+use crate::diagnostics::steps::each_until_the_end;
 
 /// how long it sleeps at most between checks.
 const WAIT_MAXIMUM: Duration = Duration::from_millis(100);
@@ -45,10 +46,12 @@ impl Watch {
                 });
                 effects.voided += summary.voided;
                 effects.filtered_items += summary.filtered_items;
-                for (event, _) in verification_batch.told() {
+                // an application that does not answer costs its whole deadline
+                let is_over = || Ok(Instant::now() >= upper_bound);
+                each_until_the_end(verification_batch.told(), is_over, |(event, _)| {
                     let counts = (&mut *batches_of_unknowns, &mut effects.batches);
-                    self.ask_batch(output_result, live, counts, &event)?;
-                }
+                    self.ask_batch(output_result, live, counts, &event)
+                })?;
             }
             let currently = Instant::now();
             // the voice that announces this belongs to f11; here it is only recorded

@@ -57,7 +57,6 @@ pub enum FailureOutput {
     Queue(i32),
     StateNative,
     QueueInvalidates(i32),
-    Return(i32),
     Protocol,
     Panic,
     Bridge,
@@ -82,11 +81,10 @@ impl FailureOutput {
             Self::Queue(source_code) => (3, source_code),
             Self::StateNative => (4, 0),
             Self::QueueInvalidates(source_code) => (5, source_code),
-            Self::Return(source_code) => (6, source_code),
-            Self::Protocol => (7, 0),
-            Self::Panic => (8, 0),
-            Self::Bridge => (9, 0),
-            Self::Processor { .. } => (10, 0),
+            Self::Protocol => (6, 0),
+            Self::Panic => (7, 0),
+            Self::Bridge => (8, 0),
+            Self::Processor { .. } => (9, 0),
         };
         (kind << 32) | u64::from(detail.cast_unsigned())
     }
@@ -101,10 +99,9 @@ impl FailureOutput {
             3 => Self::Queue(detail),
             4 => Self::StateNative,
             5 => Self::QueueInvalidates(detail),
-            6 => Self::Return(detail),
-            7 => Self::Protocol,
-            8 => Self::Panic,
-            9 => Self::Bridge,
+            6 => Self::Protocol,
+            7 => Self::Panic,
+            8 => Self::Bridge,
             _ => return None,
         })
     }

@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
 use accessible_mirror::Mirror;
 use domain::{LiveChange, ObjectId, ReferenceObject};
 
@@ -21,7 +21,7 @@ impl LiveRegions {
     // ask to hear them. What is surely live takes its place before what has to be asked.
     pub(super) fn collect(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         page: (&str, Option<ObjectId>),
         changes: &[Change<'_>],
     ) {
@@ -45,7 +45,7 @@ impl LiveRegions {
     // Give a slot to each change of one kind, while there are any.
     fn collect_kind(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         page: (&str, Option<ObjectId>),
         changes: &[Change<'_>],
         wanted: (LiveChange, bool),
@@ -75,7 +75,7 @@ impl LiveRegions {
     // It may not be able to say them, and they are left out when it does.
     fn collect_covered(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         page: (&str, Option<ObjectId>),
         changes: &[Change<'_>],
     ) {
@@ -122,7 +122,7 @@ fn nearest_known(
 // its page it waits.
 fn start_change(
     slot: &mut PendingRegion,
-    service: &mut Service,
+    service: &mut AppQueries,
     (bus, document): (&str, Option<ObjectId>),
     (emitter, kind, content): Change<'_>,
 ) {

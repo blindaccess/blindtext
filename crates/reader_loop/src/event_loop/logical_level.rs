@@ -1,7 +1,7 @@
 //! Resolves the logical parents after the first announcement, with a single request in flight.
 
+use crate::applications::AppQueries;
 use crate::applications::RequestParentLogical;
-use crate::applications::Service;
 use application_layer::queries::{ParentQueries, Search};
 use domain::{ObjectAddress, ReferenceObject, TextFixed, level_tree_logical};
 
@@ -36,7 +36,7 @@ impl LevelLogical {
 
     pub(super) fn launch(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         origin_state: ReferenceObject<'_>,
         parent_node: Option<&ObjectAddress>,
     ) {
@@ -53,7 +53,7 @@ impl LevelLogical {
         self.tier = level_tree_logical(0);
     }
 
-    pub(super) fn move_ahead(&mut self, service: &mut Service) {
+    pub(super) fn move_ahead(&mut self, service: &mut AppQueries) {
         if !self.pending {
             return;
         }
@@ -78,7 +78,7 @@ impl LevelLogical {
         }
     }
 
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         if self.pending {
             service.cancel_parent_logical(&mut self.request);
             self.pending = false;
@@ -93,7 +93,7 @@ impl LevelLogical {
         self.tier
     }
 
-    fn ask_for(&mut self, service: &mut Service, parent_node: &ObjectAddress) {
+    fn ask_for(&mut self, service: &mut AppQueries, parent_node: &ObjectAddress) {
         self.pending = self.register_entry(parent_node)
             && service
                 .start_parent_logical(&mut self.request, parent_node.as_reference())

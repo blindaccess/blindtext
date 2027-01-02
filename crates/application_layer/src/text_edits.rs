@@ -17,7 +17,7 @@ const TEXT_BYTES: usize = 256;
 /// How long a key waits for what it changes, as the echo does.
 pub const VALIDITY_NS: u64 = VALIDITY.as_secs() * 1_000_000_000;
 /// How long a change that two kinds of keys may have made waits for the change of the other one.
-const DOUBT_NS: u64 = 60_000_000;
+const DOUBT_NS: u64 = 250_000_000;
 /// The end of a paragraph in Qt, which it also adds where there is none.
 const PARAGRAPH_END: char = '\u{2029}';
 
@@ -27,6 +27,8 @@ pub struct EditKey {
     pub edition: EditionConfirmed,
     pub cause: u32,
     pub arrival_ns: u64,
+    /// Something was selected in the field, so a cut or a deletion surely changed it.
+    pub had_selection: bool,
 }
 
 /// A letter that was typed while an edition waited for its change.
@@ -223,7 +225,7 @@ impl TextEdits {
             .next_back()
             .map_or(first_key, |(_, last)| last);
         let kind = last_key.edition;
-        if first_key.edition == kind {
+        if first_key.edition == kind || first_key.had_selection {
             return Match::Key(first);
         }
         let keys = fitting.clone().count() + 1;

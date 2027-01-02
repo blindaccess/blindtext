@@ -3,9 +3,9 @@
 //! GTK gives the focus to one cell, often without a name or with the least useful one, such as the
 //! size of a file, while the row is what is selected.
 
+use crate::applications::AppQueries;
 use crate::applications::RequestTableNavigation;
 use crate::applications::RequestTableRow;
-use crate::applications::Service;
 use accessible_mirror::{Mirror, ViewObject};
 use application_layer::queries::{
     AskedTableRow, CellQueries, TableNavigationQuery, TableNavigationReply, TableRowQueries,
@@ -34,6 +34,8 @@ pub(super) struct TableRowName {
     row: Box<RequestTableRow>,
     table: Option<ObjectAddress>,
     stage: Stage,
+    /// The row was left before all its cells came.
+    is_unfinished: bool,
 }
 
 impl TableRowName {
@@ -43,12 +45,14 @@ impl TableRowName {
             row: Box::new(RequestTableRow::default()),
             table: None,
             stage: Stage::Idle,
+            is_unfinished: false,
         }
     }
 
     // Ask where the cell is, and tell whether the question was sent.
-    pub(super) fn launch(&mut self, service: &mut Service, place: &RowCell) -> bool {
+    pub(super) fn launch(&mut self, service: &mut AppQueries, place: &RowCell) -> bool {
         self.cancel(service);
+        self.is_unfinished = false;
         let query = TableNavigationQuery::ReadCellPosition;
         let sent =
             service.start_table_navigation(&mut self.position, place.cell.as_reference(), query);
@@ -60,7 +64,7 @@ impl TableRowName {
     }
 
     // Read the position and then the row. Tells whether there is nothing more to wait for.
-    pub(super) fn move_ahead(&mut self, service: &mut Service, name: &mut TextContent) -> bool {
+    pub(super) fn move_ahead(&mut self, service: &mut AppQueries, name: &mut TextContent) -> bool {
         match self.stage {
             Stage::Idle => return true,
             Stage::Position => self.follow_position(service),
@@ -73,7 +77,7 @@ impl TableRowName {
         matches!(self.stage, Stage::Idle)
     }
 
-    fn follow_position(&mut self, service: &mut Service) {
+    fn follow_position(&mut self, service: &mut AppQueries) {
         let Some(table) = self.table else {
             self.stage = Stage::Idle;
             return;
@@ -94,7 +98,7 @@ impl TableRowName {
     }
 
     // Give the text again without the cells that may be private by now.
-    pub(super) fn leave_private(&mut self, service: &Service, name: &mut TextContent) {
+    pub(super) fn leave_private(&mut self, service: &AppQueries, name: &mut TextContent) {
         service.join_public_cells(&mut self.row);
         self.copy_row(name);
     }
@@ -103,8 +107,17 @@ impl TableRowName {
     fn copy_row(&self, name: &mut TextContent) {
         name.clear();
         let _ = name.write_str(self.row.text());
-        if self.row.is_cut() {
+        if self.row.is_cut() || self.is_unfinished {
             name.note_missing();
+        }
+    }
+
+    // Give the cells that came before the time was over. While the place of the cell is asked, the row is
+    // still the one of before.
+    pub(super) fn take_unfinished(&mut self, service: &AppQueries, name: &mut TextContent) {
+        if matches!(self.stage, Stage::Row) {
+            self.is_unfinished = true;
+            self.leave_private(service, name);
         }
     }
 
@@ -118,7 +131,7 @@ impl TableRowName {
         self.row.answers().wrapping_add(has_position)
     }
 
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         match self.stage {
             Stage::Idle => {}
             Stage::Position => service.cancel_table_navigation(&mut self.position),
@@ -130,7 +143,7 @@ impl TableRowName {
 
 // The cell of a GTK list that is told by its row. The toolkit of GTK 4 has another name, and gives
 // the focus to the row itself.
-pub(super) fn row_cell(service: &Service, bus: &str, view: &ViewObject<'_>) -> Option<RowCell> {
+pub(super) fn row_cell(service: &AppQueries, bus: &str, view: &ViewObject<'_>) -> Option<RowCell> {
     if view.role != Role::SpreadsheetCell {
         return None;
     }

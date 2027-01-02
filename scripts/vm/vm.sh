@@ -5,6 +5,7 @@ target=${BLINDTEXT_VM:?set BLINDTEXT_VM to user@host of the Linux test machine}
 tools=$(cd "$(dirname "$0")" && pwd) || exit 1
 cd "$(git -C "$tools" rev-parse --show-toplevel)" || exit 1
 work=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$work"' EXIT
 
 vm() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$target" "$@"; }
 

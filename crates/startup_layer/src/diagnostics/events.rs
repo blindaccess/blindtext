@@ -75,16 +75,20 @@ fn integer_to_text(value: &Amount<'_>) -> Option<String> {
 
 #[cfg(target_os = "linux")]
 mod linux {
+    mod preparation;
+
+    #[cfg(test)]
+    pub(super) use preparation::tell_failed_activation;
+    use preparation::{Preparation, prepare};
+
     use std::time::{Duration, Instant};
 
     use ffi_linux::SignalsTermination;
     use infrastructure_atspi::access_path::{
-        AccessibilityConnection, AccessibleObject, BusEnvironment, DataApplication,
-        TIMEOUT_DEREGISTRATION, connect_bus_accessibility, list_applications,
-        read_data_application, register_events, reregister_events, unregister_events,
+        BusEnvironment, RegistrationStep, TIMEOUT_DEREGISTRATION, connect_bus_accessibility,
+        unregister_events,
     };
     use infrastructure_atspi::atspi_event::{ErrorEvent, decode_event};
-    use infrastructure_atspi::bus_address::SourceDirection;
     use infrastructure_atspi::event_channel::{ReceiverEvents, create_channel_events};
     use infrastructure_atspi::session::SessionBus;
 
@@ -93,6 +97,7 @@ mod linux {
     use super::{Outcome, line_event, texts};
     use crate::diagnostics::output_result::{Output, number, write_deregistration};
     use crate::diagnostics::settings;
+    use crate::diagnostics::steps::each_until_the_end;
     use crate::diagnostics::text_line::{Data, Format};
     use crate::order::EventOptions;
 
@@ -177,14 +182,16 @@ mod linux {
             connect_bus_accessibility(&environment, TIMEOUT_REQUEST, move |event_signal| {
                 emitter.publish_value(event_signal);
             })?;
-        let is_registered = prepare(&mut connection, &mut output_result, || {
+        let preparation = prepare(&mut connection, &mut output_result, || {
             is_over(limits, signals, Instant::now())
         })?;
         let session = &mut connection.accessibility;
         let (mut printed, mut illegible) = (0, 0);
-        if is_registered {
+        if preparation == Preparation::Whole {
             let ends = (limits, signals);
             (printed, illegible) = print_events(&mut receiver, &mut output_result, ends, session)?;
+        }
+        if preparation != Preparation::NotRegistered {
             // normal end: the registry is notified, without anything depending on it answering.
             let unregistration = unregister_events(session, TIMEOUT_DEREGISTRATION);
             write_deregistration(&mut output_result, unregistration)?;
@@ -203,51 +210,6 @@ mod linux {
         Ok(())
     }
 
-    // Turn the accessibility on, and say how it was.
-    fn print_activation(
-        connection: &mut AccessibilityConnection,
-        output_result: &mut Output<'_>,
-    ) -> Outcome {
-        match connection.activate() {
-            Ok(Some(activation)) => output_result.text_line(
-                texts::TYPE_STATE,
-                &[
-                    ("activado_antes", activation.was_enabled.into()),
-                    ("escrito", activation.was_written.into()),
-                ],
-            )?,
-            Ok(None) => {}
-            Err(error) => {
-                let language = messages::language::SessionLanguage::Spanish;
-                let notice = messages::screen_reader::session_bus_failed(language);
-                eprintln!("{notice} {error}");
-            }
-        }
-        Ok(())
-    }
-
-    fn print_application(
-        output_result: &mut Output<'_>,
-        application_layer: &AccessibleObject,
-        project_data: DataApplication,
-    ) -> Outcome {
-        let text = |value: Option<String>| value.unwrap_or_default().into();
-        output_result.text_line(
-            texts::TYPE_APPLICATION,
-            &[
-                (
-                    "objeto",
-                    format!("{}{}", application_layer.sender, application_layer.path).into(),
-                ),
-                ("toolkit", text(project_data.name_toolkit)),
-                ("version_toolkit", text(project_data.version_toolkit)),
-                ("version", text(project_data.version)),
-                ("version_atspi", text(project_data.version_atspi)),
-            ],
-        )?;
-        Ok(())
-    }
-
     // Whether the time is over or somebody has asked for the end.
     fn is_over(
         limits: Limits,
@@ -256,62 +218,6 @@ mod linux {
     ) -> Result<bool, Box<dyn std::error::Error>> {
         let signalled = signals.map(SignalsTermination::receive).transpose()?;
         Ok(signalled.flatten().is_some() || limits.end.is_some_and(|end| now >= end))
-    }
-
-    /// Takes the steps one after another until one fails or the end comes, and tells whether all of them were
-    /// taken. An application that does not answer costs its whole deadline, and the rest are not asked.
-    pub(super) fn each_until_the_end<T>(
-        steps: impl IntoIterator<Item = T>,
-        mut is_over: impl FnMut() -> Result<bool, Box<dyn std::error::Error>>,
-        mut take: impl FnMut(T) -> Outcome,
-    ) -> Result<bool, Box<dyn std::error::Error>> {
-        for step in steps {
-            if is_over()? {
-                return Ok(false);
-            }
-            take(step)?;
-        }
-        Ok(!is_over()?)
-    }
-
-    /// state, applications and event registration, each step with its line. Gives `false` if the end came
-    /// before the registration.
-    fn prepare(
-        connection: &mut AccessibilityConnection,
-        output_result: &mut Output<'_>,
-        is_over: impl FnMut() -> Result<bool, Box<dyn std::error::Error>>,
-    ) -> Result<bool, Box<dyn std::error::Error>> {
-        let origin_state = match connection.origin_state {
-            SourceDirection::Environment => texts::SOURCE_ENVIRONMENT,
-            SourceDirection::BusSession => texts::SOURCE_SESSION,
-        };
-        output_result.text_line(
-            texts::TYPE_BUS,
-            &[
-                ("origen", origin_state.into()),
-                ("direccion", connection.direction_value.as_str().into()),
-                ("nombre", connection.accessibility.name_unique().into()),
-            ],
-        )?;
-        print_activation(connection, output_result)?;
-        let applications = list_applications(&mut connection.accessibility)?;
-        let is_whole = each_until_the_end(applications, is_over, |application_layer| {
-            let project_data =
-                read_data_application(&mut connection.accessibility, &application_layer);
-            print_application(output_result, &application_layer, project_data)
-        })?;
-        if !is_whole {
-            return Ok(false);
-        }
-        let summary = register_events(&mut connection.accessibility)?;
-        output_result.text_line(
-            texts::TYPE_RECORD,
-            &[
-                ("reglas", number(summary.rules)),
-                ("eventos", number(summary.events)),
-            ],
-        )?;
-        Ok(true)
     }
 
     /// prints the events that arrive up to `upper_bound` (or forever). returns how many it printed and
@@ -335,13 +241,16 @@ mod linux {
                 .take_if(|when| currently >= *when)
                 .is_some()
             {
-                let summary = reregister_events(session)?;
+                let mut events = 0;
+                let is_over = || is_over(limits, signals, Instant::now());
+                each_until_the_end(RegistrationStep::again(), is_over, |step| {
+                    step.take(session)?;
+                    events += 1;
+                    Ok(())
+                })?;
                 output_result.text_line(
                     texts::TYPE_REREGISTRATION,
-                    &[
-                        ("eventos", number(summary.events)),
-                        ("antes", printed.into()),
-                    ],
+                    &[("eventos", number(events)), ("antes", printed.into())],
                 )?;
             }
             if !has_more {

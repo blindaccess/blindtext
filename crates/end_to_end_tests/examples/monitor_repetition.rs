@@ -28,7 +28,7 @@ mod linux {
 
     type Outcome<T> = Result<T, Box<dyn Error>>;
     type Client = ClientInput<Infallible, Infallible>;
-    type Service = (ThreadInput<ControlNull, ControlNull>, Client);
+    type InputPair = (ThreadInput<ControlNull, ControlNull>, Client);
     struct ControlNull;
     impl application_layer::CutoffImmediate for ControlNull {
         type Error = Infallible;
@@ -72,12 +72,12 @@ mod linux {
         let local = std::env::var("BLINDTEXT_REPETICION_LOCAL").is_ok_and(|value| value == "1");
         let (service, client) = open_service(&address, processor.symbols_captured(), local)?;
         let mut probe = Probe::new(client, processor)?;
-        probe.check_repetitions(local)?;
-        keyboard_common::close_service(service, &mut probe.processor, &runtime)?;
+        let insert = probe.check_repetitions(local)?;
+        keyboard_common::close_service(service, &mut probe.processor, insert, &runtime)?;
         Ok(say("repeticion cerrada")?)
     }
 
-    fn open_service(direction_value: &str, symbols: &[u32], local: bool) -> Outcome<Service> {
+    fn open_service(direction_value: &str, symbols: &[u32], local: bool) -> Outcome<InputPair> {
         let configuration = ConfigurationServiceInput {
             direction_value,
             monitor: ConfigurationMonitor::default(),
@@ -124,7 +124,8 @@ mod linux {
         }
 
         /// The letter repeats with the reader key held and, unless the reader repeats, without it.
-        fn check_repetitions(&mut self, local: bool) -> Outcome<()> {
+        /// Gives the press of the reader key.
+        fn check_repetitions(&mut self, local: bool) -> Outcome<KeyEvent> {
             let insert = self.following()?;
             validate_value(&insert, 0xff63, false, 1, None)?;
             say("insert abajo")?;
@@ -146,7 +147,8 @@ mod linux {
                 command: None,
                 stages: ["b inicial", "repeticion libre", "b libre"],
                 must_repeat: !local,
-            })
+            })?;
+            Ok(original(&insert))
         }
 
         /// From the press of a letter to its release, with at least three repetitions if it must.

@@ -13,14 +13,15 @@ use domain::{
 /// which threads share the kernel CPU (f11.029, decision 0056).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum CoreAffinity {
-    /// the kernel, the bus and the input on the kernel CPU.
+    // the comments of these are not `///`, because the help would show them: the option explains them
+    // the kernel, the bus and the input on the kernel CPU.
     #[default]
     #[value(name = "core", alias = "nucleo")]
     Core,
-    /// the same, and also the voice worker.
+    // the same, and also the voice worker.
     #[value(name = "with-voice", alias = "con-voz")]
     WithSpeech,
-    /// no thread pinned.
+    // no thread pinned.
     #[value(name = "none", alias = "no")]
     No,
 }
@@ -28,8 +29,8 @@ pub enum CoreAffinity {
 /// which other reader compatibility is declared with (decision d08).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ReaderCompatibility {
-    /// leaves the exact argument `orca` on the command line, which is what Chromium looks at to
-    /// enable its accessibility.
+    // leaves the exact argument `orca` on the command line, which is what Chromium looks at to
+    // enable its accessibility.
     Orca,
 }
 

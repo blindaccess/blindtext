@@ -47,7 +47,18 @@ noted_sources=
 if [ "$is_linux" -eq 1 ] && [ -n "${BLINDTEXT_EMITIR_EVIDENCIA_LINUX:-}" ]; then
   noted_sources=$(mktemp "${TMPDIR:-/tmp}/blindtext-sources.XXXXXX") || exit 2
   trap 'rm -f -- "$noted_sources"' EXIT
-  python3 scripts/linux_evidence.py anotar --salida "$noted_sources" >&2 || exit 2
+  python3 scripts/linux_evidence.py anotar --salida "$noted_sources" >&2
+  noting_code=$?
+  if [ "$noting_code" -ne 0 ]; then
+    output_start_step "noting the sources of the Linux evidence"
+    if [ "$noting_code" -eq 2 ]; then
+      output_end_step evidencia salteada "something that the evidence needs is missing" ""
+    else
+      output_end_step evidencia fallo "the sources could not be noted, so nothing was checked" ""
+    fi
+    output_final
+    exit
+  fi
 fi
 
 # The detector is built in its own target, leaves no artifacts outside cleanup.
@@ -159,7 +170,8 @@ verify_normalization() {
 }
 
 # Speed against the reader of the previous version, whose program is in BLINDTEXT_PREVIOUS_READER. Both have
-# the profile of a version. A loss is repeated once with other seeds, and a real one fails both times.
+# the profile of a version. A loss is repeated once with other seeds, and a real one fails both times. A run that failed is not
+# repeated.
 verify_against_previous() {
   local binary source_code
   if [ -z "${BLINDTEXT_PREVIOUS_READER:-}" ]; then
@@ -169,7 +181,7 @@ verify_against_previous() {
   binary=$(build_program blindtext --release --locked -p startup_layer --bin blindtext) || return 1
   python3 -B scripts/compare-with-previous.py "$BLINDTEXT_PREVIOUS_READER" "$binary"
   source_code=$?
-  if [ "$source_code" -eq 1 ]; then
+  if [ "$source_code" -eq 3 ]; then
     echo "the reader was slower than the previous one; it is repeated once with other seeds"
     python3 -B scripts/compare-with-previous.py "$BLINDTEXT_PREVIOUS_READER" "$binary" --first-seed 21
     source_code=$?

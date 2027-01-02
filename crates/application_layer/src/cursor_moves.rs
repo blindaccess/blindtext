@@ -120,6 +120,15 @@ impl CursorMoves {
         self.next = None;
     }
 
+    /// Leaves a movement to a place that cannot be asked. Tells whether a key waited for it.
+    pub fn leave_unreachable(&mut self, arrival_ns: u64) -> bool {
+        let is_awaited = self.keys.waits(arrival_ns);
+        self.cancel();
+        self.forget_keys();
+        self.keys.forget_offset();
+        is_awaited
+    }
+
     /// Leaves the keys whose movement has not come.
     pub fn forget_keys(&mut self) {
         self.keys.clear();

@@ -158,12 +158,16 @@ fn target_of(path: &Path) -> io::Result<PathBuf> {
 
 // Wait for another writer to finish, but not for one that never does.
 fn hold_lock(path: &Path, patience: Duration) -> io::Result<File> {
+    hold_lock_with(path, patience, || thread::sleep(LOCK_PAUSE))
+}
+
+fn hold_lock_with(path: &Path, patience: Duration, mut pause: impl FnMut()) -> io::Result<File> {
     let lock = ffi_linux::open_private(path)?;
     let limit = Instant::now() + patience;
     loop {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
-            Err(TryLockError::WouldBlock) if Instant::now() < limit => thread::sleep(LOCK_PAUSE),
+            Err(TryLockError::WouldBlock) if Instant::now() < limit => pause(),
             Err(error) => return Err(error.into()),
         }
     }
@@ -245,19 +249,44 @@ mod test_suite {
         }
     }
 
+    // The second writer finds the first one at work, and writes as soon as it ends.
+    #[test]
+    fn a_writer_waits_for_the_one_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("lock");
+        let held = hold_lock(&path, Duration::ZERO).unwrap();
+        let (found, at_work) = std::sync::mpsc::channel();
+        let (left, answer) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let taken = hold_lock_with(&path, Duration::from_secs(20), || {
+                let _ = found.send(());
+                thread::sleep(LOCK_PAUSE);
+            });
+            left.send(taken.is_ok())
+        });
+        let wait = Duration::from_secs(10);
+        assert_eq!(at_work.recv_timeout(wait), Ok(()));
+        drop(held);
+        assert_eq!(answer.recv_timeout(wait), Ok(true));
+    }
+
     // A writer that never ends, or a pipe in the place of its lock, stops nobody for ever.
     #[test]
     fn a_lock_that_never_ends_is_not_waited_for() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("lock");
         let held = hold_lock(&path, Duration::ZERO).unwrap();
-        let kind = |patience| hold_lock(&path, patience).map_err(|error| error.kind());
-        assert_eq!(
-            kind(Duration::from_millis(50)).unwrap_err(),
-            io::ErrorKind::WouldBlock
-        );
+        // the first writer stays until the second one leaves, which another thread does in case it does not
+        let (left, answer) = std::sync::mpsc::channel();
+        let second = path.clone();
+        thread::spawn(move || {
+            let refused = hold_lock(&second, Duration::from_millis(50));
+            left.send(refused.map(drop).map_err(|error| error.kind()))
+        });
+        let refused = answer.recv_timeout(Duration::from_secs(5));
+        assert_eq!(refused, Ok(Err(io::ErrorKind::WouldBlock)));
         drop(held);
-        assert!(kind(Duration::ZERO).is_ok());
+        assert!(hold_lock(&path, Duration::ZERO).is_ok());
         std::fs::remove_file(&path).unwrap();
         let pipe = std::process::Command::new("mkfifo").arg(&path).status();
         assert!(pipe.unwrap().success());

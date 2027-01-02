@@ -210,6 +210,18 @@ class EvidenceLinux(unittest.TestCase):
         self.assertEqual(self.destination.read_text(), "ajeno")
         self.assertEqual(list(self.base.glob(".blindtext-evidencia-*")), [])
 
+    # Somebody takes the name while the evidence is being written.
+    def test_a_file_that_arrives_meanwhile_stays(self) -> None:
+        with (
+            patch.object(
+                EVIDENCE.os, "fsync", side_effect=lambda _: self.destination.write_text("ajeno")
+            ),
+            self.assertRaisesRegex(ValueError, "already exists"),
+        ):
+            EVIDENCE.save_new(self.destination, {"nuevo": True})
+        self.assertEqual(self.destination.read_text(), "ajeno")
+        self.assertEqual(list(self.base.glob(".blindtext-evidencia-*")), [])
+
     def test_rejects_sources_symbolic_even_parents_or_links_broken(self) -> None:
         external_item = self.base / "externo.rs"
         external_item.write_text("dato ajeno")

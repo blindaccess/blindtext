@@ -9,6 +9,8 @@ pub mod navigation_target;
 pub mod output_result;
 pub mod settings;
 pub mod speak_focus;
+#[cfg(target_os = "linux")]
+mod steps;
 pub mod text_line;
 pub mod texts;
 pub mod tree;

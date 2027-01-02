@@ -29,6 +29,9 @@ mod linux {
     const CAPACITY_TRACE: usize = 65_536;
     const SAMPLES_FADE: usize = 96;
     const SAMPLES_NEW: usize = 192;
+    /// What sounds before the cut and after it, in as many callbacks as it needs.
+    const SAMPLES_BEFORE: usize = 512;
+    const SAMPLES_AFTER: usize = 512;
     const EPSILON: f32 = 1.0e-7;
     const PAUSE: Duration = Duration::from_millis(5);
 
@@ -41,7 +44,7 @@ mod linux {
         /// The voice has been cut, so what waited goes on.
         cut_done: AtomicBool,
         samples: AtomicU64,
-        /// A sample out of range, a small buffer or a full trace.
+        /// A sample out of range or a full trace.
         error: AtomicBool,
         life: Life,
     }
@@ -59,9 +62,9 @@ mod linux {
         fn execute_processing(&mut self, output_result: &mut [f32]) {
             let mut _guard_measurement = self.measurement.guard_unwind();
             // The link may take a while: keep samples and measure only active callbacks. After the
-            // first one, the samples also wait for the cut, however late the control thread asks it.
-            let waits_for_cut =
-                self.trace.len() >= 512 && !self.counters.cut_done.load(Ordering::Acquire);
+            // first ones, the samples also wait for the cut, however late the control thread asks it.
+            let waits_for_cut = self.trace.len() >= SAMPLES_BEFORE
+                && !self.counters.cut_done.load(Ordering::Acquire);
             if waits_for_cut || !self.counters.enabled.load(Ordering::Acquire) {
                 output_result.fill(0.0);
                 return;
@@ -73,7 +76,7 @@ mod linux {
             let is_valid = output_result
                 .iter()
                 .all(|sample| sample.is_finite() && sample.abs() <= 0.125);
-            let is_kept = output_result.len() >= 512 && self.trace.write(output_result);
+            let is_kept = self.trace.write(output_result);
             if !is_valid || !is_kept {
                 self.counters.error.store(true, Ordering::Relaxed);
             }
@@ -130,7 +133,7 @@ mod linux {
         require(!failed, "audio.capacidad_o_buffer_callback")
     }
 
-    /// Cuts after the first callback, and waits for the ones that give the new audio. Returns
+    /// Cuts after the first samples, and waits for the ones that give the new audio. Returns
     /// where the trace goes on after the cut.
     fn wait_and_cut(
         stream: &StreamOutput<ReceiverFade>,
@@ -146,12 +149,12 @@ mod linux {
             if is_linked {
                 counters.enabled.store(true, Ordering::Release);
             }
-            Ok((is_linked && counters.life.callbacks() >= 1).then_some(()))
+            Ok((is_linked && trace.len() >= SAMPLES_BEFORE).then_some(()))
         })?;
         source.control.cut_off()?;
         source.fill(&[0.03125; SAMPLES_NEW])?;
         let minimum = counters.life.callbacks().saturating_add(3);
-        // nothing is traced between the first callback and this permission
+        // nothing is traced between those samples and this permission
         let resumed_at = trace.len();
         counters.cut_done.store(true, Ordering::Release);
         until(limit, PAUSE, "audio.plazo_callbacks_fundido", || {
@@ -160,7 +163,8 @@ mod linux {
             let (state, life) = (stream.current_status(), &counters.life);
             let is_done = evaluate_end(state, life.callbacks(), minimum, life.is_measured())
                 .map_err(|()| failure("audio.flujo_detenido"))?;
-            Ok(is_done.then_some(()))
+            let is_whole = trace.len() >= resumed_at + SAMPLES_AFTER;
+            Ok((is_done && is_whole).then_some(()))
         })?;
         Ok(resumed_at)
     }
@@ -183,7 +187,7 @@ mod linux {
             .iter()
             .position(|m| m.to_bits() != 0.0625_f32.to_bits())
             .ok_or(())?;
-        if start_change < 512 || start_change - 1 != resumed_at {
+        if start_change < SAMPLES_BEFORE || start_change - 1 != resumed_at {
             return Err(());
         }
         Ok(resumed_at)
@@ -288,6 +292,42 @@ mod linux {
             let failed = &counters.life.measurement.error_measurement;
             assert!(!failed.load(Ordering::Acquire));
             Ok(())
+        }
+
+        // The server may ask for blocks as small as the ones that the probe wants.
+        #[test]
+        fn small_blocks_give_the_whole_trace() {
+            for sizes in [[128, 128], [256, 256], [128, 256]] {
+                let (control, producer, processor) = create_stream_audio::<64>(128).unwrap();
+                let mut source = Source { control, producer };
+                source.fill(&[0.0625; 4096]).unwrap();
+                let counters = Arc::new(Counters::default());
+                let trace = Arc::new(Trace::new(CAPACITY_TRACE));
+                let processor = processor.with_fade_cutoff(super::SAMPLES_FADE).unwrap();
+                let mut receiver = receiver_of(processor, &counters, &trace);
+                counters.enabled.store(true, Ordering::Release);
+                let mut blocks = sizes.into_iter().cycle();
+                let mut play = |receiver: &mut ReceiverFade| {
+                    receiver.execute_processing(&mut vec![1.0; blocks.next().unwrap()]);
+                };
+                for _ in 0..8 {
+                    play(&mut receiver);
+                }
+                source.control.cut_off().unwrap();
+                source.fill(&[0.03125; super::SAMPLES_NEW]).unwrap();
+                let resumed_at = trace.len();
+                assert!((super::SAMPLES_BEFORE..super::SAMPLES_BEFORE + 256).contains(&resumed_at));
+                counters.cut_done.store(true, Ordering::Release);
+                while trace.len() < resumed_at + super::SAMPLES_AFTER {
+                    play(&mut receiver);
+                }
+                assert!(!counters.error.load(Ordering::Acquire));
+                let samples = trace.samples();
+                assert_eq!(analyze_trace(&samples, resumed_at), Ok(()), "{sizes:?}");
+                let mut stale = samples;
+                stale[resumed_at + 300] = 0.0625;
+                assert!(analyze_trace(&stale, resumed_at).is_err());
+            }
         }
 
         #[test]

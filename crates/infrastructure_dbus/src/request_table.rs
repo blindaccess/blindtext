@@ -99,9 +99,13 @@ fn decompose(serial: u32, buffer_capacity: u32) -> Option<(usize, u32)> {
 pub struct EmitterSerials {
     generations: Box<[u32]>,
     occupied_items: Box<[bool]>,
-    /// Stack of free indices; the first `amount_free` are valid.
+    /// Ring of free indices: `amount_free` of them are valid from `first_free`. The one that waited most
+    /// goes out first, so that all the slots wear out together.
     available: Box<[u32]>,
+    first_free: usize,
     amount_free: usize,
+    /// A slot has given its last serial.
+    is_exhausted: bool,
     buffer_capacity: u32,
     rounds: u32,
 }
@@ -113,47 +117,64 @@ impl EmitterSerials {
     /// `CapacityInvalidates` if it is zero or does not fit in a `u32`.
     pub fn new(buffer_capacity: usize) -> Result<Self, ErrorRequests> {
         let (capacity_u32, rounds) = validate_capacity(buffer_capacity)?;
-        // Pushed in reverse so that the first slot used is zero.
         Ok(Self {
             generations: vec![0; buffer_capacity].into_boxed_slice(),
             occupied_items: vec![false; buffer_capacity].into_boxed_slice(),
-            available: (0..capacity_u32).rev().collect(),
+            available: (0..capacity_u32).collect(),
+            first_free: 0,
             amount_free: buffer_capacity,
+            is_exhausted: false,
             buffer_capacity: capacity_u32,
             rounds,
         })
     }
 
     /// Reserves a slot and returns its index with the request's serial, or `None` if all slots are
-    /// in flight.
+    /// in flight or the serials are over.
     pub fn record(&mut self) -> Option<(usize, IdentifierRequest)> {
-        let item_position = self.amount_free.checked_sub(1)?;
-        let slot = *self.available.get(item_position)?;
+        let left = self.amount_free.checked_sub(1)?;
+        if self.is_exhausted {
+            return None;
+        }
+        let slot = *self.available.get(self.first_free)?;
         let item_index = usize::try_from(slot).ok()?;
         let generation = *self.generations.get(item_index)?;
         let serial = compose(slot, generation, self.buffer_capacity)?;
         *self.occupied_items.get_mut(item_index)? = true;
-        self.amount_free = item_position;
+        self.first_free = self.place_in_ring(1);
+        self.amount_free = left;
         Some((item_index, IdentifierRequest(serial)))
+    }
+
+    // The place this far from the first free one.
+    fn place_in_ring(&self, distance: usize) -> usize {
+        let place = self.first_free.saturating_add(distance);
+        place.checked_rem(self.available.len()).unwrap_or_default()
+    }
+
+    /// Tells whether another request would repeat the serial of an old one, whose answer may still come. The
+    /// connection has to be opened again.
+    #[must_use]
+    pub const fn is_exhausted(&self) -> bool {
+        self.is_exhausted
     }
 
     /// The request ended: the slot is free again with another generation, so its old serial no
     /// longer matches any request.
     pub fn return_output(&mut self, item_index: usize) {
-        let rounds = self.rounds;
+        let last = self.rounds.saturating_sub(1);
         if let Some(generation) = self.generations.get_mut(item_index) {
-            *generation = generation
-                .saturating_add(1)
-                .checked_rem(rounds)
-                .unwrap_or(0);
+            self.is_exhausted |= *generation >= last;
+            *generation = generation.saturating_add(1);
         }
         self.release_input(item_index);
     }
 
     /// The slot was taken but the request never left: it is free again with the same generation.
     pub fn release_input(&mut self, item_index: usize) {
+        let place = self.place_in_ring(self.amount_free);
         let occupied = self.occupied_items.get_mut(item_index);
-        let destination = self.available.get_mut(self.amount_free);
+        let destination = self.available.get_mut(place);
         if let (Some(occupied), Some(destination), Ok(item_index)) =
             (occupied, destination, u32::try_from(item_index))
             && *occupied
@@ -262,6 +283,15 @@ impl<C> TableRequests<C> {
         }
         self.release_resource(item_index)
             .map(|(_, loading)| loading)
+    }
+
+    /// Changes when a request in flight ends.
+    #[cfg(test)]
+    pub fn set_expiry(&mut self, serial: u32, expiry: Instant) {
+        let mut slots = self.slots.iter_mut();
+        if let Some(slot) = slots.find(|slot| slot.serial == serial) {
+            slot.expiry = Some(expiry);
+        }
     }
 
     /// Tells whether the time of a request in flight has passed.
@@ -643,6 +673,34 @@ mod test_suite {
             emitter.return_output(item_index);
             preceding.push(id);
         }
+    }
+
+    // The slots take turns, and after the last serial of one of them nothing else is given: the answer to an
+    // old request would be taken for the one of a new request.
+    #[test]
+    fn a_serial_is_never_given_twice() {
+        let mut emitter = EmitterSerials::new(4096).unwrap();
+        let slots: Vec<_> = (0..4097)
+            .map(|_| {
+                let (slot, _) = emitter.record().unwrap();
+                emitter.return_output(slot);
+                slot
+            })
+            .collect();
+        assert_eq!(
+            (slots[0], slots[1], slots[4095], slots[4096]),
+            (0, 1, 4095, 0)
+        );
+        let (slot, last) = {
+            let (slot, _) = emitter.record().unwrap();
+            emitter.release_input(slot);
+            emitter.generations.fill(emitter.rounds - 1);
+            emitter.record().unwrap()
+        };
+        assert!(!emitter.is_exhausted() && last.serial() > u32::MAX - 8192);
+        emitter.return_output(slot);
+        assert!(emitter.is_exhausted() && emitter.record().is_none());
+        assert_eq!(emitter.index_in_flight(last), None);
     }
 
     #[test]

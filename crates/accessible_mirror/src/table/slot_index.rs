@@ -2,6 +2,8 @@
 
 use std::cell::Cell;
 
+use domain::ObjectId;
+
 use super::TableApplication;
 use super::{TextContent, UNKNOWN, option_flags};
 use crate::Extents;
@@ -22,9 +24,9 @@ pub(crate) struct Slot {
     pub(crate) late: LateChanges,
     pub(crate) usage_text: Cell<bool>,
     /// When its children last changed their order.
-    pub(crate) children_changed: u32,
+    pub(crate) children_changed: u64,
     /// When its index among its siblings was learned.
-    pub(crate) index_known: u32,
+    pub(crate) index_known: u64,
     pub(crate) path: TextContent,
     pub(crate) object_name: TextContent,
     pub(crate) details: TextContent,
@@ -32,6 +34,10 @@ pub(crate) struct Slot {
     pub(crate) relations: TextContent,
     pub(crate) extents: Extents,
     pub(crate) extents_revision: u32,
+    /// The window that the box is measured from, if it was known.
+    pub(crate) extents_window: Option<ObjectId>,
+    /// When its children last changed their order without saying how.
+    pub(crate) order_lost: u64,
 }
 
 impl Slot {
@@ -62,6 +68,8 @@ impl Slot {
                 height: 0,
             },
             extents_revision: 0,
+            extents_window: None,
+            order_lost: 0,
         }
     }
 

@@ -36,6 +36,25 @@ pub struct UpdateRecovery {
     pub error: Option<ErrorRecovery>,
 }
 
+/// What a probe sees of the stream.
+struct Seen {
+    provided: u64,
+    status: StateOutput,
+    cause: Option<FailureOutput>,
+}
+
+impl Seen {
+    // The count goes first: a stream that has given something is already past its connection, and
+    // the other way round it could start between both looks.
+    fn of<P: ProcessAudio>(stream: &StreamOutput<P>) -> Self {
+        Self {
+            provided: stream.provided(),
+            status: stream.current_status(),
+            cause: stream.cause_failure(),
+        }
+    }
+}
+
 /// Keeps the same consumer and its queue between attempts, never two callbacks with `P`.
 /// `action_to_the_lose` runs once per episode, after recovering `P` with a barrier. It must
 /// invalidate work/dsp according to the owner's contract and must not panic. This owner must not be
@@ -272,14 +291,8 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         if self.current_status == StateRecovery::Terminal {
             return self.newness(None);
         }
-        // an owner that comes back late may find that the last attempt went well
-        let has_sounded = self.audio_stream.as_ref().is_some_and(|stream| {
-            stream.provided() > 0 && stream.current_status() != StateOutput::Connecting
-        });
-        if let Err(error) = self.note_time(currently, has_sounded) {
-            return self.complete(error);
-        }
-        if let Some(outcome) = self.look_at_the_stream(currently) {
+        let seen = self.audio_stream.as_ref().map(Seen::of);
+        if let Some(outcome) = self.probe(currently, seen) {
             return outcome;
         }
         if let Err(error) = self.open_window(currently) {
@@ -312,14 +325,17 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         }
     }
 
-    // The count goes first: a stream that has given something is already past its connection, and
-    // the other way round it could start between both looks.
-    fn look_at_the_stream(&mut self, currently: Instant) -> Option<UpdateRecovery> {
-        let stream = self.audio_stream.as_ref()?;
-        let provided = stream.provided();
-        let current_status = stream.current_status();
-        let cause = stream.cause_failure();
-        self.handle_state(current_status, cause, provided, currently)
+    // Follow what was seen of the stream. An owner that comes back late may find that the last attempt went
+    // well, and then no deadline counts.
+    fn probe(&mut self, currently: Instant, seen: Option<Seen>) -> Option<UpdateRecovery> {
+        let has_sounded = seen
+            .as_ref()
+            .is_some_and(|seen| seen.provided > 0 && seen.status != StateOutput::Connecting);
+        if let Err(error) = self.note_time(currently, has_sounded) {
+            return Some(self.complete(error));
+        }
+        let seen = seen?;
+        self.handle_state(seen.status, seen.cause, seen.provided, currently)
     }
 
     fn try_action(&mut self, currently: Instant) -> UpdateRecovery {
@@ -840,13 +856,18 @@ mod test_suite {
             output.pane = Some(pane);
             output.current_status = StateRecovery::Connecting;
             let late = start + policy().timeout_total + Duration::from_secs(1);
-            let noted = output.note_time(late, has_sounded);
-            assert_eq!(noted.is_ok(), has_sounded);
-            if has_sounded {
-                let outcome = output.handle_state(StateOutput::Playing, None, 1, late);
-                let status = outcome.unwrap().current_status;
-                assert_eq!(status, StateRecovery::AvailableStatus);
-            }
+            let seen = Seen {
+                provided: u64::from(has_sounded),
+                status: StateOutput::Playing,
+                cause: None,
+            };
+            let status = output.probe(late, Some(seen)).unwrap().current_status;
+            let expected = if has_sounded {
+                StateRecovery::AvailableStatus
+            } else {
+                StateRecovery::Terminal
+            };
+            assert_eq!(status, expected);
             drop(output.close_and_recover().unwrap());
         }
     }
@@ -882,7 +903,6 @@ mod test_suite {
         for cause in [
             FailureOutput::StateNative,
             FailureOutput::QueueInvalidates(-22),
-            FailureOutput::Return(-5),
             FailureOutput::Protocol,
             FailureOutput::Panic,
             FailureOutput::Bridge,

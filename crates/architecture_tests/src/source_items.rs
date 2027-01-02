@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::cleaner::clean_up;
 use crate::lexicon::{Element, tokenize};
 use crate::model::NodeCrate;
+use crate::module_paths::external_modules;
 
 /// a source code file read from disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,23 +137,27 @@ fn traverse_targets(
 }
 
 /// Adds the modules that a file declares with a path of their own, wherever they are, and the ones that
-/// those declare. A path that names no file is of a text or of a comment: cargo compiles no other.
+/// those declare in turn. The folders of the crate are read whole, so there only the paths matter.
 fn follow_paths(routes: &mut Vec<PathBuf>) -> Result<(), ErrorSources> {
     let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let mut known: BTreeSet<PathBuf> = routes.iter().map(|route| real(route)).collect();
+    let in_folders = routes.len();
     let mut next = 0;
     while let Some(route) = routes.get(next).cloned() {
-        next += 1;
         let text = fs::read_to_string(&route).map_err(|cause| error_of(&route, &cause))?;
-        let Some(folder) = route.parent() else {
-            continue;
-        };
-        for declared in declared_paths(&text) {
-            let module = without_steps_back(&folder.join(declared));
-            if module.is_file() && known.insert(real(&module)) {
-                routes.push(module);
+        for module in external_modules(&text) {
+            if next < in_folders && module.path.is_none() {
+                continue;
+            }
+            // what has a path of its own, or is called `mod.rs`, has its modules beside it
+            for file in module.files_from(&route) {
+                let file = without_steps_back(&file);
+                if file.is_file() && known.insert(real(&file)) {
+                    routes.push(file);
+                }
             }
         }
+        next += 1;
     }
     Ok(())
 }
@@ -168,18 +173,6 @@ fn without_steps_back(path: &Path) -> PathBuf {
         }
     }
     plain
-}
-
-/// The texts of the attributes of the form `path = "..."`.
-fn declared_paths(text: &str) -> impl Iterator<Item = &str> {
-    text.match_indices("path").filter_map(|(place, word)| {
-        let value = text[place + word.len()..].trim_start().strip_prefix('=')?;
-        value
-            .trim_start()
-            .strip_prefix('"')?
-            .split_once('"')
-            .map(|(path, _)| path)
-    })
 }
 
 /// the files next to the manifest, and the folders that hold modules of theirs.

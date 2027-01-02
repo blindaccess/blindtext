@@ -2,10 +2,10 @@
 
 use std::fmt::Write as _;
 
+use crate::applications::AppQueries;
 use crate::applications::BatchFocus;
 use crate::applications::RequestLink;
 use crate::applications::RequestText;
-use crate::applications::Service;
 use accessible_mirror::Mirror;
 use domain::{ObjectAddress, ObjectId, ReferenceObject};
 
@@ -77,7 +77,7 @@ impl Embedded {
     // Starts with the parent's text, which carries one character per embedded child.
     pub(super) fn start(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         parent: &ObjectAddress,
         text: &Phrase,
     ) -> Progress {
@@ -109,7 +109,7 @@ impl Embedded {
     }
 
     // Copies the span up to the next child and requests it; with no more children, it ends.
-    fn next_child(&mut self, service: &mut Service, parent: &ObjectAddress) -> Progress {
+    fn next_child(&mut self, service: &mut AppQueries, parent: &ObjectAddress) -> Progress {
         let rest = self.parent.as_str().get(self.cursor..).unwrap_or_default();
         let Some(position) = rest.find(EMBEDDED) else {
             return self.finish(rest.len(), self.parent.trimmed());
@@ -129,7 +129,7 @@ impl Embedded {
     // Ask which object is in the place of a character.
     fn ask_link(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         parent: &ObjectAddress,
         index: IndexLink,
     ) -> Progress {
@@ -172,7 +172,7 @@ impl Embedded {
     }
 
     // Advances the request for the child or its text without waiting.
-    pub(super) fn advance(&mut self, service: &mut Service, parent: &ObjectAddress) -> Progress {
+    pub(super) fn advance(&mut self, service: &mut AppQueries, parent: &ObjectAddress) -> Progress {
         match self.stage {
             Stage::AskLink(index) => self.ask_link(service, parent, index),
             Stage::AskMetadata => self.ask_metadata(service, parent),
@@ -184,7 +184,7 @@ impl Embedded {
     }
 
     // Add the text of the child, and go on with the next one.
-    fn advance_text(&mut self, service: &mut Service, parent: &ObjectAddress) -> Progress {
+    fn advance_text(&mut self, service: &mut AppQueries, parent: &ObjectAddress) -> Progress {
         if !self.child_allowed(service.mirror(), parent) {
             service.cancel_text(&mut self.text);
             return Progress::Failed;
@@ -210,7 +210,7 @@ impl Embedded {
     }
 
     // Resolve missing anchor metadata before requesting any text.
-    fn advance_link(&mut self, service: &mut Service, parent: &ObjectAddress) -> Progress {
+    fn advance_link(&mut self, service: &mut AppQueries, parent: &ObjectAddress) -> Progress {
         match service.advance_link(&mut self.link, &mut Phrase::new()) {
             Ok(Reply::Pending) => Progress::Pending,
             Ok(Reply::Ready(())) => self.ask_metadata(service, parent),
@@ -219,7 +219,7 @@ impl Embedded {
     }
 
     // Ask for the card of the anchor, or go on if it is known.
-    fn ask_metadata(&mut self, service: &mut Service, parent: &ObjectAddress) -> Progress {
+    fn ask_metadata(&mut self, service: &mut AppQueries, parent: &ObjectAddress) -> Progress {
         let child = Self::anchor(&self.link, parent);
         if known(service.mirror(), child) {
             return self.request_child(service, parent);
@@ -239,7 +239,7 @@ impl Embedded {
     }
 
     // Wait for the anchor role without blocking the reader.
-    fn advance_metadata(&mut self, service: &mut Service, parent: &ObjectAddress) -> Progress {
+    fn advance_metadata(&mut self, service: &mut AppQueries, parent: &ObjectAddress) -> Progress {
         let Some(batch) = self.metadata.as_mut() else {
             return Progress::Failed;
         };
@@ -271,7 +271,7 @@ impl Embedded {
     }
 
     // Start a text request only for a validated anchor.
-    fn request_child(&mut self, service: &mut Service, parent: &ObjectAddress) -> Progress {
+    fn request_child(&mut self, service: &mut AppQueries, parent: &ObjectAddress) -> Progress {
         if !self.child_allowed(service.mirror(), parent) {
             return Progress::Failed;
         }
@@ -293,7 +293,7 @@ impl Embedded {
     }
 
     // Abandons the requests of the previous document.
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         if let Some(batch) = self.metadata.as_mut() {
             service.cancel_batch_focus(batch);
         }

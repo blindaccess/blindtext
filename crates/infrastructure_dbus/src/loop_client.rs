@@ -161,7 +161,7 @@ impl ClientLoop {
     /// # Errors
     /// `RequestsInFlight` if all requests are in flight, `CommandsFull` if the order ring is full,
     /// `CallLarge` if the call does not fit in the request's buffer, `ClosedState` if the loop has
-    /// ended, or the error of `author`. In all cases the request is not recorded, and none of
+    /// ended or ends now because there are no more serials, or the error of `author`. In all cases the request is not recorded, and none of
     /// them blocks or allocates memory.
     pub fn send_request(
         &mut self,
@@ -170,6 +170,11 @@ impl ClientLoop {
         author: impl FnOnce(&mut [u8], u32) -> Result<usize, ErrorCable>,
     ) -> Result<IdentifierRequest, ErrorLoop> {
         let expiry = expiry_of(deadline)?;
+        if self.emitter.is_exhausted() {
+            // its end is the notice that makes the owner open another connection
+            self.shut()?;
+            return Err(ErrorLoop::ClosedState);
+        }
         let (item_index, identifier) = self.take_slot().ok_or(ErrorLoop::RequestsInFlight)?;
         let Some(mut buffer_data) = self
             .slots

@@ -105,6 +105,10 @@ class EndingTests(DesktopTests):
         text = PYTHON.format(python=sys.executable, sleep=SLEEP, ends=ends, **(usual | bodies))
         self.program("python3", text)
 
+    # The wait for the greeting is long enough for the reader to be ready for its end.
+    def let_the_reader_start(self) -> None:
+        self.program("sleep", f'[ "$1" != 8.000 ] || exec {SLEEP} 0.5\nexec {SLEEP} 0.01')
+
     # Whoever ignores the end is forced, and the measurement says so and fails.
     def test_nobody_holds_the_measurement_of_the_ancestors(self) -> None:
         self.copy("measure-ancestors.sh", "lib/session_processes.sh")
@@ -239,6 +243,7 @@ exec {timeout} -v -k 5 2 "$@\"""",
     # Each start waits for its own recorder, whatever the one before or an earlier run has left.
     def test_each_start_waits_for_its_recorder(self) -> None:
         self.copy("measure-reader-startup.sh", "lib/session_processes.sh")
+        self.let_the_reader_start()
         clock = f"{sys.executable} -c 'import time; print(time.monotonic_ns())'"
         # no start would pass with the record of another day
         (self.folder / "run-0.hilos").write_text("reader\n")
@@ -262,6 +267,7 @@ exec {timeout} -v -k 5 2 "$@\"""",
     # What sounded before the start is of somebody else, and what goes on over it hides the reader.
     def test_the_first_sound_comes_after_the_start(self) -> None:
         self.copy("measure-reader-startup.sh", "lib/session_processes.sh")
+        self.let_the_reader_start()
         self.write(self.binary, ENDS.format(0))
         segments = self.folder / "segments.py"
         for spans, status, said in (

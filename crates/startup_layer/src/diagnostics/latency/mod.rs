@@ -13,6 +13,7 @@ mod line_fields;
 mod reading;
 mod report;
 
+use concurrency::Mark;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write as _};
 use std::path::Path;
@@ -242,33 +243,85 @@ fn summarize_section(
     section_body: Section,
     line_count: &mut Vec<String>,
 ) -> Result<Option<SummaryStages>, ErrorLatency> {
-    let mut marks = Vec::new();
-    let mut names = BTreeMap::new();
-    for mark in &reading.marks {
-        if section_of(mark.stage) != section_body {
-            continue;
-        }
-        marks.push(*mark);
-        if let Some(object_name) = reading.names.get(&mark.stage) {
-            names.insert(mark.stage, object_name.clone());
-        }
+    let marks = reading.marks.iter().copied();
+    let marks: Vec<Mark> = marks
+        .filter(|mark| section_of(mark.stage) == section_body)
+        .collect();
+    let mut whole: Option<SummaryStages> = None;
+    for marks in paths_of(section_body, marks) {
+        let summary = summarize_path(reading, value_format, (section_body, &marks), line_count)?;
+        whole = Some(match whole {
+            None => summary,
+            Some(before) => SummaryStages {
+                complete_items: before.complete_items + summary.complete_items,
+                unfinished_items: before.unfinished_items + summary.unfinished_items,
+                ..before
+            },
+        });
     }
-    if marks.is_empty() {
-        return Ok(None);
-    }
-    let mut stages: BTreeSet<u8> = names.keys().copied().collect();
+    Ok(whole)
+}
+
+/// the marks of each path of a section. a cursor that moves with a key and one that moves without it do
+/// not begin in the same place, so they are told apart.
+fn paths_of(section_body: Section, marks: Vec<Mark>) -> Vec<Vec<Mark>> {
+    let with_key: BTreeSet<u32> = marks
+        .iter()
+        .filter(|mark| section_body == Section::TextContent && mark.stage == FIRST_STAGE_TEXT)
+        .map(|mark| mark.cause)
+        .collect();
+    let (keys, others): (Vec<_>, Vec<_>) = marks
+        .into_iter()
+        .partition(|mark| with_key.contains(&mark.cause));
+    let paths = [keys, others];
+    paths.into_iter().filter(|path| !path.is_empty()).collect()
+}
+
+/// the stages that a path has to go through. one alone took no time from anywhere, so another one is
+/// missed: the beginning, or what comes after it.
+fn stages_of(section_body: Section, marks: &[Mark]) -> Vec<u8> {
+    let mut stages: BTreeSet<u8> = marks.iter().map(|mark| mark.stage).collect();
     stages.extend(ends_of(section_body));
-    if section_body == Section::TextContent && stages.len() == 1 {
-        // a sound alone took no time from anywhere, so the beginning is missed
-        stages.insert(FIRST_STAGE_TEXT);
+    if stages.len() == 1 {
+        let first = match section_body {
+            Section::TextContent => FIRST_STAGE_TEXT,
+            Section::Speech => FIRST_STAGE_SPEECH,
+            Section::Continuation => FIRST_STAGE_CONTINUATION,
+            Section::Echo => FIRST_STAGE_ECHO,
+            Section::Cutoff => FIRST_STAGE_CUTOFF,
+            Section::Focus => 1,
+        };
+        stages.insert(if stages.contains(&first) {
+            first + 1
+        } else {
+            first
+        });
     }
-    let stages: Vec<u8> = stages.into_iter().collect();
+    stages.into_iter().collect()
+}
+
+/// summarizes one path of a section and adds its lines.
+fn summarize_path(
+    reading: &reading::Reading,
+    value_format: Format,
+    (section_body, marks): (Section, &[Mark]),
+    line_count: &mut Vec<String>,
+) -> Result<SummaryStages, ErrorLatency> {
+    let stages = stages_of(section_body, marks);
+    let with_name = stages.iter().filter_map(|stage| {
+        let name = reading.names.get(stage)?;
+        marks
+            .iter()
+            .any(|mark| mark.stage == *stage)
+            .then(|| (*stage, name.clone()))
+    });
+    let names: BTreeMap<u8, String> = with_name.collect();
     let mut schema = SchemaStages::new(&stages)?;
     if section_body == Section::Echo {
         // the immediate echo does not wait for the insertion
         schema = schema.with_optional(FIRST_STAGE_ECHO + 1);
     }
-    let summary = summarize(&marks, &schema, reading.losses);
+    let summary = summarize(marks, &schema, reading.losses);
     let (extras, types) = extras_and_types(reading, section_body);
     line_count.extend(report::line_count(
         &summary,
@@ -277,7 +330,7 @@ fn summarize_section(
         &extras,
         types,
     ));
-    Ok(Some(summary))
+    Ok(summary)
 }
 
 /// the requested file, or standard input if none was requested or `-` was requested.

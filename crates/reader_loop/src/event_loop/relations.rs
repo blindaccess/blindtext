@@ -1,5 +1,6 @@
 //! Sources of second-part text, with a fixed request per source.
 
+mod patience;
 mod plan;
 mod row_name;
 mod source_state;
@@ -8,7 +9,7 @@ mod typo;
 
 use std::time::{Duration, Instant};
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
 use accessible_mirror::attributes::Relation;
 use domain::{
     AccessibleObject, GroupPosition, ObjectAddress, ObjectId, ReferenceObject, SourcesSpoken,
@@ -20,6 +21,7 @@ use messages::speak_focus::MAXIMUM_BYTES_NAME;
 use super::inverse_label::LabelInverse;
 use super::logical_level::LevelLogical;
 use application_layer::known_objects::web_metadata::window_without_word;
+use patience::Patience;
 use plan::RelationPlan;
 use row_name::RowName;
 use row_name::is_unnamed_row;
@@ -43,6 +45,8 @@ pub(super) struct RelationsSpoken {
     inverse_label: LabelInverse,
     row_name: RowName,
     typo: Typo,
+    /// How long the label is waited for: without it only the role is heard.
+    label_time: Patience,
 }
 
 fn destination(relation: Relation<'_>) -> Option<ObjectAddress> {
@@ -65,6 +69,7 @@ impl RelationsSpoken {
             inverse_label: LabelInverse::new(),
             row_name: RowName::new(),
             typo: Typo::new(),
+            label_time: Patience::start(Instant::now()),
         }
     }
 
@@ -83,7 +88,7 @@ impl RelationsSpoken {
     // Collects destinations from the mirror and starts the queries still needed.
     pub(super) fn launch(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         bus: &str,
         path: &str,
         only_error: bool,
@@ -115,13 +120,14 @@ impl RelationsSpoken {
         if let Some(window) = window {
             self.typo.launch(service, &window);
         }
+        self.label_time = Patience::start(Instant::now());
         self.deadline = (!self.finished_operations()).then(|| Instant::now() + TIMEOUT_RELATIONS);
     }
 
     // Ask for the text of each source of the focus.
     fn launch_plan(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         reference: ReferenceObject<'_>,
         plan: &RelationPlan,
     ) {
@@ -141,7 +147,7 @@ impl RelationsSpoken {
         self.tier.launch(service, reference, plan.parent.as_ref());
     }
 
-    pub(super) fn move_ahead(&mut self, service: &mut Service) -> bool {
+    pub(super) fn move_ahead(&mut self, service: &mut AppQueries) -> bool {
         self.object_name.move_ahead(service);
         self.details.move_ahead(service);
         self.error.move_ahead(service);
@@ -150,26 +156,36 @@ impl RelationsSpoken {
         // an answer that has already come counts, however late the reader looks at it
         self.tier.move_ahead(service);
         if let Some(accessible_label) = self.inverse_label.move_ahead(service, self.origin_state) {
+            self.label_time.renew(Instant::now());
             self.object_name.launch(service, Some(&accessible_label));
             self.object_name.move_ahead(service);
         }
-        if self
-            .deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            // only the text of a row tells it from the ones beside it, so it has more time
-            self.cancel_sources(service);
-            let until = self.row_name.deadline();
-            self.deadline = until.filter(|until| Instant::now() < *until);
-            if self.deadline.is_none() {
-                self.row_name.cancel(service);
-            }
+        let now = Instant::now();
+        if self.deadline.is_some_and(|deadline| now >= deadline) {
+            self.leave_late_answers(service, now);
         }
         if self.finished_operations() {
             self.deadline = None;
             return true;
         }
         false
+    }
+
+    // Stop waiting for what took too long. Only a name tells a control from the ones beside it, so it
+    // has more time than the rest.
+    fn leave_late_answers(&mut self, service: &mut AppQueries, now: Instant) {
+        self.cancel_details(service);
+        let is_label_asked = self.object_name.pending || self.inverse_label.pending();
+        let label = is_label_asked.then(|| self.label_time.deadline());
+        if label.is_some_and(|until| now >= until) {
+            self.cancel_label(service);
+        }
+        let row = self.row_name.deadline();
+        if row.is_some_and(|until| now >= until) {
+            self.row_name.cancel(service);
+        }
+        let remaining = [label, row].into_iter().flatten();
+        self.deadline = remaining.filter(|until| now < *until).min();
     }
 
     pub(super) const fn deadline(&self) -> Option<Instant> {
@@ -186,18 +202,23 @@ impl RelationsSpoken {
             || self.typo.pending())
     }
 
-    pub(super) fn cancel(&mut self, service: &mut Service) {
-        self.cancel_sources(service);
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
+        self.cancel_details(service);
+        self.cancel_label(service);
         self.row_name.cancel(service);
     }
 
-    // Stop asking everything but the text of a row.
-    fn cancel_sources(&mut self, service: &mut Service) {
+    // Stop asking for the label.
+    fn cancel_label(&mut self, service: &mut AppQueries) {
         self.object_name.cancel(service);
+        self.inverse_label.cancel(service);
+    }
+
+    // Stop asking everything but the name.
+    fn cancel_details(&mut self, service: &mut AppQueries) {
         self.details.cancel(service);
         self.error.cancel(service);
         self.tier.cancel(service);
-        self.inverse_label.cancel(service);
         self.typo.cancel(service);
     }
 
@@ -208,16 +229,20 @@ impl RelationsSpoken {
     }
 
     // Leave what came from objects that may be private by now, right before it is said.
-    pub(super) fn leave_private(&mut self, service: &Service, language: SessionLanguage) {
-        self.object_name.leave_private(service);
+    pub(super) fn leave_private(&mut self, service: &AppQueries, language: SessionLanguage) {
+        self.object_name.leave_private(service, language);
         self.row_name.leave_private(service, language);
-        self.details.leave_private(service);
-        self.error.leave_private(service);
+        self.details.leave_private(service, language);
+        self.error.leave_private(service, language);
         self.typo.leave_private(service);
     }
 
     // The same, and tell whether something had to be left.
-    pub(super) fn loses_private(&mut self, service: &Service, language: SessionLanguage) -> bool {
+    pub(super) fn loses_private(
+        &mut self,
+        service: &AppQueries,
+        language: SessionLanguage,
+    ) -> bool {
         let before = self.text_lengths();
         self.leave_private(service, language);
         self.text_lengths() != before
@@ -293,7 +318,11 @@ impl RelationsSpoken {
 }
 
 // Tell whether an object is told by the content of its row, which has to be asked.
-pub(super) fn tells_its_row(service: &Service, bus: &str, object: &AccessibleObject<'_>) -> bool {
+pub(super) fn tells_its_row(
+    service: &AppQueries,
+    bus: &str,
+    object: &AccessibleObject<'_>,
+) -> bool {
     let view = || service.mirror().accessible_object(object.id);
     is_unnamed_row(object) || view().is_some_and(|view| row_cell(service, bus, &view).is_some())
 }

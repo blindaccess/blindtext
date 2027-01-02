@@ -34,14 +34,15 @@ mod linux {
 
     // How many callbacks came in each second, in memory that is reserved before the first one.
     struct Seconds {
-        begun: Instant,
+        /// In the monotonic clock of the system, which the control reads too.
+        begun_ns: u64,
         counts: Box<[AtomicU64]>,
     }
 
     impl Default for Seconds {
         fn default() -> Self {
             Self {
-                begun: Instant::now(),
+                begun_ns: monotonic_ns(),
                 counts: (0..256).map(|_| AtomicU64::new(0)).collect(),
             }
         }
@@ -49,10 +50,17 @@ mod linux {
 
     impl Seconds {
         fn note(&self) {
-            let second = usize::try_from(self.begun.elapsed().as_secs());
+            let elapsed = Duration::from_nanos(monotonic_ns().saturating_sub(self.begun_ns));
+            let second = usize::try_from(elapsed.as_secs());
             if let Some(count) = second.ok().and_then(|second| self.counts.get(second)) {
                 count.fetch_add(1, Ordering::Relaxed);
             }
+        }
+
+        // The times since the beginning of two moments of the clock, which cannot be from before it.
+        fn since_begun(&self, moments: [u64; 2]) -> Option<[Duration; 2]> {
+            let [from, to] = moments.map(|moment| moment.checked_sub(self.begun_ns));
+            Some([from?, to?].map(Duration::from_nanos))
         }
 
         // Tell whether the output kept its state in every whole second between two times.
@@ -274,12 +282,11 @@ mod linux {
             ))?;
             let mut response = String::new();
             std::io::stdin().read_line(&mut response)?;
-            let told = seconds.begun.elapsed();
+            // however late the confirmation is read, the interval is the one that was measured
             let interval = read_interval(&response, cycle);
+            let interval = interval.and_then(|moments| seconds.since_begun(moments));
             require(interval.is_some(), "audio.confirmacion_consumo_invalida")?;
-            let [from, to] = interval
-                .unwrap_or_default()
-                .map(|ago| told.saturating_sub(ago));
+            let [from, to] = interval.unwrap_or_default();
             check_running(&self.stream)?;
             let at_end = self.stream.processed_items();
             // an output that stopped during the interval does not advance after it either
@@ -376,11 +383,16 @@ mod linux {
         })
     }
 
-    // How long ago the measured interval began and ended, which the control tells with its confirmation.
-    fn read_interval(response: &str, cycle: u8) -> Option<[Duration; 2]> {
+    // The nanoseconds of the monotonic clock.
+    fn monotonic_ns() -> u64 {
+        u64::try_from(ffi_linux::monotonic_micros() * 1_000).unwrap_or_default()
+    }
+
+    // When the measured interval began and ended, which the control tells with its confirmation.
+    fn read_interval(response: &str, cycle: u8) -> Option<[u64; 2]> {
         let times = response.strip_prefix(&format!("consumo-finalizado-{cycle} "))?;
         let (from, to) = times.strip_suffix('\n')?.split_once(' ')?;
-        let [from, to] = [from, to].map(|time| time.parse().ok().map(Duration::from_nanos));
+        let [from, to] = [from, to].map(|time| time.parse().ok());
         Some([from?, to?])
     }
 
@@ -436,10 +448,7 @@ mod linux {
         #[test]
         fn the_control_tells_when_the_interval_was() {
             let times = read_interval("consumo-finalizado-2 20000000000 5\n", 2);
-            assert_eq!(
-                times,
-                Some([Duration::from_secs(20), Duration::from_nanos(5)])
-            );
+            assert_eq!(times, Some([20_000_000_000, 5]));
             for other in [
                 "consumo-finalizado-2\n",
                 "consumo-finalizado-1 1 0\n",
@@ -447,6 +456,23 @@ mod linux {
             ] {
                 assert_eq!(read_interval(other, 2), None);
             }
+        }
+
+        // Only the third second was idle, and it is in the interval whenever the confirmation is read.
+        #[test]
+        fn a_late_confirmation_does_not_move_the_interval() {
+            let seconds = Seconds {
+                begun_ns: 7_000_000_000,
+                ..Seconds::default()
+            };
+            for second in (0..30).filter(|second| *second != 3) {
+                seconds.counts[second].store(40, Ordering::Relaxed);
+            }
+            let moments = read_interval("consumo-finalizado-1 9500000000 29500000000\n", 1);
+            let [from, to] = seconds.since_begun(moments.unwrap()).unwrap();
+            assert_eq!([from, to], [2_500, 22_500].map(Duration::from_millis));
+            assert!(!seconds.kept(true, from, to));
+            assert_eq!(seconds.since_begun([6_999_999_999, 8_000_000_000]), None);
         }
 
         #[test]

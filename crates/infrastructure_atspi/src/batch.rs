@@ -5,7 +5,7 @@
 
 use accessible_mirror::{EditorObject, PlanQuery, interfaces::Interfaces};
 use application_layer::queries::{IndexLink, Toolkit};
-use infrastructure_dbus::{Amount, ErrorCable, List, MessageText};
+use infrastructure_dbus::{Amount, ErrorCable, List, MessageText, Reader};
 use thiserror::Error;
 
 use crate::generated::constants::{
@@ -226,6 +226,20 @@ fn expected_value<'a>(
         return Err(ErrorBatch::TypeUnexpected);
     }
     first_value(correspondence)
+}
+
+/// Reads the answer of `Properties.Get`, which is one variant and nothing else. Any other answer says
+/// nothing of the property.
+pub(crate) fn read_whole_property<'a, T>(
+    message: &MessageText<'a>,
+    read: impl FnOnce(&mut Reader<'a>) -> Result<Option<T>, ErrorCable>,
+) -> Result<Option<T>, ErrorCable> {
+    if message.masthead().data_fields.signature_body().bytes() != b"v" {
+        return Ok(None);
+    }
+    let mut body = message.message_body();
+    let value = read(&mut body)?;
+    Ok(value.filter(|_| body.remaining() == 0))
 }
 
 pub(crate) fn reference(value: Amount<'_>) -> Option<(&str, &str)> {

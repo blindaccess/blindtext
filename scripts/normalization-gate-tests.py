@@ -253,8 +253,20 @@ class TestsGateNormalization(unittest.TestCase):
             1001,
             lambda ns: ns + 250_000,
         )
+        # each process has a first call of its own, which is told beside it
+        for number, file_path in enumerate(routes, start=1):
+
+            def mark(rows: list[list[str]], first: str = str(300_000 + number)) -> None:
+                for row_entry in rows:
+                    if row_entry[0] == "primera_proceso":
+                        row_entry[7] = first
+
+            routes[number - 1] = self.copy_contents(file_path, mark, f"first-{number}.csv")
         source_code, report = self.execute(routes)
         self.assertEqual(source_code, 0, report)
+        for number, file_path in enumerate(routes, start=1):
+            expected = f"Process {number}, {file_path.name}: first call {300_000 + number} ns."
+            self.assertIn(expected, report)
         self.assertIn("Empty control, not subtracted: p50 250026 ns", report)
 
     def test_rejects_row_missing_repeated_column_extra_and_volume_insufficient(self) -> None:

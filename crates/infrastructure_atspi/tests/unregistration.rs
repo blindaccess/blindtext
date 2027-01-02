@@ -97,7 +97,13 @@ mod linux {
                     _ => answer(&mut stream, call.serial, Some(""), |_| {}),
                 }
                 if call.destination == "org.a11y.atspi.Registry" {
-                    asked.push([call.interface, call.member, call.signature, call.text]);
+                    asked.push([
+                        call.path,
+                        call.interface,
+                        call.member,
+                        call.signature,
+                        call.text,
+                    ]);
                 }
             }
             asked
@@ -107,8 +113,9 @@ mod linux {
         let summary = unregister_events(&mut session, TIMEOUT_SHORT);
         session.shut().unwrap();
         let expected = session_events().iter().map(|event| {
-            let method = ["org.a11y.atspi.Registry", "DeregisterEvent", "ss"];
-            [method[0], method[1], method[2], event].map(str::to_owned)
+            let registry = "/org/a11y/atspi/registry";
+            let interface = "org.a11y.atspi.Registry";
+            [registry, interface, "DeregisterEvent", "ss", event].map(str::to_owned)
         });
         assert_eq!(registry.join().unwrap(), expected.collect::<Vec<_>>());
         assert_eq!(

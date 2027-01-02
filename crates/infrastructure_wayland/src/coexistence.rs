@@ -143,6 +143,10 @@ impl SessionBus for Watcher {
         self.reader_replaced.load(Ordering::Acquire)
     }
 
+    fn accept_replacement(&mut self) {
+        self.allow_replacement();
+    }
+
     // Asks again for the subscription to the copies that the bus refused.
     fn keep_watching(&mut self) {
         match self.copy_rule {
@@ -297,12 +301,12 @@ fn name_remote(completed_record: &infrastructure_dbus::RequestFinished<'_>) -> S
     )
 }
 
-// Connect and authenticate with one bus before its loop takes over.
+// Connect and authenticate with one bus, before the limit, before its loop takes over.
 pub(crate) fn connect_bus<'a>(
     addresses: &str,
     storage: &'a mut [u8],
+    upper_bound: Instant,
 ) -> Result<(ConnectionUnix, InputConnection<'a>), ErrorWatcher> {
-    let upper_bound = Instant::now() + TIMEOUT;
     let uid = std::fs::metadata("/proc/self")
         .map_err(ErrorWatcher::Uid)?
         .uid();
@@ -323,7 +327,8 @@ pub fn watch(reader: &Thread) -> Result<Watcher, ErrorWatcher> {
     let addresses =
         std::env::var("DBUS_SESSION_BUS_ADDRESS").map_err(|_| ErrorWatcher::WithoutBus)?;
     let mut storage = vec![0_u8; BYTES_AUTHENTICATION];
-    let (connection, input_entry) = connect_bus(&addresses, &mut storage)?;
+    let (connection, input_entry) =
+        connect_bus(&addresses, &mut storage, Instant::now() + TIMEOUT)?;
     // Keep the replacement signal independent of the event ring capacity.
     let reader_replaced = Arc::new(AtomicBool::new(false));
     let other = Arc::new(OtherReader::default());

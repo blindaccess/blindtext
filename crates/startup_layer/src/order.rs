@@ -1,6 +1,7 @@
 //! command line of `blindtext`: syntax only, no logic.
 
 use clap::{Args, Parser, Subcommand};
+use messages::language::SessionLanguage;
 
 use domain::{EchoMode, PauseFinal, PauseMaximum, Preferences, ReaderVoice, VoicePath};
 
@@ -289,16 +290,31 @@ fn voice_rule(key: domain::VoiceKey) -> String {
     rule_of(domain::PreferenceKey::Speech(key))
 }
 
+/// The echo modes with the names of the English help. The ones of the preferences file work too.
+const ECHO_MODES: [(&str, EchoMode); 5] = [
+    ("immediate", EchoMode::Immediate),
+    ("confirmed", EchoMode::ConfirmedItem),
+    ("word", EchoMode::Word),
+    ("sentence", EchoMode::Sentence),
+    ("none", EchoMode::No),
+];
+
 fn parse_echo(argument: &str) -> Result<EchoMode, String> {
-    let mode = match argument {
-        "immediate" => Some(EchoMode::Immediate),
-        "confirmed" => Some(EchoMode::ConfirmedItem),
-        "word" => Some(EchoMode::Word),
-        "sentence" => Some(EchoMode::Sentence),
-        "none" => Some(EchoMode::No),
-        value => infrastructure_config::echo_per_name(value),
-    };
-    mode.ok_or_else(|| rule_of(domain::PreferenceKey::Echo))
+    let named = ECHO_MODES.iter().find(|(name, _)| *name == argument);
+    named
+        .map(|(_, mode)| *mode)
+        .or_else(|| infrastructure_config::echo_per_name(argument))
+        .ok_or_else(|| echo_rule(session_language()))
+}
+
+// What `--echo` accepts, with the same names as the help of that language.
+fn echo_rule(language: SessionLanguage) -> String {
+    let key = domain::PreferenceKey::Echo;
+    match language {
+        SessionLanguage::Spanish => crate::config::texts::rule(language, key),
+        SessionLanguage::English => messages::configuration::SettingMessages(language)
+            .names_rule("echo", &ECHO_MODES.map(|(name, _)| name)),
+    }
 }
 
 /// Reads `--capitals` with the names of the preferences file.
@@ -330,6 +346,29 @@ fn parse_path(argument: &str) -> Result<VoicePath, String> {
 
 #[cfg(test)]
 mod test_suite {
+    // The error names the same values that the help does, and each one of them works.
+    #[test]
+    fn the_error_of_the_echo_names_what_it_accepts() {
+        for (language, names) in [
+            (
+                SessionLanguage::English,
+                ["immediate", "confirmed", "word", "sentence", "none"],
+            ),
+            (
+                SessionLanguage::Spanish,
+                ["inmediato", "confirmado", "palabra", "oracion", "no"],
+            ),
+        ] {
+            let rule = echo_rule(language);
+            for name in names {
+                let mut words = rule.split(|letter: char| !letter.is_alphabetic());
+                assert!(words.any(|word| word == name), "{rule}");
+                assert!(parse_echo(name).is_ok(), "{name}");
+            }
+        }
+        assert!(parse_echo("words").is_err());
+    }
+
     use domain::{PAUSE_MAXIMUM_PER_OMISSION_MS, PreferenceValue, ReaderKey};
 
     use super::*;

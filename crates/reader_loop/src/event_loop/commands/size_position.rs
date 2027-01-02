@@ -1,7 +1,7 @@
 //! Reads the size and position of the focus in its window.
 
+use crate::applications::AppQueries;
 use crate::applications::RequestExtents;
-use crate::applications::Service;
 use application_layer::queries::{ExtentsQueries, Reply};
 use domain::{ObjectAddress, ReferenceObject};
 use messages::window_title::write_size_position;
@@ -26,7 +26,7 @@ impl ExtentsRequest {
     }
 
     // Leave the question without an answer.
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         if self.cause.take().is_some() {
             service.cancel_extents(&mut self.request);
         }

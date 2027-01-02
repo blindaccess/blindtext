@@ -179,6 +179,26 @@ close_new_orca() {
   done
 }
 
+# Return the accessibility of the applications to how it was. A note that cannot be read stays, to try again.
+restore_application_access() { # NOTE
+  [ -e "$1" ] || return 0
+  access_before=$(sed -n 1p "$1") || return 1
+  if [ "$access_before" = false ]; then
+    gsettings set org.gnome.desktop.interface toolkit-accessibility false 2>/dev/null || return 1
+  fi
+  rm -f -- "$1"
+}
+
+# Return the settings of VS Code to how they were.
+restore_editor_access() { # FOLDER_OF_THE_PACKAGE
+  [ -d "$HOME/.config/blindtext/vscode-before" ] || return 0
+  if ! command -v python3 >/dev/null 2>&1; then
+    say "Falta python3 para devolver los ajustes de VS Code."
+    return 1
+  fi
+  python3 -I "$1/vscode-accessibility.py" restore
+}
+
 recover_orca() {
   restore_autostart_orca || say "No pude restaurar la entrada de Orca."
   change_reader_gnome true || say "No pude encender el lector de pantalla de GNOME."

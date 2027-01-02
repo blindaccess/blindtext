@@ -1,6 +1,8 @@
 //! onnx, piper, kokoro, espeak, ssip and spiel.
 
 #![forbid(unsafe_code)]
+// a reader whose errors nobody can write goes on talking
+#![deny(clippy::print_stderr)]
 
 #[cfg(target_os = "linux")]
 mod engine_mixed;

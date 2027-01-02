@@ -6,7 +6,8 @@ Usage: compare-with-previous.py PREVIOUS CURRENT [--rounds N] [--events N] [--fi
 Each round moves the focus in a false application with both readers, one after the other, so a slow
 moment of the machine does not fall on one of them.
 
-Exit codes: 0 as fast, 1 slower or a run failed, 2 something is missing.
+Exit codes: 0 as fast, 1 a run failed, 2 something is missing, 3 slower. Only the last one may be
+repeated, because a reader that failed once is not one that was slow.
 """
 
 import argparse
@@ -63,14 +64,17 @@ def stage_times(text: str, first: int, last: int) -> list[int]:
     ]
 
 
+class RunError(Exception):
+    """A reader left too few answers to say anything about it."""
+
+
 def losses(old: str, new: str, events: int) -> list[str]:
-    """What the new reader does slower, in lines. A series without answers is a loss too."""
+    """What the new reader does slower, in lines."""
     found = []
     for (name, first, last), limits in LIMITS.items():
         before, now = stage_times(old, first, last), stage_times(new, first, last)
         if min(len(before), len(now)) < events * ENOUGH:
-            found.append(f"{name}: {len(before)} and {len(now)} answers of {events}")
-            continue
+            raise RunError(f"{name}: {len(before)} and {len(now)} answers of {events}")
         for limit in limits:
             was, is_now = rank(before, limit.fraction), rank(now, limit.fraction)
             times = f"{was / 1000:.1f} us before, {is_now / 1000:.1f} us now"
@@ -132,10 +136,15 @@ def main() -> int:
                 output = Path(folder) / f"{turn}-{order.index(reader)}.txt"
                 text = run(reader.resolve(), output, options.events, options.first_seed + turn)
                 marks[reader] += renumbered(text, turn)
-    found = losses(marks[options.previous], marks[options.current], options.rounds * options.events)
+    events = options.rounds * options.events
+    try:
+        found = losses(marks[options.previous], marks[options.current], events)
+    except RunError as error:
+        print(f"failed: {error}", file=sys.stderr)
+        return 1
     for line in found:
         print(f"slower: {line}", file=sys.stderr)
-    return 1 if found else 0
+    return 3 if found else 0
 
 
 if __name__ == "__main__":

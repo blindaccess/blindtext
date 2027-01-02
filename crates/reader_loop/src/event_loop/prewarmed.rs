@@ -12,11 +12,12 @@
 //! same batch if it is free after handling the focus and the activation.
 
 use crate::applications::BatchFocus;
+use accessible_mirror::navigation_target::desktop_window;
 use application_layer::{
     prepared_windows::{FocusCount, PreparedWindows, WindowEvent},
     queries::{CardQueries, EventBatch, ResultBatch, StateBatchFocus},
 };
-use domain::{Happening, ObjectAddress, WindowChange};
+use domain::{Happening, ObjectAddress, ReferenceObject, WindowChange};
 
 use super::ReaderLoop;
 
@@ -31,6 +32,8 @@ pub(super) struct Prewarm {
     pub(super) windows: PreparedWindows,
     /// the focus in progress, to compare with and without prewarm.
     count: FocusCount,
+    /// the object of that focus.
+    counted: Option<ObjectAddress>,
 }
 
 // Tell whether the mirror has everything that was asked. The walk may end at the window although some data
@@ -126,7 +129,21 @@ impl ReaderLoop {
     pub(super) fn open_count_focus(&mut self) {
         self.counters.focuses = self.counters.focuses.saturating_add(1);
         self.close_count_focus();
-        self.prewarm.count.open(self.prewarm.windows.foreground());
+        let focus = ReferenceObject {
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
+        };
+        let window = self.window_around(focus);
+        self.prewarm.counted = ObjectAddress::from_reference(focus);
+        self.prewarm.count.open(window.as_ref());
+    }
+
+    // The window of the desktop that has an object, if it is known.
+    fn window_around(&self, object: ReferenceObject<'_>) -> Option<ObjectAddress> {
+        let mirror = self.desk.live.service_ref().mirror();
+        let window = desktop_window(mirror, mirror.id_of(object.sender, object.path)?)?;
+        let (sender, path) = mirror.reference(window)?;
+        ObjectAddress::from_reference(ReferenceObject { sender, path })
     }
 
     /// the focus in progress said its second part.
@@ -136,6 +153,11 @@ impl ReaderLoop {
 
     /// closes the count of the previous focus: complete in the first part if there was no second.
     pub(super) fn close_count_focus(&mut self) {
+        if self.prewarm.count.is_unsettled() {
+            let counted = self.prewarm.counted.take();
+            let window = counted.and_then(|focus| self.window_around(focus.as_reference()));
+            self.prewarm.count.settle(window.as_ref());
+        }
         let Some(focus) = self.prewarm.count.close() else {
             return;
         };

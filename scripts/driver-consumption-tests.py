@@ -235,7 +235,9 @@ class TestsConsumption(unittest.TestCase):
         self.execute_measurement()
         self.assertEqual(current_status["grafos"], [0, 22_000_000_000])
         self.assertEqual(self.clock.waits, [2, 20])
-        self.assertEqual(self.child.stdin.getvalue(), b"consumo-finalizado-1 20000000000 0\n")
+        self.assertEqual(
+            self.child.stdin.getvalue(), b"consumo-finalizado-1 2000000000 22000000000\n"
+        )
         self.assertEqual(self.ns["consumptions_verified"], {1})
         data = json.loads((self.root / "consumo-1.json").read_text())
         self.assertEqual(data["clk_tck"], 100)

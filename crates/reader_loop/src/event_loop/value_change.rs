@@ -7,7 +7,6 @@ use std::time::Instant;
 use crate::applications::RequestValueCurrent;
 use application_layer::{
     marks::Stage,
-    pending_phrase::PendingPart,
     queries::{EventBatch, QueryRefusal, Reply, ValueQueries},
 };
 use domain::{ObjectId, ObjectProperty, ReferenceObject, Role};
@@ -76,6 +75,10 @@ impl ReaderLoop {
             || !self.is_focus_public()
         {
             return;
+        }
+        if self.retry.parts.drop_value() {
+            // nobody heard the value of before
+            self.announcement.value.declared_value = None;
         }
         self.ask_value(ValuePending {
             accessible_object,
@@ -190,7 +193,7 @@ impl ReaderLoop {
             self.open_announcement(pending.delivered_value, filtered, Some(pending.hour))?;
         self.desk.marker.stamp(Stage::FocusResolved, cause);
         self.say_first_part(cause)?;
-        self.retry.mark(PendingPart::Content);
+        self.retry.parts.mark_value();
         self.announcement.value.declared_value = Some((pending.accessible_object, value));
         Ok(())
     }

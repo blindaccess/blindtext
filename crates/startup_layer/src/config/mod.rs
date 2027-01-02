@@ -36,7 +36,8 @@ pub fn read_for_reader(language: SessionLanguage) -> PreferencesRead {
     };
     let read_items = read_file(&file_path);
     for notice in read_items.alerts() {
-        eprintln!("{}", texts::warning(language, notice));
+        // what cannot be written does not stop the reader
+        let _ = writeln!(std::io::stderr(), "{}", texts::warning(language, notice));
     }
     read_items
 }

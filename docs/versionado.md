@@ -39,4 +39,4 @@
 ## con dos agentes
 
 - codex y claude no suben la versión a mano.
-- cada integración a `main` es una versión: la pone `scripts/integrar.sh`, bajo un cerrojo.
+- cada integración a `main` es una versión: la pone `scripts/integrate.sh`, bajo un cerrojo.

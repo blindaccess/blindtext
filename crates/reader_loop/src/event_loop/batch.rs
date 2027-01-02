@@ -223,7 +223,7 @@ impl ReaderLoop {
     // The first part still waits for room in the voice, so the second one goes behind it.
     fn wait_behind_first(&mut self, is_same_focus: bool, pending: &PendingBatch) {
         if is_same_focus && self.assemble_continuation(pending).is_some() {
-            self.retry.add_continuation(self.desk.phrase.as_str());
+            self.retry.parts.add_continuation(self.desk.phrase.as_str());
         } else {
             self.counters.seconds_discarded += 1;
         }
@@ -304,17 +304,7 @@ impl ReaderLoop {
         }
         match self.voice.keep_going(self.desk.phrase.as_str()) {
             Ok(()) => self.note_continuation(pending, there_is_relation),
-            Err(SpeechRefusal::NoRoom) => {
-                // the second part is not lost: it stays pending and is retried.
-                self.counters.rejections_queue += 1;
-                let phrase = self.desk.phrase.as_str();
-                self.retry.reject(
-                    phrase,
-                    pending.cause,
-                    (true, pending.declared_value.annotated),
-                );
-                self.retry.mark(PendingPart::Related);
-            }
+            Err(SpeechRefusal::NoRoom) => self.keep_continuation(pending),
             Err(SpeechRefusal::Unsayable) => {
                 self.counters.declined_items += 1;
             }
@@ -323,15 +313,32 @@ impl ReaderLoop {
         Ok(())
     }
 
-    // Note what the voice took. Without a first part, this is what the user hears of the focus.
-    fn note_continuation(&mut self, pending: &PendingBatch, there_is_relation: bool) {
+    // The second part that had no room is not lost: it stays pending and is retried.
+    fn keep_continuation(&mut self, pending: &PendingBatch) {
+        self.counters.rejections_queue += 1;
+        let annotated = pending.declared_value.annotated;
+        let phrase = self.desk.phrase.as_str();
+        self.retry.reject(phrase, pending.cause, (true, annotated));
+        self.retry.parts.mark(PendingPart::Related);
+        if !pending.only_error && !annotated {
+            self.retry.mark_focus();
+        }
+    }
+
+    // The voice took the second part of a focus, at once or after waiting for its room.
+    pub(super) fn note_second_taken(&mut self, cause: u32) {
         self.counters.seconds_said += 1;
         self.mark_second_said();
         self.awaited
-            .await_continuation(pending.cause, self.voice.last_order());
+            .await_continuation(cause, self.voice.last_order());
         self.desk
             .marker
-            .mark_number(StageContinuation::Enqueued.number(), pending.cause);
+            .mark_number(StageContinuation::Enqueued.number(), cause);
+    }
+
+    // Note what the voice took. Without a first part, this is what the user hears of the focus.
+    fn note_continuation(&mut self, pending: &PendingBatch, there_is_relation: bool) {
+        self.note_second_taken(pending.cause);
         let is_first = !pending.declared_value.annotated;
         if there_is_relation || is_first {
             self.journal.note(pending.cause, self.desk.phrase.as_str());

@@ -12,7 +12,7 @@ mod web_navigation;
 mod web_positions;
 
 use crate::applications::RequestWindowReview;
-use crate::applications::{Batch, Service};
+use crate::applications::{AppQueries, Batch};
 use accessible_mirror::navigation_target::web_document;
 use domain::{
     ObjectId, ReaderCommand, ReferenceObject, ReviewCursor, ReviewRows, ReviewSearch, ReviewUnit,
@@ -72,7 +72,7 @@ pub(super) struct ReviewFlat {
 
 impl ReviewFlat {
     // Retry through the ordinary discovery path when nearby text is unavailable.
-    fn retry_full_review(&mut self, service: &Service, status: StateReview) -> bool {
+    fn retry_full_review(&mut self, service: &AppQueries, status: StateReview) -> bool {
         if status != StateReview::FailedAttempt || !self.request.nearby_only() {
             return false;
         }

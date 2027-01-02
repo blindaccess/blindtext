@@ -25,6 +25,10 @@ pub enum ErrorReader {
     ElementOutsideOfPlace(String),
     /// Some tags were left unclosed.
     WithoutClose(String),
+    /// The document has no element, as one that was cut at its beginning.
+    WithoutRoot,
+    /// Text that is in no element.
+    TextOutside,
 }
 
 impl fmt::Display for ErrorReader {
@@ -59,6 +63,8 @@ impl fmt::Display for ErrorReader {
                 write!(f, "el elemento {object_name} esta fuera de lugar")
             }
             Self::WithoutClose(object_name) => write!(f, "la etiqueta {object_name} no se cierra"),
+            Self::WithoutRoot => write!(f, "el xml no tiene ningun elemento"),
+            Self::TextOutside => write!(f, "el xml tiene texto fuera de su elemento"),
         }
     }
 }

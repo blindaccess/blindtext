@@ -28,7 +28,8 @@ impl LoopDbus {
         else {
             return Ok(false);
         };
-        if let Some((serial, _)) = response {
+        let serial = response.map(|(serial, _)| serial);
+        if let Some(serial) = serial.or_else(|| input_entry.take_unanswered()) {
             self.end_without_answer(serial);
         }
         Ok(true)

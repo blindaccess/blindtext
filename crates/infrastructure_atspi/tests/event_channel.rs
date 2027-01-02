@@ -223,10 +223,13 @@ fn wait_returns_when_another_thread_sends_an_event() {
     let (mut emitter, mut receiver) = create_channel_events(2).unwrap();
     let bytes = signal_event(OrderBytes::Small, &EventValue::default());
     let (go, going) = std::sync::mpsc::channel();
+    let (tell_end, end) = std::sync::mpsc::channel();
     let threadlet = std::thread::spawn(move || {
         going.recv().unwrap();
         std::thread::sleep(Duration::from_millis(50));
         emitter.publish_value(&MessageText::decode_message(&bytes).unwrap());
+        // the end of the emitter wakes the receiver too, so it stays until the event has come
+        let _ = end.recv_timeout(Duration::from_secs(20));
     });
     // Nothing was there, so only the emitter ends the wait. An old permission ends one at once.
     assert!(receiver.receive().is_none());
@@ -242,6 +245,7 @@ fn wait_returns_when_another_thread_sends_an_event() {
         assert!(Instant::now() < upper_bound, "el evento no llegó");
     }
     assert!(startup_state.elapsed() < Duration::from_secs(4));
+    tell_end.send(()).unwrap();
     threadlet.join().unwrap();
 }
 

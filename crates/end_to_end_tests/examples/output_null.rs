@@ -103,6 +103,8 @@ mod linux {
         thread_control: ThreadId,
         cycle: u8,
         measurement: MeasurementCallback,
+        /// What the phase has played in the callbacks before, because its samples may not fit in one.
+        played: usize,
     }
 
     impl ReceiverMeasured {
@@ -127,9 +129,11 @@ mod linux {
         /// Does the step of the callback, if it is its turn, and gives the turn to the next one.
         fn process_cutoff(&mut self, protocol: &ProtocolCutoff, block: &mut [f32]) {
             let (is_right, next) = match protocol.phase() {
-                Phase::Partial => (self.play(block, HEARD, OLD, false), Phase::Cut),
+                Phase::Partial => self.play(block, (HEARD, OLD), (Phase::Partial, Phase::Cut)),
                 Phase::Discard if !block.is_empty() => (self.discard(block), Phase::Refill),
-                Phase::Delivery => (self.play(block, DELIVERED, NEW, true), Phase::Empty),
+                Phase::Delivery => {
+                    self.play(block, (DELIVERED, NEW), (Phase::Delivery, Phase::Empty))
+                }
                 // Confirms a callback after consuming the new generation.
                 Phase::Empty | Phase::Done => (self.is_empty(block), Phase::Done),
                 Phase::Cut | Phase::Refill | Phase::Discard => return block.fill(0.0),
@@ -140,20 +144,30 @@ mod linux {
             protocol.enter(next);
         }
 
-        /// Plays exactly so many samples, all with the same value: a power of two is copied
-        /// without rounding.
-        fn play(&mut self, block: &mut [f32], amount: usize, value: f32, is_cut: bool) -> bool {
+        /// Plays what the block takes of exactly so many samples, all with the same value: a power of
+        /// two is copied without rounding. Gives the next phase once all of them were played.
+        fn play(
+            &mut self,
+            block: &mut [f32],
+            (amount, value): (usize, f32),
+            (phase, next): (Phase, Phase),
+        ) -> (bool, Phase) {
             block.fill(0.0);
-            let Some(part) = block.get_mut(..amount) else {
-                return false;
-            };
-            let summary = if is_cut {
+            let fits = block.len().min(amount - self.played);
+            let part = &mut block[..fits];
+            let summary = if phase == Phase::Delivery {
                 self.measured(part)
             } else {
                 self.processor.execute_processing(part)
             };
-            let is_exact = part.iter().all(|one| one.to_bits() == value.to_bits());
-            is_exact && (summary.copied_items, summary.dropped_items) == (amount, 0)
+            let is_exact = part.iter().all(|one| one.to_bits() == value.to_bits())
+                && (summary.copied_items, summary.dropped_items) == (fits, 0);
+            self.played += fits;
+            if self.played < amount {
+                return (is_exact, phase);
+            }
+            self.played = 0;
+            (is_exact, next)
         }
 
         fn discard(&mut self, block: &mut [f32]) -> bool {
@@ -237,6 +251,7 @@ mod linux {
             thread_control: thread::current().id(),
             measurement: MeasurementCallback::default(),
             cycle,
+            played: 0,
         };
         let gate = link_gate(cycle)?;
         let config = ConfigurationOutput::new(48_000, 128 * u32::from(cycle), 4096)?;
@@ -335,9 +350,10 @@ mod linux {
         Ok(())
     }
 
-    // The first cycle reserves on purpose in both blocks of the cut, and the second one in none.
+    // The first cycle reserves on purpose in the blocks of the cut, and the second one in none.
     fn check_measured_cut(counters: &Counters, cycle: u8, no_zero: u64) {
-        assert_eq!(counters.measured_blocks.load(Ordering::Acquire), 2);
+        // the discard, and the delivery in as many blocks as it needs
+        assert!(counters.measured_blocks.load(Ordering::Acquire) >= 2);
         let of_cut = counters.reservations_of_cut.load(Ordering::Acquire);
         assert_eq!(of_cut > 0, cycle == 1, "{of_cut}");
         assert_eq!(no_zero, (HEARD + DELIVERED) as u64);
@@ -363,6 +379,7 @@ mod linux {
                 thread_control: thread::current().id(),
                 measurement: MeasurementCallback::default(),
                 cycle: 2,
+                played: 0,
             };
             // half of the block has nothing to say
             let mut output = [f32::NAN; 128];
@@ -388,6 +405,7 @@ mod linux {
                     thread_control: thread::current().id(),
                     measurement: MeasurementCallback::default(),
                     cycle,
+                    played: 0,
                 };
                 let mut output = [0.0; 256];
                 let mut process = || ProcessAudio::execute_processing(&mut receiver, &mut output);
@@ -405,6 +423,54 @@ mod linux {
                 assert_eq!(counters.measured_blocks.load(Ordering::Acquire), 2);
                 let of_cut = counters.reservations_of_cut.load(Ordering::Acquire);
                 assert_eq!(of_cut, if cycle == 1 { 2 } else { 0 });
+            }
+        }
+
+        // The server may ask for blocks that do not take a whole phase, and an old sample is still seen.
+        #[test]
+        fn small_blocks_play_the_whole_cut() {
+            for (sizes, is_stale) in [
+                ([128, 128], false),
+                ([256, 256], false),
+                ([128, 256], false),
+                ([128, 128], true),
+            ] {
+                let (control, producer, processor) = create_stream_audio::<64>(32).unwrap();
+                let mut source = Source { control, producer };
+                source.fill(&[OLD; 64]).unwrap();
+                let counters = Arc::new(Counters::default());
+                let protocol = Arc::new(ProtocolCutoff::default());
+                let mut receiver = ReceiverMeasured {
+                    processor,
+                    counters: Arc::clone(&counters),
+                    protocol_cutoff: Some(Arc::clone(&protocol)),
+                    thread_control: thread::current().id(),
+                    measurement: MeasurementCallback::default(),
+                    cycle: 2,
+                    played: 0,
+                };
+                for size in sizes.into_iter().cycle().take(24) {
+                    ProcessAudio::execute_processing(&mut receiver, &mut vec![1.0; size]);
+                    match protocol.phase() {
+                        Phase::Cut => {
+                            cut_queued(&mut source).unwrap();
+                            protocol.enter(Phase::Discard);
+                        }
+                        Phase::Refill => {
+                            let mut samples = [NEW; DELIVERED];
+                            samples[150] = if is_stale { OLD } else { NEW };
+                            source.fill(&samples).unwrap();
+                            protocol.enter(Phase::Delivery);
+                        }
+                        _ => {}
+                    }
+                }
+                assert_eq!(
+                    protocol.error.load(Ordering::Acquire),
+                    is_stale,
+                    "{sizes:?}"
+                );
+                assert_eq!(protocol.phase(), Phase::Done);
             }
         }
 

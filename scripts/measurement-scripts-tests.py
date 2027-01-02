@@ -605,6 +605,24 @@ echo notes >"$2.notas"''',
                 )
                 self.assertEqual(bool(output), status == 1)
 
+    # What is kept as expected has no late selection, and one that was said twice is not kept.
+    def test_an_accepted_run_can_be_the_expected_one(self) -> None:
+        self.copy("compare-sayings.py")
+        row, late = "segunda, elemento de lista", "seleccionado"
+        said, expected = self.folder / "said", self.folder / "expected"
+        said.write_text(f"{row}\n{late}\ncasilla\n")
+        options = {"shell": sys.executable}
+        kept = self.run_script("compare-sayings.py", "--normalize", said, status=0, **options)
+        expected.write_text(kept)
+        for times in range(3):
+            said.write_text(f"{row}\n" + f"{late}\n" * times + "casilla\n")
+            status = int(times == 2)
+            self.run_script("compare-sayings.py", expected, said, status=status, **options)
+        self.run_script("compare-sayings.py", "--normalize", said, status=1, **options)
+        # one that was copied by hand with its selection is refused too
+        said.write_text(f"{row}\n{late}\ncasilla\n")
+        self.run_script("compare-sayings.py", said, said, status=1, **options)
+
     # Two runs with the same files take turns, and each one compares what its own reader said.
     def test_two_runs_do_not_share_their_files(self) -> None:
         self.copy("end-to-end-tests.sh", "compare-sayings.py")

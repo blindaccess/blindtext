@@ -37,14 +37,14 @@ pub(super) struct FirstPart<'a> {
 impl ReaderLoop {
     // Leave what may be a secret by now: the value or the selection of the focus, and its label.
     fn leave_private_retry(&mut self) {
-        if self.retry.has(PendingPart::Content) && !self.is_focus_public() {
-            self.retry.drop_part(PendingPart::Content);
+        if self.retry.parts.has(PendingPart::Content) && !self.is_focus_public() {
+            self.retry.parts.drop_part(PendingPart::Content);
         }
         let (service, language) = (self.desk.live.service_ref(), self.desk.language);
-        if self.retry.has(PendingPart::Related)
+        if self.retry.parts.has(PendingPart::Related)
             && self.announcement.relations.loses_private(service, language)
         {
-            self.retry.drop_part(PendingPart::Related);
+            self.retry.parts.drop_part(PendingPart::Related);
         }
     }
 
@@ -57,7 +57,7 @@ impl ReaderLoop {
         if waiting.is_some_and(|phrase| overview.is_over(phrase.cause())) {
             self.retry.take();
         }
-        let Some(pending) = self.retry.pending() else {
+        let Some(pending) = self.retry.pending().filter(|_| self.retry.is_ready()) else {
             return Ok(());
         };
         self.voice.assign_cause(pending.cause());
@@ -71,7 +71,11 @@ impl ReaderLoop {
                 self.retry.take();
                 self.counters.retries_ok += 1;
                 if pending.second_item() {
-                    self.counters.seconds_said += 1;
+                    self.note_second_taken(pending.cause());
+                }
+                // only now the user hears of this control, and may come back to the one before
+                if self.retry.names_focus() {
+                    self.remember_deferred_focus();
                 }
                 if !pending.annotated() {
                     self.desk
@@ -170,7 +174,7 @@ fn write_name_and_role(
 
 // Skip transient controls and internal shell objects.
 fn focus_to_announce<'a>(
-    service: &'a crate::applications::Service,
+    service: &'a crate::applications::AppQueries,
     bus: &str,
     path: &str,
 ) -> Option<domain::AccessibleObject<'a>> {

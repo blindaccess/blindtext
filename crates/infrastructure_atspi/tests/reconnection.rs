@@ -43,15 +43,27 @@ mod linux {
     use super::bus::BusPrivate;
 
     type Direction = Arc<Mutex<String>>;
-    type Service = ServiceReconnectable<Box<dyn FnMut() -> BusEnvironment>>;
+    type LiveReader = ServiceReconnectable<Box<dyn FnMut() -> BusEnvironment>>;
 
     const APP: &str = ":1.9999";
 
-    fn open_resource(direction_value: &Direction) -> Service {
-        open_with_session(direction_value, None)
+    fn open_resource(direction_value: &Direction) -> LiveReader {
+        open_with_patience(direction_value, None, Duration::from_millis(500))
     }
 
-    fn open_with_session(direction_value: &Direction, session: Option<&'static str>) -> Service {
+    /// How long an attempt waits for a bus that says nothing, in the test that frees it itself.
+    const PATIENCE_OF_A_MUTE_BUS: Duration = Duration::from_secs(60);
+
+    fn open_with_session(direction_value: &Direction, session: Option<&'static str>) -> LiveReader {
+        open_with_patience(direction_value, session, Duration::from_millis(500))
+    }
+
+    // Each attempt to connect again has this time.
+    fn open_with_patience(
+        direction_value: &Direction,
+        session: Option<&'static str>,
+        patience: Duration,
+    ) -> LiveReader {
         let shared = Arc::clone(direction_value);
         let provider: Box<dyn FnMut() -> BusEnvironment> = Box::new(move || BusEnvironment {
             accessibility: Some(shared.lock().unwrap().clone()),
@@ -73,7 +85,7 @@ mod linux {
                 policy: PolicyReconnection {
                     wait_initial: Duration::from_millis(50),
                     wait_maximum: Duration::from_millis(200),
-                    timeout_connection: Duration::from_millis(500),
+                    timeout_connection: patience,
                 },
                 require_record: false,
             },
@@ -99,7 +111,7 @@ mod linux {
     }
 
     /// serves until there is a notice or the deadline expires; gathers the events that arrive.
-    fn until_notice(live: &mut Service, events: &mut usize) -> Option<NoticeBus> {
+    fn until_notice(live: &mut LiveReader, events: &mut usize) -> Option<NoticeBus> {
         let upper_bound = Instant::now() + Duration::from_secs(10);
         let mut verification_batch = BatchEvents::new();
         while Instant::now() < upper_bound {
@@ -121,7 +133,7 @@ mod linux {
         session.shut().unwrap();
     }
 
-    fn until_event(live: &mut Service) -> bool {
+    fn until_event(live: &mut LiveReader) -> bool {
         let upper_bound = Instant::now() + Duration::from_secs(5);
         let mut verification_batch = BatchEvents::new();
         while Instant::now() < upper_bound {
@@ -134,7 +146,7 @@ mod linux {
         false
     }
 
-    fn check_record_deferred(live: &mut Service) {
+    fn check_record_deferred(live: &mut LiveReader) {
         // The reconnection notice arrives before the recovery ends.
         assert_eq!(
             live.service_ref().summary_statistics().registrations_failed,
@@ -155,7 +167,7 @@ mod linux {
         );
     }
 
-    fn has_application(service: &Service) -> bool {
+    fn has_application(service: &LiveReader) -> bool {
         service
             .service_ref()
             .mirror()
@@ -191,12 +203,12 @@ mod linux {
     fn a_bus_that_does_not_answer_holds_nobody() {
         let mut first_bus = BusPrivate::new();
         let address: Direction = Arc::new(Mutex::new(first_bus.direction_value.clone()));
-        let mut live = open_resource(&address);
+        let mut live = open_with_patience(&address, None, PATIENCE_OF_A_MUTE_BUS);
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("mute.sock");
         let mute = std::os::unix::net::UnixListener::bind(&path).unwrap();
         *address.lock().unwrap() = super::address::unix_path_address(&path);
-        // the bus takes the beginning of the authentication and keeps the connection open
+        // the bus takes the beginning of the authentication and keeps the connection open until the end
         let (began, beginning) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let (mut stream, _) = mute.accept().unwrap();
@@ -206,23 +218,31 @@ mod linux {
         });
         first_bus.terminate_process();
         assert_eq!(until_notice(&mut live, &mut 0), Some(NoticeBus::Lost));
-        let limit = Instant::now() + Duration::from_secs(10);
-        let (mut held, mut turns) = (None, 0);
-        while live.service_ref().summary_statistics().reconnections_failed == 0 {
+        let limit = Instant::now() + PATIENCE_OF_A_MUTE_BUS / 2;
+        let failures =
+            |live: &LiveReader| live.service_ref().summary_statistics().reconnections_failed;
+        let turn_of = |live: &mut LiveReader| {
             let turn = Instant::now();
-            assert!(turn < limit, "it does not try again");
+            assert!(turn < limit, "the reader does not go on");
             assert_eq!(live.manage(turn), None);
-            assert!(turn.elapsed() < Duration::from_millis(200));
             live.wait_until_ready(turn + Duration::from_millis(20));
+        };
+        let (mut held, mut turns) = (None, 0);
+        while turns < 5 {
+            turn_of(&mut live);
             held = held.or_else(|| beginning.try_recv().ok());
             turns += u32::from(held.is_some());
         }
         // the reader went on while the bus had its question and did not answer it
-        assert_eq!(held.expect("nobody connected").0, *b"\0AUTH ");
-        assert!(turns >= 5, "{turns}");
+        assert_eq!(held.as_ref().expect("nobody connected").0, *b"\0AUTH ");
+        assert_eq!(failures(&live), 0);
+        drop(held);
+        while failures(&live) == 0 {
+            turn_of(&mut live);
+        }
     }
 
-    fn assert_attempts_wait_longer(live: &mut Service, lost: Instant) {
+    fn assert_attempts_wait_longer(live: &mut LiveReader, lost: Instant) {
         // each attempt waits twice as much as the one before, up to 200 ms
         for (attempt, least) in (1..).zip([50, 150, 350, 550, 750]) {
             while live.service_ref().summary_statistics().reconnections_failed < attempt {

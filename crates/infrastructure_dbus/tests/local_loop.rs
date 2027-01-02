@@ -15,9 +15,8 @@ mod linux {
     use std::error::Error;
     use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Arc, OnceLock, mpsc};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -174,18 +173,33 @@ mod linux {
         Err("the loop did not end in time".into())
     }
 
-    // Where the kernel tells what the thread of a loop does.
-    type Turns = mpsc::Receiver<std::path::PathBuf>;
+    /// The turns of a loop, and where the kernel tells what its thread does.
+    #[derive(Clone, Default)]
+    struct Turns {
+        stat: Arc<OnceLock<std::path::PathBuf>>,
+        count: Arc<AtomicU64>,
+    }
+
+    impl Turns {
+        // Note a turn of the thread that calls.
+        fn note(&self) {
+            self.stat.get_or_init(|| {
+                let thread = std::fs::read_link("/proc/thread-self").unwrap_or_default();
+                std::path::Path::new("/proc").join(thread).join("stat")
+            });
+            self.count.fetch_add(1, Ordering::AcqRel);
+        }
+    }
 
     // Start a loop that tells its thread in each turn, the last thing before it goes to sleep.
     fn fire_watched(
         connection: ConnectionUnix,
         input_entry: &InputConnection<'_>,
     ) -> Outcome<(ThreadLoop, ClientLoop, Turns)> {
-        let (told, turns) = mpsc::channel();
+        let turns = Turns::default();
+        let noted = turns.clone();
         let guard = move || {
-            let thread = std::fs::read_link("/proc/thread-self").unwrap_or_default();
-            let _ = told.send(std::path::Path::new("/proc").join(thread).join("stat"));
+            noted.note();
             (None, false)
         };
         let (threadlet, client) =
@@ -195,20 +209,44 @@ mod linux {
 
     // Wait until the loop sleeps with nothing left to do. Only then a stop needs its own notice.
     fn wait_asleep(turns: &Turns) -> Outcome<()> {
-        let mut stat = turns.recv_timeout(TIMEOUT)?;
-        let limit = Instant::now() + TIMEOUT;
-        loop {
-            let state = std::fs::read_to_string(&stat)?;
+        wait_asleep_until(turns, Instant::now() + TIMEOUT)
+    }
+
+    fn wait_asleep_until(turns: &Turns, limit: Instant) -> Outcome<()> {
+        while Instant::now() < limit {
+            let before = turns.count.load(Ordering::Acquire);
+            let state = match turns.stat.get() {
+                Some(stat) => std::fs::read_to_string(stat)?,
+                None => String::new(),
+            };
             let is_asleep = state
                 .rsplit_once(") ")
                 .is_some_and(|(_, rest)| rest.starts_with('S'));
-            match turns.try_recv() {
-                Ok(next) => stat = next,
-                Err(_) if is_asleep => return Ok(()),
-                Err(_) if Instant::now() >= limit => return Err("the loop never slept".into()),
-                Err(_) => thread::yield_now(),
+            if is_asleep && turns.count.load(Ordering::Acquire) == before {
+                return Ok(());
             }
+            thread::yield_now();
         }
+        Err("the loop never slept".into())
+    }
+
+    // A loop that goes round without sleeping is a failure in its time, however many turns it tells.
+    #[test]
+    fn a_loop_that_never_sleeps_is_told_in_time() {
+        let turns = Turns::default();
+        let (spun, is_over) = (turns.clone(), Arc::new(AtomicBool::new(false)));
+        let ends = Arc::clone(&is_over);
+        let spinning = thread::spawn(move || {
+            while !ends.load(Ordering::Acquire) {
+                spun.note();
+            }
+        });
+        let start = Instant::now();
+        let outcome = wait_asleep_until(&turns, start + Duration::from_millis(200));
+        let waited = start.elapsed();
+        is_over.store(true, Ordering::Release);
+        assert!(spinning.join().is_ok());
+        assert!(outcome.is_err() && waited < TIMEOUT, "{waited:?}");
     }
 
     /// Small configuration for the tests that do not need volume.
@@ -827,6 +865,14 @@ mod linux {
                 bytes_reception: 0,
                 ..SMALL
             },
+            ConfigurationLoop {
+                bytes_reception: 1,
+                ..SMALL
+            },
+            ConfigurationLoop {
+                bytes_reception: 15,
+                ..SMALL
+            },
         ];
         let mut connection = Some(connection);
         for configuration in unacceptable {
@@ -840,6 +886,12 @@ mod linux {
             ));
             connection = Some(couple()?.0);
         }
+        // the fixed header is enough to skip any message
+        let least = ConfigurationLoop {
+            bytes_reception: 16,
+            ..SMALL
+        };
+        assert!(LoopDbus::new(least, couple()?.0, &input_entry).is_ok());
         Ok(())
     }
 

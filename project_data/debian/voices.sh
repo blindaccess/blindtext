@@ -86,6 +86,8 @@ FILES
 install_voice_support() ( # FOLDER_OF_THE_PACKAGE
   [ -d "$1" ] || return 0
   mkdir -p -- "${voice_record%/*}" && adopt_folders || return 1
+  # also without any new folder, because a missing note means an installation from before
+  [ -e "$voice_folders" ] || : >"$voice_folders" || return 1
   for folder in "$voice_libraries" "$voice_data" "$voice_folder"; do
     make_voice_folder "$folder" || return 1
   done

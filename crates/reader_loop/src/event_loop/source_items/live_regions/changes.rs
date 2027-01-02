@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
+use crate::applications::AppQueries;
 use crate::applications::Batch;
-use crate::applications::Service;
 use application_layer::{
     live_regions::{Change, Silences, permissions::plain_object, sources::content_of},
     queries::{AttributeQueries, EventBatch},
@@ -20,7 +20,7 @@ pub(super) fn region_changes(batch: &Batch) -> impl Iterator<Item = Change<'_>> 
 // Forget the answers about the objects of these changes that may not be the last word.
 pub(super) fn doubt_plain_objects(
     silences: &mut Silences,
-    service: &mut Service,
+    service: &mut AppQueries,
     changes: &[Change<'_>],
 ) {
     let now = Instant::now();

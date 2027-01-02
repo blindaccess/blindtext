@@ -1,6 +1,7 @@
 //! The notices that nobody has asked about yet.
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use domain::{ObjectAddress, ReferenceObject};
 
@@ -8,6 +9,9 @@ use crate::queries::EVENTS_PER_BATCH;
 
 /// Notices that wait for a question. All the ones of a batch fit.
 const CAPACITY: usize = EVENTS_PER_BATCH;
+/// Times that the question of a notice may be refused, and the wait after each one.
+const MOST_REFUSALS: u8 = 4;
+const PAUSE_AFTER_REFUSAL: Duration = Duration::from_millis(50);
 
 /// The notices that wait to be asked. The ones that are surely notices go before the objects of the
 /// desktop that nobody knows yet, and take their place if there is no other.
@@ -16,6 +20,8 @@ pub struct WaitingNotices<K> {
     notices: VecDeque<WaitingNotice<K>>,
     /// How many notices have come, which gives each one its turn.
     seen: u64,
+    /// A question was refused, so the next one waits until then.
+    ask_at: Option<Instant>,
 }
 
 /// A notice, with the kind that its question needs.
@@ -27,6 +33,8 @@ pub struct WaitingNotice<K> {
     pub is_sure: bool,
     /// Its place among all the ones that came.
     pub turn: u64,
+    /// Times that its question could not be sent.
+    refusals: u8,
 }
 
 impl<K> Default for WaitingNotices<K> {
@@ -35,6 +43,7 @@ impl<K> Default for WaitingNotices<K> {
         Self {
             notices: VecDeque::with_capacity(CAPACITY),
             seen: 0,
+            ask_at: None,
         }
     }
 }
@@ -49,10 +58,40 @@ impl<K> WaitingNotices<K> {
     }
 
     /// Takes the first one whose application can be asked. A busy one does not hold the others.
-    pub fn take(&mut self, mut has_room: impl FnMut(&str) -> bool) -> Option<WaitingNotice<K>> {
+    pub fn take(
+        &mut self,
+        now: Instant,
+        mut has_room: impl FnMut(&str) -> bool,
+    ) -> Option<WaitingNotice<K>> {
+        if self.ask_at.is_some_and(|when| now < when) {
+            return None;
+        }
+        self.ask_at = None;
         let mut waiting = self.notices.iter();
         let place = waiting.position(|notice| has_room(notice.source.as_reference().sender))?;
         self.notices.remove(place)
+    }
+
+    /// Keeps again a notice whose question was refused, in its turn. Tells whether it will be asked again.
+    pub fn give_back(&mut self, mut notice: WaitingNotice<K>, now: Instant) -> bool {
+        notice.refusals += 1;
+        if notice.refusals >= MOST_REFUSALS {
+            return false;
+        }
+        let goes_after = |other: &WaitingNotice<K>| {
+            (!other.is_sure, other.turn) > (!notice.is_sure, notice.turn)
+        };
+        let place = self.notices.iter().position(goes_after);
+        let place = place.unwrap_or(self.notices.len());
+        self.notices.insert(place, notice);
+        self.ask_at = Some(now + PAUSE_AFTER_REFUSAL);
+        true
+    }
+
+    /// When a notice whose question was refused is asked again.
+    #[must_use]
+    pub fn deadline(&self) -> Option<Instant> {
+        self.ask_at.filter(|_| !self.notices.is_empty())
     }
 
     /// Leaves all of them, and goes on counting the turns.
@@ -68,6 +107,7 @@ impl<K> WaitingNotices<K> {
             kind,
             is_sure,
             turn: self.seen,
+            refusals: 0,
         };
         let is_full = self.notices.len() == CAPACITY;
         let sure = self
@@ -109,11 +149,38 @@ mod test_suite {
         let mut notices = WaitingNotices::default();
         assert!(notices.keep(object(":1.9", "/busy"), (), true));
         assert!(keep(&mut notices, "/free", true));
-        let taken = notices.take(|bus| bus != ":1.9").unwrap();
+        let taken = notices.take(Instant::now(), |bus| bus != ":1.9").unwrap();
         assert_eq!(taken.source.as_reference().path, "/free");
-        assert!(notices.take(|bus| bus != ":1.9").is_none());
+        assert!(notices.take(Instant::now(), |bus| bus != ":1.9").is_none());
         // it keeps the turn in which it came
-        assert_eq!((taken.turn, notices.take(|_| true).unwrap().turn), (2, 1));
+        assert_eq!(
+            (
+                taken.turn,
+                notices.take(Instant::now(), |_| true).unwrap().turn
+            ),
+            (2, 1)
+        );
+    }
+
+    // A question that is refused goes again in its turn, and not for ever.
+    #[test]
+    fn a_refused_notice_is_asked_again_in_its_turn() {
+        let mut now = Instant::now();
+        let mut notices = WaitingNotices::default();
+        for (path, is_sure) in [("/one", true), ("/two", true), ("/unknown", false)] {
+            assert!(keep(&mut notices, path, is_sure));
+        }
+        for times in 1..=MOST_REFUSALS {
+            let notice = notices.take(now, |_| true).unwrap();
+            assert_eq!(notice.source.as_reference().path, "/one");
+            assert_eq!(notices.give_back(notice, now), times < MOST_REFUSALS);
+            if let Some(when) = notices.deadline().filter(|when| *when > now) {
+                assert!(notices.take(now, |_| true).is_none());
+                now = when;
+            }
+        }
+        let next = notices.take(now, |_| true).unwrap();
+        assert_eq!(next.source.as_reference().path, "/two");
     }
 
     // Every event of a batch may be a notice, and none of them is lost.
@@ -150,6 +217,6 @@ mod test_suite {
         assert!(notices.notices.iter().all(|notice| notice.is_sure));
         assert!(notices.has(object(":1.1", "/first").as_reference()));
         notices.clear();
-        assert!(notices.take(|_| true).is_none());
+        assert!(notices.take(Instant::now(), |_| true).is_none());
     }
 }

@@ -22,7 +22,7 @@ pub enum LoopError {
     Applications(#[from] QueryRefusal),
     /// The signals of the process, or the service that runs it.
     #[error("loop.service: {0}")]
-    Service(#[from] io::Error),
+    AppQueries(#[from] io::Error),
     /// A phrase could not be written.
     #[error("loop.text: {0}")]
     Text(#[from] fmt::Error),

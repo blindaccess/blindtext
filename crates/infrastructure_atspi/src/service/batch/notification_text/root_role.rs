@@ -106,11 +106,7 @@ mod test_suite {
             path: "/notice",
         };
         if is_known {
-            let mut root = service.mirror.edit(source.sender, source.path).unwrap();
-            root.index_card("Notice", "", 0, Some((APPLICATION, "/desktop")));
-            root.interfaces(Interfaces::default());
-            root.role(Role::Notification.number());
-            root.states(StateSet::default());
+            know_notice(&mut service);
         }
         let (mut pending, mut text) = (RequestNotification::new(), TextFixed::<64>::new());
         let kind = AccessibleNotice::DesktopNotification;
@@ -125,6 +121,53 @@ mod test_suite {
             assert!(Instant::now() < limit, "the notice does not end");
         }
         (text.as_str().to_owned(), pending.is_cut())
+    }
+
+    // The first answer cannot be read, and the second one never comes. Only a notice that is one for sure is
+    // told when its time is over.
+    #[test]
+    fn a_role_that_is_late_does_not_silence_the_notice() {
+        for is_known in [true, false] {
+            let mut is_first = true;
+            let (_bus, mut service) = reader_with(move |call, stream| {
+                if std::mem::take(&mut is_first) {
+                    answer(stream, call.serial, Some("s"), |body| {
+                        body.write_string("notice").unwrap();
+                    });
+                }
+            });
+            if is_known {
+                know_notice(&mut service);
+            }
+            let (mut pending, mut text) = (RequestNotification::new(), TextFixed::<64>::new());
+            let source = ReferenceObject {
+                sender: APPLICATION,
+                path: "/notice",
+            };
+            let kind = AccessibleNotice::DesktopNotification;
+            service
+                .start_notification(&mut pending, source, kind)
+                .unwrap();
+            let limit = Instant::now() + TIMEOUT;
+            while pending.unread_roles == 0 {
+                assert!(Instant::now() < limit, "the first answer does not come");
+                let is_over = service.advance_notification(&mut pending, &mut text);
+                assert!(!is_over.unwrap());
+            }
+            pending.deadline = Instant::now();
+            let is_over = service.advance_notification(&mut pending, &mut text);
+            assert!(is_over.unwrap() && text.is_empty());
+            assert_eq!(pending.is_cut(), is_known);
+        }
+    }
+
+    // Leave the notice in the mirror, as one that is shown now.
+    fn know_notice(service: &mut ServiceMirror) {
+        let mut root = service.mirror.edit(APPLICATION, "/notice").unwrap();
+        root.index_card("Notice", "", 0, Some((APPLICATION, "/desktop")));
+        root.interfaces(Interfaces::default());
+        root.role(Role::Notification.number());
+        root.states(StateSet::default());
     }
 
     // An answer that is not a role is asked again. In the end only a notice that is one for sure is told.

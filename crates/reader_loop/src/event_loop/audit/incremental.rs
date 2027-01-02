@@ -2,8 +2,8 @@
 
 use std::ops::Range;
 
+use crate::applications::AppQueries;
 use crate::applications::RequestWindowReview;
-use crate::applications::Service;
 use accessible_mirror::Mirror;
 use application_layer::queries::{AskedReview, ReviewQueries, StateReview};
 use domain::{AccessibleEvent, NavigationDirection, ObjectId, ReviewCursor, ReviewRows, Role};
@@ -50,14 +50,14 @@ impl ReviewExpansion {
     }
 
     // Release pending provider requests when review is closed.
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         if let Self::Reading { mut request, .. } = std::mem::take(self) {
             service.cancel_window_review(&mut request);
         }
     }
 
     // Start again when the page has other objects, unless it never stops changing them.
-    fn restart_if_changed(&mut self, service: &mut Service, revision: u64) -> bool {
+    fn restart_if_changed(&mut self, service: &mut AppQueries, revision: u64) -> bool {
         let Self::Reading {
             revision: started,
             request,
@@ -79,7 +79,7 @@ impl ReviewExpansion {
     // Progress the expanded document while its tree revision is current.
     fn advance(
         &mut self,
-        service: &mut Service,
+        service: &mut AppQueries,
         document: ObjectId,
         nearby: &RequestWindowReview,
         children: Option<Range<u32>>,
@@ -173,7 +173,7 @@ impl ReviewFlat {
     }
 
     // Keep the published review until the new rows can restore its cursor.
-    fn publish_expansion(&mut self, service: &mut Service, request: RequestWindowReview) {
+    fn publish_expansion(&mut self, service: &mut AppQueries, request: RequestWindowReview) {
         let rows = ReviewRows::from_document_fragments(request.document_fragments());
         let wanted = self.unplaced.take();
         let target = wanted.and_then(|object| {

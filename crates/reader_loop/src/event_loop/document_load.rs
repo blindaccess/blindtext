@@ -9,7 +9,7 @@ use crate::applications::Batch;
 use crate::applications::RequestPageSummary;
 use accessible_mirror::{
     Mirror,
-    navigation_target::{find_document, web_document},
+    navigation_target::{LoadPlace, find_document, load_place, web_document},
 };
 use domain::{
     ClassAnnouncement, DocumentChange, Happening, ObjectId, PageSummary, ReferenceObject, Role,
@@ -68,7 +68,7 @@ impl ReaderLoop {
             focused_document.and_then(|document| mirror.reference(document)),
             |origin| {
                 let document = mirror.id_of(origin.sender, origin.path);
-                document.is_some_and(|document| web_document(mirror, document) == Some(document))
+                document.map_or(LoadPlace::Unknown, |document| load_place(mirror, document))
             },
             Instant::now(),
         );
@@ -80,6 +80,11 @@ impl ReaderLoop {
         let was_announced = page.is_announced();
         let has_ended = page.follow(changes, focused_document);
         if was_announced && !page.is_announced() {
+            // what waits for the voice tells a load that is over
+            let page = &self.commands.loading.page;
+            self.announcement.unsaid.leave_if(|scope| {
+                matches!(scope, Scope::Page(document) | Scope::Document(document) if page.is_of(document))
+            });
             self.cancel_web_say_all();
             self.forget_held_page();
         }
@@ -103,7 +108,7 @@ impl ReaderLoop {
                 say_all: self.commands.say_all_on_page_load,
                 summary: None,
             }));
-            self.commands.loading.page.start_summary();
+            self.commands.loading.page.await_summary(true);
             return Ok(());
         }
         self.announce_load(document, None)
@@ -145,7 +150,7 @@ impl ReaderLoop {
         };
         let say_all = pending.say_all;
         self.commands.loading.summary = None;
-        self.commands.loading.page.end_summary();
+        self.commands.loading.page.await_summary(false);
         self.announce_load(document, Some(&summary))?;
         if say_all && self.commands.loading.page.is_announced() {
             self.start_web_say_all(document);

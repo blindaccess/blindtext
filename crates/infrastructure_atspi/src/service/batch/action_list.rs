@@ -3,7 +3,7 @@
 use application_layer::queries::{
     ActionQueries, AskedActions, AvailableAction, ObjectActions, QueryRefusal, Reply,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use domain::ReferenceObject;
 use infrastructure_dbus::{Amount, MessageText};
@@ -15,16 +15,19 @@ use crate::generated::constants::{
 };
 use crate::service::ServiceMirror;
 
-use super::individual_query::{
-    EndIndividual, MethodIndividual, PATIENCE_FOR_ROOM, RequestIndividual, only_value,
-};
+use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, only_value};
+
+/// How long the names that an object did not give with its actions may take, all together.
+const PATIENCE_FOR_NAMES: Duration = Duration::from_secs(2);
 
 /// Tracks the list and any missing name being resolved.
 pub struct RequestActions {
     request: RequestIndividual,
     fallback_index: Option<usize>,
-    /// The name of this entry had no room to be asked, and is asked again until then.
-    unsent: Option<(usize, Instant)>,
+    /// The name of this entry had no room to be asked, and is asked again.
+    unsent: Option<usize>,
+    /// When the names that did not come are given up, all of them together.
+    names_until: Option<Instant>,
 }
 
 impl Default for RequestActions {
@@ -41,7 +44,16 @@ impl RequestActions {
             request: RequestIndividual::new(),
             fallback_index: None,
             unsent: None,
+            names_until: None,
         }
+    }
+}
+
+impl RequestActions {
+    // Tell whether the time of all the names is over.
+    fn names_are_late(&self) -> bool {
+        self.names_until
+            .is_some_and(|until| Instant::now() >= until)
     }
 }
 
@@ -61,6 +73,7 @@ impl ActionQueries for ServiceMirror {
     ) -> Result<(), QueryRefusal> {
         request.fallback_index = None;
         request.unsent = None;
+        request.names_until = None;
         self.start_individual(
             &mut request.request,
             source.sender,
@@ -75,14 +88,16 @@ impl ActionQueries for ServiceMirror {
         source: ReferenceObject<'_>,
         destination: &mut ObjectActions,
     ) -> Result<Reply, QueryRefusal> {
-        let next = if let Some((index, _)) = request.unsent {
+        let next = if let Some(index) = request.unsent {
             index
         } else if let Some(index) = request.fallback_index {
             let reply = self.advance_individual(&mut request.request, |message| {
                 read_action_name(message).map(|name| destination.name(index, Some(name)))
             })?;
             match reply {
-                EndIndividual::InProgress => return Ok(Reply::Pending),
+                EndIndividual::InProgress if !request.names_are_late() => {
+                    return Ok(Reply::Pending);
+                }
                 EndIndividual::Response(Some(())) => {}
                 _ => destination.name(index, None),
             }
@@ -129,6 +144,7 @@ impl ActionQueries for ServiceMirror {
         self.cancel_individual(&mut request.request);
         request.fallback_index = None;
         request.unsent = None;
+        request.names_until = None;
     }
 }
 
@@ -142,7 +158,15 @@ impl ServiceMirror {
         start: usize,
     ) -> Reply {
         let mut start = start;
+        request
+            .names_until
+            .get_or_insert_with(|| Instant::now() + PATIENCE_FOR_NAMES);
         while let Some(index) = destination.next_unnamed(start) {
+            if request.names_are_late() {
+                // the ones that came are told, and the list says that it is not whole
+                destination.name(index, None);
+                break;
+            }
             let result = self.send_individual(
                 &mut request.request,
                 source,
@@ -152,22 +176,23 @@ impl ServiceMirror {
                     call_arguments: ArgumentsBatch::Integer(destination.entries()[index].index()),
                 },
             );
-            let waited = request.unsent.take().filter(|(unsent, _)| *unsent == index);
+            request.unsent = None;
             if result.is_ok() {
                 request.fallback_index = Some(index);
                 return Reply::Pending;
             }
             // the application was not asked, so it has not refused to say it
-            let now = Instant::now();
-            let until = waited.map_or(now + PATIENCE_FOR_ROOM, |(_, until)| until);
-            if result.is_err_and(|refusal| refusal.lacks_room()) && now < until {
-                request.unsent = Some((index, until));
+            if result.is_err_and(|refusal| refusal.lacks_room()) {
+                request.unsent = Some(index);
                 return Reply::Pending;
             }
             destination.name(index, None);
             start = index + 1;
         }
+        self.cancel_individual(&mut request.request);
         request.fallback_index = None;
+        request.unsent = None;
+        request.names_until = None;
         destination.retain_named();
         Reply::Ready(())
     }
@@ -320,6 +345,41 @@ mod tests {
             .collect();
         assert_eq!(names, [(0, "Abrir")]);
         assert!(list.tells_all());
+    }
+
+    // Thirty-two names without room share one wait, and the list says at its end that it is not whole.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_names_that_do_not_come_share_one_wait() {
+        use crate::service::scripted::{
+            APPLICATION, empty_connection, fill_connection, reader_with,
+        };
+
+        let (_bus, mut service) = reader_with(|_, _| {});
+        let source = ReferenceObject {
+            sender: APPLICATION,
+            path: "/button",
+        };
+        let mut names = [""; 32];
+        names[3] = "Close";
+        let bytes = response(&names);
+        let mut list = ObjectActions::default();
+        assert!(copy_actions(
+            &MessageText::decode_message(&bytes).unwrap(),
+            &mut list
+        ));
+        let mut request = RequestActions::new();
+        let others = fill_connection(&mut service);
+        let reply = service.resolve_action_names(&mut request, source, &mut list, 0);
+        assert!(reply == Reply::Pending && request.unsent == Some(0));
+        request.names_until = Some(Instant::now());
+        let reply = service.advance_actions(&mut request, source, &mut list);
+        assert_eq!(reply.unwrap(), Reply::Ready(()));
+        let entries = list.entries().iter();
+        let kept: Vec<_> = entries.map(|entry| (entry.index(), entry.name())).collect();
+        assert_eq!(kept, [(3, "Close")]);
+        assert!(!list.is_whole() && !request.active_state());
+        empty_connection(&mut service, others);
     }
 
     // Resolve a fallback without shifting the remaining action indices.

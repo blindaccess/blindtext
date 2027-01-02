@@ -22,7 +22,8 @@ branch=$(git branch --show-current) || exit 2
 if [ "$branch" = main ] || [ -z "$branch" ]; then
   echo 'error: integrate from the branch of an agent, not from main'; exit 2
 fi
-if [ -n "$(git status --porcelain)" ]; then
+changes=$(git status --porcelain) || { echo 'error: git could not tell the state of the tree'; exit 1; }
+if [ -n "$changes" ]; then
   echo 'error: there are changes without a commit. Commit them before integrating'; exit 1
 fi
 latch="$(git rev-parse --path-format=absolute --git-common-dir)/blindtext-integrando"
@@ -58,6 +59,11 @@ only_the_manifest_version() { # VERIFIED COMMIT VERSION_BEFORE PACKAGES
   git show "$2:Cargo.toml" | cmp -s - "$latch/manifest"
 }
 
+# Print the mode of each file that the version changes.
+modes_of_the_version() { # COMMIT
+  git ls-tree "$1" -- VERSION Cargo.toml Cargo.lock | awk '{ print $1, $4 }'
+}
+
 # Tell whether a commit follows the verified one, only changes versions and says this one. Somebody may write
 # after the packages were asked, so the ones of the commit are asked again.
 only_the_version() { # VERIFIED COMMIT VERSION PACKAGES
@@ -67,6 +73,8 @@ only_the_version() { # VERIFIED COMMIT VERSION PACKAGES
   cmp -s "$latch/version" "$latch/version-tag" || return 1
   changed=$(git diff --name-only "$1" "$2" -- . ':!VERSION' ':!Cargo.toml' ':!Cargo.lock') || return 1
   [ -z "$changed" ] || return 1
+  # the modes are of the verified tree too
+  [ "$(modes_of_the_version "$1")" = "$(modes_of_the_version "$2")" ] || return 1
   changed=$(git diff -U0 "$1" "$2" -- Cargo.lock) || return 1
   local before
   before=$(git show "$1:Cargo.toml" | read_workspace_version) || return 1
@@ -151,7 +159,8 @@ else
   verified=$(git rev-parse HEAD) || exit 1
   scripts/verify_project.sh || { echo 'error: the check failed. Nothing was integrated'; exit 1; }
   # What somebody left meanwhile was not verified, and it stays as it is.
-  [ "$(git rev-parse HEAD)" = "$verified" ] && [ -z "$(git status --porcelain)" ] || {
+  changes=$(git status --porcelain) || { echo 'error: git could not tell the state of the tree'; exit 1; }
+  [ "$(git rev-parse HEAD)" = "$verified" ] && [ -z "$changes" ] || {
     echo 'error: the tree changed during the check. Nothing was integrated'; exit 1;
   }
   scripts/version.sh "$value_type" >/dev/null || exit 1

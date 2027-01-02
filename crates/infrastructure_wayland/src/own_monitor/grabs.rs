@@ -75,11 +75,7 @@ impl KeyGrabs {
         for held in &mut self.held {
             held.is_foreign = true;
         }
-        // the release of a tap that went to the application still goes there
-        self.tap = DoubleTap {
-            passed: self.tap.passed,
-            ..DoubleTap::default()
-        };
+        self.tap.forget_reader();
     }
 
     /// Classifies a key; `delay` is the time allowed for the second tap.
@@ -153,14 +149,21 @@ impl KeyGrabs {
     }
 }
 
+/// A second tap that is still down in the application.
+#[derive(Clone, Copy, Debug)]
+struct PassedKey {
+    code: u16,
+    /// The reader of now knows that it is down, so what follows it is an order.
+    is_followed: bool,
+}
+
 /// Lets the second quick tap of a reader key reach the application.
 #[derive(Debug, Default)]
 struct DoubleTap {
     last: Option<(u32, Duration)>,
     released_once: bool,
-    passed: Option<u16>,
-    /// The reader of now knows that the passed key is down, so what follows it is an order.
-    is_followed: bool,
+    /// One place for each finger that could hold one.
+    passed: [Option<PassedKey>; 10],
 }
 
 impl DoubleTap {
@@ -170,9 +173,11 @@ impl DoubleTap {
             symbol == key.symbol && key.time.saturating_sub(time) < delay
         });
         self.last = Some((key.symbol, key.time));
-        if !key.pressed && self.passed == Some(key.code) {
-            self.passed = None;
-            self.is_followed = false;
+        let mut passed = self.passed.iter_mut();
+        if !key.pressed
+            && let Some(slot) = passed.find(|slot| slot.is_some_and(|it| it.code == key.code))
+        {
+            *slot = None;
             return false;
         }
         if !modifier {
@@ -181,17 +186,34 @@ impl DoubleTap {
         }
         let second = quick && key.pressed && self.released_once;
         self.released_once = quick && !key.pressed;
-        if second {
-            self.passed = Some(key.code);
-            self.is_followed = true;
-        }
-        !second
+        // without a place for it the reader keeps the key
+        let place = self.passed.iter_mut().find(|slot| slot.is_none());
+        let Some(slot) = place.filter(|_| second) else {
+            return true;
+        };
+        *slot = Some(PassedKey {
+            code: key.code,
+            is_followed: true,
+        });
+        false
     }
 
-    /// Whether the second tap is still down for this reader. The application has that press, but
+    /// Another reader knows nothing of these taps, and their releases still go to the application.
+    fn forget_reader(&mut self) {
+        self.last = None;
+        self.released_once = false;
+        for passed in self.passed.iter_mut().flatten() {
+            passed.is_followed = false;
+        }
+    }
+
+    /// Whether some second tap is still down for this reader. The application has that press, but
     /// not the letters of the order.
     fn follows_second_tap(&self) -> bool {
-        self.is_followed
+        self.passed
+            .iter()
+            .flatten()
+            .any(|passed| passed.is_followed)
     }
 }
 
@@ -303,6 +325,23 @@ mod test_suite {
         // the application gets the release of the press that it had, and then its letters
         assert!(!grabs.classify(key(110, INSERT, false, 300), DELAY).taken);
         assert!(!grabs.classify(key(20, 116, true, 310), DELAY).taken);
+    }
+
+    // Two reader keys are down after their second taps, and the release of one does not free the letters.
+    #[test]
+    fn two_second_taps_are_followed_until_the_last_one() {
+        let mut grabs = reader();
+        for (code, symbol, start) in [(110, INSERT, 0), (58, CAPS, 120)] {
+            for (pressed, later) in [(true, 0), (false, 40), (true, 80)] {
+                grabs.classify(key(code, symbol, pressed, start + later), DELAY);
+            }
+        }
+        assert!(!grabs.classify(key(58, CAPS, false, 240), DELAY).taken);
+        for (pressed, time) in [(true, 280), (false, 300)] {
+            assert!(grabs.classify(key(20, 116, pressed, time), DELAY).taken);
+        }
+        assert!(!grabs.classify(key(110, INSERT, false, 320), DELAY).taken);
+        assert!(!grabs.classify(key(20, 116, true, 340), DELAY).taken);
     }
 
     // A reader that starts with that key down knows nothing of it.

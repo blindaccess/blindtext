@@ -151,10 +151,11 @@ pub fn check_overflow(mut monitor: MonitorKeyboard, runtime: &std::path::Path) -
 }
 
 /// Stops the input service when the script allows it. It must end without any failure, and its
-/// processor must forget the keys that were down.
+/// processor must forget the keys that were down: this one is pressed again just before.
 pub fn close_service<V, A>(
     service: ThreadInput<V, A>,
     processor: &mut ProcessorShortcuts<'_>,
+    held: KeyEvent,
     runtime: &std::path::Path,
 ) -> Outcome
 where
@@ -163,9 +164,18 @@ where
 {
     wait_marker(runtime, "permitir-cierre")?;
     stop_cleanly(service)?;
+    processor.execute_processing(held)?;
+    let mask = processor.current_items();
+    require(mask != 0, "teclado.modificador_no_retenido")?;
     processor.restart_service();
-    Ok(require(
+    require(
         processor.current_items() == 0,
+        "teclado.procesador_no_reiniciado",
+    )?;
+    // one that was only hidden would not count now
+    processor.execute_processing(held)?;
+    Ok(require(
+        processor.current_items() == mask,
         "teclado.procesador_no_reiniciado",
     )?)
 }

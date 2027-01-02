@@ -92,10 +92,11 @@ mod test_suite {
 
     #[test]
     fn serializes_three_states_with_zero_times_and_syn_report() {
-        for current_status in [
-            StateKeyVirtual::ReleasedResource,
-            StateKeyVirtual::PressedKey,
-            StateKeyVirtual::Repeated,
+        // the numbers are the ones of the kernel
+        for (current_status, number) in [
+            (StateKeyVirtual::ReleasedResource, 0_i32),
+            (StateKeyVirtual::PressedKey, 1),
+            (StateKeyVirtual::Repeated, 2),
         ] {
             let mut report = ReportPending::new();
             report
@@ -104,7 +105,7 @@ mod test_suite {
             let mut anticipated = [0_u8; BYTES_REPORT];
             anticipated[16..18].copy_from_slice(&1_u16.to_ne_bytes());
             anticipated[18..20].copy_from_slice(&767_u16.to_ne_bytes());
-            anticipated[20..24].copy_from_slice(&(current_status as i32).to_ne_bytes());
+            anticipated[20..24].copy_from_slice(&number.to_ne_bytes());
             assert_eq!(report.bytes, anticipated);
             assert_eq!(report.item_position, 0);
         }

@@ -154,7 +154,14 @@ mod tests {
             let options = command.get_arguments();
             let texts =
                 options.flat_map(|arg| arg.get_help().into_iter().chain(arg.get_long_help()));
-            for text in about.chain(long).chain(texts).map(ToString::to_string) {
+            // the comment of each value is shown too, in the long help
+            let values: Vec<_> = command
+                .get_arguments()
+                .flat_map(Arg::get_possible_values)
+                .filter_map(|value| value.get_help().map(ToString::to_string))
+                .collect();
+            let texts = about.chain(long).chain(texts).map(ToString::to_string);
+            for text in texts.chain(values) {
                 let mut words = text.split(|letter: char| !letter.is_alphabetic());
                 let english = ["the", "of", "and", "each", "this", "for", "prints", "makes"];
                 assert!(!words.any(|word| english.contains(&word)), "{text}");
@@ -171,6 +178,15 @@ mod tests {
             let args = ["blindtext", "diagnostics", name, "--help"];
             let help = spanish.clone().try_get_matches_from(args).unwrap_err();
             assert!(help.to_string().contains(expected), "{help}");
+        }
+        for args in [
+            &["blindtext", "reader", "--help"][..],
+            &["blindtext", "diagnostics", "speak-focus", "--help"],
+        ] {
+            let help = spanish.clone().try_get_matches_from(args).unwrap_err();
+            let help = help.to_string();
+            assert!(!help.contains("the kernel") && !help.contains("the exact argument"));
+            assert!(help.contains("con-voz"), "{help}");
         }
     }
 

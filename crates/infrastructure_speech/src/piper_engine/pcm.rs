@@ -1,5 +1,6 @@
 //! Daniela frame transport with a sample limit, including partial frames.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -52,10 +53,11 @@ impl MessagePcm {
     }
 }
 
-/// Failures in a row that can wait without reserving more memory while a notice looks for the audio
-/// behind them: all the messages that the ring holds at once. Several notices may find more, and none of
-/// them can be left before the audio, or the notice would not know what sounds next.
-const USUAL_FAILURES: usize = PCM_FRAMES;
+/// Failures that may wait to be told when a notice comes. None of them can be left before the audio, or the
+/// notice would not know what sounds next, so with more than these it has to wait until somebody reads.
+const MOST_FAILURES: usize = 2 * PCM_FRAMES;
+/// A notice may still set aside all the messages that the ring holds at once.
+const ROOM_FOR_FAILURES: usize = MOST_FAILURES + PCM_FRAMES;
 
 #[derive(Default)]
 struct ConsumptionPcm {
@@ -143,7 +145,7 @@ pub(super) struct ReaderPcm {
     order: u64,
     front: Option<MessagePcm>,
     /// Failures that came before the next audio, which are still to be told.
-    failures: Vec<MessagePcm>,
+    failures: VecDeque<(MarkGeneration, ErrorPiperEngine)>,
     from: usize,
     startup_state: Option<u64>,
     separate: bool,
@@ -167,6 +169,7 @@ impl ReaderPcm {
 
     pub(super) fn discard_obsolete(&mut self, current_state: MarkGeneration) {
         self.startup_state = None;
+        self.leave_cut_failures(current_state);
         self.search_current(current_state);
     }
 
@@ -174,11 +177,11 @@ impl ReaderPcm {
     /// not take its place.
     pub(super) fn front_order(&mut self, current_state: MarkGeneration) -> Option<u64> {
         self.search_current(current_state);
-        while let Some(failure) = self
+        while let Some(MessagePcm::Failure { mark, error }) = self
             .front
             .take_if(|message| matches!(message, MessagePcm::Failure { .. }))
         {
-            self.failures.push(failure);
+            self.failures.push_back((mark, error));
             self.search_current(current_state);
         }
         let is_audio = matches!(self.front, Some(MessagePcm::ProcessingBlock(_)));
@@ -187,15 +190,22 @@ impl ReaderPcm {
 
     // The first failure that waited, if nothing has cut it.
     fn take_failure(&mut self, current_state: MarkGeneration) -> Option<ErrorPiperEngine> {
-        self.failures
-            .retain(|failure| failure.mark() == current_state);
-        if self.failures.is_empty() {
-            return None;
-        }
-        match self.failures.remove(0) {
-            MessagePcm::Failure { error, .. } => Some(error),
-            MessagePcm::ProcessingBlock(_) => None,
-        }
+        self.leave_cut_failures(current_state);
+        self.failures.pop_front().map(|(_, error)| error)
+    }
+
+    // Forget the failures of before a cut. They come in order, so the first one of now is the end of them.
+    fn leave_cut_failures(&mut self, current_state: MarkGeneration) {
+        while self
+            .failures
+            .pop_front_if(|(mark, _)| *mark != current_state)
+            .is_some()
+        {}
+    }
+
+    /// Whether another notice can look for the audio behind the failures that still wait.
+    pub(super) fn has_room_for_notice(&self) -> bool {
+        self.failures.len() <= MOST_FAILURES
     }
 
     pub(super) fn separate_commands(&mut self, separate: bool) {
@@ -324,7 +334,7 @@ pub(super) fn create_pcm() -> Result<(WriterPcm, ReaderPcm), ErrorCreationRing> 
             replaced: Arc::default(),
             order: 0,
             front: None,
-            failures: Vec::with_capacity(USUAL_FAILURES),
+            failures: VecDeque::with_capacity(ROOM_FOR_FAILURES),
             from: 0,
             startup_state: None,
             separate: false,

@@ -33,7 +33,8 @@ impl ReaderLoop {
                 self.give(answer)
             }
             ReaderCommand::ReadTheLinkCurrent => {
-                let answer = self.commands.link.ask(&mut self.desk);
+                let is_lost = self.has_lost_focus();
+                let answer = self.commands.link.ask(&mut self.desk, is_lost);
                 self.give(answer)
             }
             ReaderCommand::ReadTheSelectionCurrent => {
@@ -57,7 +58,8 @@ impl ReaderLoop {
     pub(in super::super) fn advance_window_commands(&mut self) -> Result<(), LoopError> {
         self.explain_unheard_reading()?;
         self.advance_window_title()?;
-        let answer = self.commands.link.advance(&mut self.desk);
+        let is_lost = self.has_lost_focus();
+        let answer = self.commands.link.advance(&mut self.desk, is_lost);
         self.give(answer)?;
         self.advance_asked_selection()?;
         let generation = self.details.turns.current_cause();

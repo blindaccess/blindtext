@@ -81,6 +81,16 @@ impl super::Coexistence {
 }
 
 impl ReaderLoop {
+    // From here on the loop sees that another reader wants the place of this one.
+    pub(in super::super) fn accept_replacement(&mut self) {
+        if let Some(coexistence) = self.coexistence.as_mut()
+            && coexistence.has_name
+            && let Some(session) = coexistence.session.as_mut()
+        {
+            session.accept_replacement();
+        }
+    }
+
     // Take the names and the notices of the session bus again.
     pub(super) fn renew_session_bus(&mut self) -> Result<(), LoopError> {
         let Some(coexistence) = self.coexistence.as_mut() else {

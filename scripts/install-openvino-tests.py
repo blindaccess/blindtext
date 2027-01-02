@@ -7,12 +7,15 @@ import os
 import runpy
 import stat
 import tempfile
+import threading
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import piper_profile_metadata
 from lib.script_tests import with_deadline
 
 MAIN = runpy.run_path(str(Path(__file__).with_name("install-openvino.py")))["main"]
@@ -104,6 +107,38 @@ class InstallOpenvinoTests(unittest.TestCase):
         code, output = self.install(SETTINGS["FILES"])
         self.assertEqual(code, 0, output)
         self.assertEqual(draft.read_text(), "mine")
+
+    # Two installations in other folders share the record, and none forgets the other.
+    def test_two_installations_are_both_noted(self) -> None:
+        record = self.root / "shared/files"
+        names = [self.root / name for name in ("first", "second")]
+        for name in names:
+            name.write_text(name.name)
+        read, has_read, go_on = (
+            piper_profile_metadata.read_record,
+            threading.Event(),
+            threading.Event(),
+        )
+
+        # the first one stops after reading, and waits for the second one to try
+        def slow_read(path: Path) -> list[str]:
+            lines = read(path)
+            if not has_read.is_set():
+                has_read.set()
+                go_on.wait(0.5)
+            return lines
+
+        with (
+            patch.object(piper_profile_metadata, "read_record", slow_read),
+            ThreadPoolExecutor(2) as both,
+        ):
+            first = both.submit(piper_profile_metadata.record_files, record, {names[0]: names[0]})
+            self.assertTrue(has_read.wait(10))
+            second = both.submit(piper_profile_metadata.record_files, record, {names[1]: names[1]})
+            first.result(10)
+            second.result(10)
+        noted = {Path(line[66:]) for line in record.read_text().splitlines()}
+        self.assertEqual(noted, set(names))
 
     def test_rejects_another_runtime_version(self) -> None:
         (self.libraries / "libonnxruntime.so").write_bytes(b"other")

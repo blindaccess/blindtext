@@ -431,10 +431,12 @@ mod tests {
         let full = event_loop.output_result.len();
         event_loop.note_queued(u32::MAX, full);
         let long = ask(&mut client, 1, None);
-        ask(&mut client, 2, Some(20));
+        ask(&mut client, 2, Some(60_000));
         assert!(!event_loop.handle_commands());
-        std::thread::sleep(std::time::Duration::from_millis(25));
-        event_loop.expire_deadlines();
+        // neither of them went out, and the time of the short one passes while it waits
+        assert_eq!(event_loop.waiting.len(), 2);
+        assert_eq!(event_loop.table.pending_items(), 0);
+        event_loop.expire_at(std::time::Instant::now() + std::time::Duration::from_secs(61));
         assert_eq!(ended(&mut client), [(2, EndRequest::Deadline)]);
         client.cancel(long).unwrap();
         assert!(!event_loop.handle_commands());
@@ -449,13 +451,19 @@ mod tests {
     fn a_late_answer_is_not_an_answer() {
         let (mut event_loop, mut client, _peer) = event_loop();
         let mut buffer = [0_u8; 256];
-        for (context, time, pause, end) in [
-            (1, 10, 15, EndRequest::Deadline),
-            (2, 5_000, 0, EndRequest::Response),
+        for (context, is_late, end) in [
+            (1, true, EndRequest::Deadline),
+            (2, false, EndRequest::Response),
         ] {
-            let serial = ask(&mut client, context, Some(time)).serial();
+            let serial = ask(&mut client, context, Some(60_000)).serial();
             assert!(!event_loop.handle_commands());
-            std::thread::sleep(std::time::Duration::from_millis(pause));
+            // the request is on its way, and only the answer comes too late
+            assert_eq!(event_loop.table.pending_items(), 1);
+            if is_late {
+                event_loop
+                    .table
+                    .set_expiry(serial, std::time::Instant::now());
+            }
             let kind = crate::TypeMessage::ReturnMethod;
             let length = message_of(kind, 1, Some(serial), &mut buffer).unwrap();
             let answer = crate::MessageText::decode_message(&buffer[..length]).unwrap();

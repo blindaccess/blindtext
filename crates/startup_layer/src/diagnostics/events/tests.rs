@@ -119,25 +119,28 @@ fn a_closed_channel_ends_the_monitor() {
     assert!(super::linux::wait_for_more(&receiver, Instant::now()).is_err());
 }
 
-// The signal comes while the first application is asked, so the second one never is.
+// The reason goes to the errors, and if nobody can write it the work ends and the settings go back.
 #[cfg(target_os = "linux")]
 #[test]
-fn nobody_else_is_asked_after_the_end() {
-    use std::cell::{Cell, RefCell};
+fn a_notice_that_cannot_be_written_is_an_error() {
+    use std::io::{self, Write};
 
-    for (end_at, asked_until_then, is_whole) in [(1, 1, false), (3, 3, false), (9, 3, true)] {
-        let now = Cell::new(0);
-        let asked = RefCell::new(Vec::new());
-        let taken = linux::each_until_the_end(
-            ["first", "second", "third"],
-            || Ok(now.get() >= end_at),
-            |application| {
-                now.set(now.get() + 1);
-                asked.borrow_mut().push(application);
-                Ok(())
-            },
-        );
-        assert_eq!(taken.unwrap(), is_whole);
-        assert_eq!(asked.borrow().len(), asked_until_then);
+    // An output without room.
+    struct Full;
+
+    impl Write for Full {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::StorageFull.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
     }
+
+    let error = linux::tell_failed_activation(&mut Full, &"no bus").unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+    let mut told = Vec::new();
+    linux::tell_failed_activation(&mut told, &"no bus").unwrap();
+    assert!(told.ends_with(b"no bus\n"));
 }

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::applications::Service;
+use crate::applications::AppQueries;
 use accessible_mirror::{
     Mirror,
     navigation_target::{Privacy, privacy_of},
@@ -39,7 +39,7 @@ fn in_doubt(mirror: &Mirror, objects: impl IntoIterator<Item = ObjectId>) -> Opt
 
 impl PendingRegion {
     // Keep the phrase until the roles around it are known, and ask for them.
-    pub(in super::super) fn confirm_public(&mut self, service: &mut Service, now: Instant) {
+    pub(in super::super) fn confirm_public(&mut self, service: &mut AppQueries, now: Instant) {
         let Some((region, _)) = &self.ready else {
             return;
         };
@@ -66,7 +66,7 @@ impl PendingRegion {
     }
 
     // Tell whether the answer is still on its way. After it there is a pause.
-    fn is_asking(&mut self, service: &mut Service, now: Instant) -> bool {
+    fn is_asking(&mut self, service: &mut AppQueries, now: Instant) -> bool {
         let reply = self
             .batch
             .as_mut()
@@ -79,7 +79,7 @@ impl PendingRegion {
     }
 
     // Ask for the roles from the object upwards, if the application has room.
-    fn ask_role(&mut self, service: &mut Service, object: ObjectId) {
+    fn ask_role(&mut self, service: &mut AppQueries, object: ObjectId) {
         let Some(address) = address_of(service.mirror(), object) else {
             return;
         };
@@ -91,7 +91,7 @@ impl PendingRegion {
     }
 
     // Nothing is in doubt any more.
-    fn stop_confirming(&mut self, service: &mut Service) {
+    fn stop_confirming(&mut self, service: &mut AppQueries) {
         if self.confirming == Confirming::Asking
             && let Some(batch) = self.batch.as_mut()
         {

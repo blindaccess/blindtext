@@ -57,6 +57,8 @@ struct Probe {
     // Known codes: they are demanded, and each raw event is written.
     codes: Option<CodesKeyboard>,
     limit: Instant,
+    /// The last press of the lock key.
+    caps: Option<KeyEvent>,
 }
 
 pub fn execute(codes: Option<CodesKeyboard>, notify_second_fast: bool) -> Outcome {
@@ -66,10 +68,8 @@ pub fn execute(codes: Option<CodesKeyboard>, notify_second_fast: bool) -> Outcom
     probe.check_taps(mode.taps(notify_second_fast))?;
     common::check_pair(mode.letter_expected(), || probe.next_letter())?;
     common::say("letra recibida")?;
-    common::close(probe.monitor, &runtime, "doble cerrado")?;
-    probe.modifiers.restart_service();
-    let is_clear = probe.modifiers.current_items() == 0;
-    Ok(common::require(is_clear, "teclado.virtual_no_reiniciado")?)
+    probe.check_restart()?;
+    common::close(probe.monitor, &runtime, "doble cerrado")
 }
 
 #[allow(clippy::result_large_err)] // keeps the errors of the monitor inline.
@@ -87,7 +87,20 @@ impl Probe {
             modifiers,
             codes,
             limit,
+            caps: None,
         })
+    }
+
+    /// A key that is down when the service starts again is forgotten, and it counts when it is pressed.
+    fn check_restart(&mut self) -> Outcome {
+        let press = self
+            .caps
+            .ok_or_else(|| common::failure("teclado.sin_bloqueo"))?;
+        self.check_modifiers(press, 2)?;
+        self.modifiers.restart_service();
+        let is_clear = self.modifiers.current_items() == 0;
+        common::require(is_clear, "teclado.virtual_no_reiniciado")?;
+        self.check_modifiers(press, 2)
     }
 
     /// The escape key tells that the capture is working; then come the taps of the lock key.
@@ -106,6 +119,7 @@ impl Probe {
         let press = self.next_event()?;
         validate_key(press, false, code, symbol)?;
         self.check_modifiers(press, held)?;
+        self.caps = (symbol == CAPS_LOCK).then_some(press).or(self.caps);
         let release = self.next_event()?;
         validate_key(release, true, Some(press.source_code), symbol)?;
         self.check_modifiers(release, 0)

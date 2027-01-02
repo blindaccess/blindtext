@@ -1,7 +1,7 @@
 //! The misspelled word of the spelling window of Thunderbird, asked for when the mirror lacks it.
 
+use crate::applications::AppQueries;
 use crate::applications::RequestLabelAt;
-use crate::applications::Service;
 use application_layer::{
     known_objects::web_metadata::PLACE_OF_WORD,
     queries::{LabelQueries, Reply},
@@ -29,7 +29,7 @@ impl Typo {
         self.word.clear();
     }
 
-    pub(super) fn launch(&mut self, service: &mut Service, window: &ObjectAddress) {
+    pub(super) fn launch(&mut self, service: &mut AppQueries, window: &ObjectAddress) {
         self.pending = i32::try_from(PLACE_OF_WORD).is_ok_and(|place| {
             service
                 .start_label_at(&mut self.request, window.as_reference(), place)
@@ -37,7 +37,7 @@ impl Typo {
         });
     }
 
-    pub(super) fn move_ahead(&mut self, service: &mut Service) {
+    pub(super) fn move_ahead(&mut self, service: &mut AppQueries) {
         if !self.pending {
             return;
         }
@@ -52,13 +52,13 @@ impl Typo {
     }
 
     // Leave a word whose object may be private by now.
-    pub(super) fn leave_private(&mut self, service: &Service) {
+    pub(super) fn leave_private(&mut self, service: &AppQueries) {
         if !self.word.is_empty() && !service.is_label_public(&self.request) {
             self.word.clear();
         }
     }
 
-    pub(super) fn cancel(&mut self, service: &mut Service) {
+    pub(super) fn cancel(&mut self, service: &mut AppQueries) {
         if self.pending {
             service.cancel_label_at(&mut self.request);
             self.pending = false;

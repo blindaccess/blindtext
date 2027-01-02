@@ -1,5 +1,6 @@
 //! Registry recovery after Socket.Available, with a single request in flight.
 
+use crate::application_latency::add_to;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -319,9 +320,9 @@ impl ServiceMirror {
             return;
         };
         if outcome.subscribed && outcome.applications.is_some() {
-            self.summary_statistics.repeated_registrations += 1;
+            add_to(&mut self.summary_statistics.repeated_registrations, 1);
         } else {
-            self.summary_statistics.registrations_failed += 1;
+            add_to(&mut self.summary_statistics.registrations_failed, 1);
         }
         self.registration_deferred.for_incorporate = outcome
             .applications

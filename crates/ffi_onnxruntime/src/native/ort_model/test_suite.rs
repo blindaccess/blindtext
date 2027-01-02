@@ -218,6 +218,11 @@ fn check_policy_linux(
     true
 }
 
+std::thread_local! {
+    /// The regions that this thread has asked for.
+    pub(super) static BOOKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 #[test]
 fn enforces_limit_before_reserving() {
     let temporary = Temporary::new();
@@ -227,12 +232,14 @@ fn enforces_limit_before_reserving() {
         ModelOrtMapped::from_file_with_limit(&file_path, PolicyMemoryOrt::Normal, 3),
         Err(ErrorMappingOrt::LengthInvalidates)
     ));
+    assert_eq!(BOOKED.get(), 0);
     assert_eq!(
         ModelOrtMapped::from_file_with_limit(&file_path, PolicyMemoryOrt::Normal, 4)
             .unwrap()
             .bytes(),
         b"1234"
     );
+    assert_eq!(BOOKED.get(), 1);
 }
 
 #[test]

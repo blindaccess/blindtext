@@ -340,13 +340,28 @@ undo_first_installation() {
   administrator disable --now blindtext.service >/dev/null 2>&1
   if restore_files; then
     end_copies removed
-    say "No quedó instalado nada. Tus archivos están como antes."
+    if undo_account_changes; then
+      say "No quedó instalado nada. Tus archivos están como antes."
+    else
+      say "Algunos ajustes de tu cuenta quedaron cambiados. Para devolverlos, corré ./desinstalar.sh."
+    fi
   else
     end_copies said
     say "El servicio quedó apagado, pero no pude quitar todos los archivos. Corré ./desinstalar.sh."
   fi
-  remove_plasma_switch || true
   administrator daemon-reload >/dev/null 2>&1 || true
+}
+
+# Take back what the preparation changed besides the program. With a version from before, it is still hers.
+undo_account_changes() {
+  ! is_there "$saved/${destination_binary##*/}" || return 0
+  undone=0
+  remove_plasma_switch || undone=1
+  remove_menu_extension "$directory/blindtext-menu@blindtext" || undone=1
+  remove_voice_support || undone=1
+  restore_application_access "$state_toolkit" || undone=1
+  restore_editor_access "$directory" || undone=1
+  return "$undone"
 }
 
 # Tell whether the version that was working speaks. It may never have stopped.

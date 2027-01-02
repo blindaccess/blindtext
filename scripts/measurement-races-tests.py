@@ -204,7 +204,7 @@ while [ "$#" -gt 1 ]; do cp "${1#*:}" "${last#*:}" || exit 1; shift; done""",
         command = [self.git, "-C", str(folder), *identity, "-c", "commit.gpgsign=false"]
         subprocess.run([*command, *arguments], check=True, capture_output=True)
 
-    def machine(self, *arguments: object, status: int) -> str:
+    def machine(self, *arguments: object, status: int, **changes: str) -> str:
         script = self.local / "scripts/vm/vm.sh"
         environment = {
             "PATH": f"{self.programs}:{os.environ['PATH']}",
@@ -213,6 +213,7 @@ while [ "$#" -gt 1 ]; do cp "${1#*:}" "${last#*:}" || exit 1; shift; done""",
             "BLINDTEXT_VM": "test@localhost",
             "HOME": str(self.home),
             "TMPDIR": str(self.folder),
+            **changes,
         }
         result = subprocess.run(
             ["bash", str(script), *map(str, arguments)],
@@ -269,6 +270,30 @@ while [ "$#" -gt 1 ]; do cp "${1#*:}" "${last#*:}" || exit 1; shift; done""",
         self.assertEqual(self.tree_of(clone), before)
         (self.programs / "tar").unlink()
         self.assertIn("has this tree", self.machine("copy", status=0))
+
+    # A file that the machine ignores is not in the history of anybody, so it is not replaced.
+    def test_a_copy_respects_what_is_ignored(self) -> None:
+        clone = self.remote / "blindtext-claude"
+        (self.local / ".gitignore").write_text("new.txt\n")
+        self.at(self.local, "add", "-A")
+        self.at(self.local, "commit", "-q", "-m", "two")
+        self.machine("copy", status=0)
+        (clone / "new.txt").write_text("mine\n")
+        (self.local / "new.txt").write_text("theirs\n")
+        self.at(self.local, "add", "-f", "new.txt")
+        self.at(self.local, "commit", "-q", "-m", "three")
+        before = self.tree_of(clone)
+        self.machine("copy", status=1)
+        self.assertEqual(self.tree_of(clone), before)
+        self.assertEqual((clone / "new.txt").read_text(), "mine\n")
+
+    # Nothing stays here of a run, neither of one that is not understood.
+    def test_a_run_leaves_no_files_here(self) -> None:
+        here = self.folder / "here"
+        here.mkdir()
+        for action, status in (("copy", 0), ("other", 2)):
+            self.machine(action, status=status, TMPDIR=str(here))
+            self.assertEqual(list(here.iterdir()), [])
 
     # The committed tree of a clone, which has to be clean.
     def tree_of(self, clone: Path) -> str:

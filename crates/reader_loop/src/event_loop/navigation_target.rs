@@ -10,8 +10,7 @@
 use crate::LoopError;
 use std::time::Instant;
 
-use accessible_mirror::navigation_target::{Privacy, nearest_window, privacy_of};
-use domain::{ObjectId, State, is_role_window, object_current};
+mod known_focus;
 
 use super::batch::Said;
 use super::focus_text::FirstPart;
@@ -29,7 +28,7 @@ use messages::speak_focus::FocusParts;
 
 /// The focus to be announced.
 #[derive(Debug, Clone, Copy)]
-struct FocusAnnounced {
+pub(super) struct FocusAnnounced {
     place: FocusPlace,
     /// the object is neither stale nor outdated: one that is is not announced.
     current_state: bool,
@@ -44,64 +43,6 @@ impl super::ReaderLoop {
         self.desk
             .marker
             .mark_in(Stage::EventFiltered, cause, filtered);
-    }
-
-    /// the current focus: its window, its object, and whether the object is a window, without
-    /// reserving.
-    ///
-    /// the window is the nearest ancestor with a window role; if the object has no window above it,
-    /// it is the object itself.
-    fn window_and_object(&mut self) -> Option<FocusAnnounced> {
-        let mirror = self.desk.live.service_ref().mirror();
-        let accessible_object = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str())?;
-        let view = mirror.accessible_object(accessible_object)?;
-        let window = nearest_window(mirror, accessible_object).unwrap_or(view);
-        Some(FocusAnnounced {
-            place: FocusPlace {
-                window: window.id,
-                object: accessible_object,
-                is_window: is_role_window(view.role),
-            },
-            current_state: object_current(view.states) && !window.states.includes(State::Minimized),
-        })
-    }
-
-    // The window of the focus, once the mirror knows it.
-    pub(super) fn pane_of_focus(&mut self) -> Option<ObjectId> {
-        self.window_and_object().map(|focus| focus.place.window)
-    }
-
-    pub(super) fn focus_current(&self) -> Option<ObjectId> {
-        let mirror = self.desk.live.service_ref().mirror();
-        let id = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str())?;
-        let accessible_object = mirror.accessible_object(id)?;
-        let descendant_active = self
-            .announcement
-            .descendant
-            .origin_state()
-            .and_then(|origin_state| mirror.accessible_object(origin_state))
-            .is_some_and(|origin_state| object_current(origin_state.states))
-            && !self.is_descendant_elsewhere();
-        let window_disabled = self.window_of_focus_disabled();
-        (object_current(accessible_object.states)
-            && (accessible_object.states.includes(State::Focused) || descendant_active)
-            && !window_disabled)
-            .then_some(id)
-    }
-
-    /// Tells whether the focus and what it is in are known to be public now.
-    pub(super) fn is_focus_public(&self) -> bool {
-        let mirror = self.desk.live.service_ref().mirror();
-        self.focus_current()
-            .is_some_and(|focus| privacy_of(mirror, focus) == Privacy::Public)
-    }
-
-    /// Tells whether the focus, or something around it, is a password or may be one now.
-    pub(super) fn is_focus_private(&self) -> bool {
-        let mirror = self.desk.live.service_ref().mirror();
-        mirror
-            .id_of(self.desk.bus.as_str(), self.desk.path.as_str())
-            .is_some_and(|focus| privacy_of(mirror, focus) != Privacy::Public)
     }
 
     // Skip an obsolete object, or a focus that returns to the last announced one: the compositor
@@ -218,7 +159,7 @@ impl super::ReaderLoop {
     pub(super) fn add_to_focus(&mut self) -> Result<bool, LoopError> {
         // the name still waits for the voice, and this goes with it
         if self.retry.pending().is_some() {
-            self.retry.add_change(self.desk.phrase.as_str());
+            self.retry.parts.add_change(self.desk.phrase.as_str());
             return Ok(true);
         }
         self.desk.causes.open_answer(self.desk.marker.now_ns());
@@ -300,7 +241,8 @@ impl super::ReaderLoop {
         self.leave_app_switcher();
         let couple = self.window_and_object();
         if self.skips_focus(couple.as_ref()) {
-            return Ok(());
+            // the same control is not said again, and what changed in it is
+            return self.handle_states_of_the_batch(delivered_value);
         }
         self.note_cut_announcement();
         self.open_count_focus();
@@ -312,33 +254,40 @@ impl super::ReaderLoop {
         self.announcement.answered_ns = delivered_value;
         self.announcement.selection.meet_focus();
         self.commands.navigation.forget_table_cell();
-        let (said_name, said_role) = self.write_first_part(FirstPart {
+        let first = FirstPart {
             window: window.as_ref(),
             same_text,
-        });
-        self.desk.marker.stamp(Stage::FocusResolved, cause);
-        // Only the context was said when the object itself still waits for its content.
-        let spoken = self.say_first_part(cause)?;
-        let annotated = (spoken || same_text) && (said_name || said_role);
+        };
+        let said = self.say_named_focus(cause, first)?;
+        let annotated = said.annotated;
         self.enter_paragraph(kept_keys);
         self.remember_said_focus(couple.as_ref(), annotated);
         self.pause_of_test();
-        self.start_batch(
-            cause,
-            Said {
-                parts: FocusParts {
-                    name: said_name,
-                    role: said_role,
-                    hides_states: same_text,
-                },
-                annotated,
-            },
-            overload,
-        );
+        self.start_batch(cause, said, overload);
         if !annotated {
             self.defer_titled_window(window);
         }
         self.advance_batch()
+    }
+
+    // Write and say the first part of a focus, and tell what the user heard of it.
+    fn say_named_focus(&mut self, cause: u32, first: FirstPart<'_>) -> Result<Said, LoopError> {
+        let same_text = first.same_text;
+        let (said_name, said_role) = self.write_first_part(first);
+        self.desk.marker.stamp(Stage::FocusResolved, cause);
+        // Only the context was said when the object itself still waits for its content.
+        let spoken = self.say_first_part(cause)?;
+        if !spoken && (said_name || said_role) {
+            self.retry.mark_focus();
+        }
+        Ok(Said {
+            parts: FocusParts {
+                name: said_name,
+                role: said_role,
+                hides_states: same_text,
+            },
+            annotated: (spoken || same_text) && (said_name || said_role),
+        })
     }
 
     /// sends the first part to the voice. if the engine has no room, the phrase stays pending to be

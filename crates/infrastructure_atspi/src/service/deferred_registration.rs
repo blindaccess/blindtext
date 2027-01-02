@@ -6,7 +6,7 @@ use std::thread;
 
 use infrastructure_dbus::{EndRequest, ErrorLoop, MessageText};
 
-use crate::batch::ArgumentsBatch;
+use crate::batch::{ArgumentsBatch, read_whole_property};
 use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_APPLICATION,
     METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
@@ -159,13 +159,14 @@ impl StepAddition {
     }
 
     fn read_from(self, correspondence: &MessageText<'_>) -> Result<Option<String>, ErrorSession> {
-        let mut message_body = correspondence.message_body();
         match self {
-            Self::Toolkit => Ok(read_property_org_a11y_atspi_application_toolkit_name(
-                &mut message_body,
+            Self::Toolkit => Ok(read_whole_property(
+                correspondence,
+                read_property_org_a11y_atspi_application_toolkit_name,
             )?
             .map(str::to_owned)),
             Self::Direction => {
+                let mut message_body = correspondence.message_body();
                 let (direction_value,) =
                     read_response_org_a11y_atspi_application_get_application_bus_address(
                         &mut message_body,

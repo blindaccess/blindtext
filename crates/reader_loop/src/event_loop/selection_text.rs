@@ -115,10 +115,17 @@ impl ReaderLoop {
         };
         self.announcement.selection.start_with_focus();
         let (in_document, in_focus) = self.owners_of_selection(navigation_target);
-        if let Some((document_value, hour)) = in_document
-            && self.request_selection_document(navigation_target, document_value, hour)
-        {
-            return;
+        if let Some((document_value, hour)) = in_document {
+            self.announcement.selection.questions.is_told = true;
+            if self.request_selection_document(navigation_target, document_value, hour) {
+                return;
+            }
+            // the focus may have nothing to read, so the document is asked again
+            if in_focus.is_none() {
+                let question = Pending::in_document(hour, document_value);
+                let questions = &mut self.announcement.selection.questions;
+                questions.fail(question, Instant::now());
+            }
         }
         if let Some(hour) = in_focus {
             self.announcement.selection.questions.is_told = true;
@@ -310,6 +317,7 @@ impl ReaderLoop {
             accessible_object,
             selection: outcome,
         });
+        selection.questions.is_told = false;
         let previous = std::mem::replace(&mut selection.document_value, current);
         if previous == current {
             if current.is_none() {
@@ -328,7 +336,7 @@ impl ReaderLoop {
         if self.follows_last_answer(delivered_value) {
             self.write_selection(notice)?;
             // a name that waits for the voice takes the selection with it
-            if !self.retry.add_guarded(self.desk.phrase.as_str())
+            if !self.retry.parts.add_guarded(self.desk.phrase.as_str())
                 && !self.add_to_focus()?
                 && let Some(focus) = self.focus_current()
             {
@@ -342,7 +350,7 @@ impl ReaderLoop {
         self.write_selection(notice)?;
         self.desk.marker.stamp(Stage::FocusResolved, cause);
         self.say_first_part(cause)?;
-        self.retry.mark(PendingPart::Content);
+        self.retry.parts.mark(PendingPart::Content);
         Ok(())
     }
 

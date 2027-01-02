@@ -75,6 +75,20 @@ class CheckScripts(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("2 of shell and 1 of Python; 0 frozen findings", result.stdout)
 
+    # The first line also tells what a script with another extension is.
+    def test_a_script_with_another_extension_is_checked(self) -> None:
+        name = "settings.hook.chroot"
+        (self.root / name).write_text("#!/bin/sh\n", encoding="utf-8")
+        found = json.dumps([{"file": name, "line": 1, "code": 2086, "message": "quote"}])
+        shellcheck = self.tools / "shellcheck"
+        shellcheck.write_text(
+            f"#!/bin/sh\ncase \"$*\" in *{name}*) echo '{found}' ;; *) echo '[]' ;; esac\n",
+            encoding="utf-8",
+        )
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{name}:1: SC2086", result.stdout)
+
     def test_something_new_fails_and_says_where(self) -> None:
         self.report(shells=1, python=1, unformatted=1)
         result = self.run_check()

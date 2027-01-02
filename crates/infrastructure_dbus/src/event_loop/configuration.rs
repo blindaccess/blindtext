@@ -89,7 +89,8 @@ impl ConfigurationLoop {
             && self.orders > 0
             && self.bytes_message > 0
             && self.bytes_output >= self.bytes_message
-            && self.bytes_reception > 0;
+            // without a whole fixed header nobody knows how much to skip
+            && self.bytes_reception >= crate::LONG_HEADER_FIXED;
         if validates {
             Ok(())
         } else {
